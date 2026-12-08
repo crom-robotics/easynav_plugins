@@ -23,16 +23,6 @@ target_link_libraries(costmap_localizer_last_known_pose_tests
   rclcpp::rclcpp
 )
 
-ament_add_gtest(amcl_convergence_evaluator_tests amcl_convergence_evaluator_tests.cpp)
-target_link_libraries(amcl_convergence_evaluator_tests
-  amcl_convergence_evaluator
-)
-
-ament_add_gtest(amcl_relocalize_mitigation_tests amcl_relocalize_mitigation_tests.cpp)
-target_link_libraries(amcl_relocalize_mitigation_tests
-  amcl_relocalize_mitigation
-)
-
 ament_add_gtest(costmap_localizer_min_height_tests costmap_localizer_min_height_tests.cpp)
 target_link_libraries(costmap_localizer_min_height_tests ${PROJECT_NAME})
 

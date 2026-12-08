@@ -13,7 +13,6 @@
   <depend>easynav_common</depend>
   <depend>easynav_core</depend>
   <depend>easynav_costmap_common</depend>
-  <depend>easynav_diagnostic_recovery</depend>
   <depend>easynav_localizer</depend>
   <depend>easynav_sensors</depend>
   <depend>eigen</depend>
