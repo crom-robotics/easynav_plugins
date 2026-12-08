@@ -444,7 +444,7 @@ AMCLLocalizer::update(crom::Cycle & cycle)
   std::lock_guard<std::mutex> lock(particles_mutex_);
   apply_last_known_pose(now, *tf_);
   read_initial_poses(now);
-  correct();
+  correct(now);
 
   if (to_seconds(now - last_reseed_) > reseed_time_) {
     const Costmap2D * map = base_map();
@@ -796,12 +796,12 @@ AMCLLocalizer::predict()
 }
 
 void
-AMCLLocalizer::correct()
+AMCLLocalizer::correct(std::int64_t now)
 {
   if (!perceptions_) {
     throw std::runtime_error("AMCLLocalizer: not initialized");
   }
-  const auto & perceptions = perceptions_->read();
+  const auto & perceptions = perceptions_->read(now);
   if (perceptions.empty()) {
     if (rarely_no_perceptions_()) {
       get_component().warn("There are no points perceptions");

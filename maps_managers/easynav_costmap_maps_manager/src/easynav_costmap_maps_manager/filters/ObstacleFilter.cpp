@@ -63,7 +63,7 @@ ObstacleFilter::update(
   if (!perceptions_) {
     throw std::runtime_error("the obstacle filter was not initialized");
   }
-  const auto & perceptions = perceptions_->read();
+  const auto & perceptions = perceptions_->read(cycle.now_ns());
   if (perceptions.empty()) {
     if (no_perceptions_()) {
       get_component().warn("[%s] There are no points perceptions", plugin_name_.c_str());

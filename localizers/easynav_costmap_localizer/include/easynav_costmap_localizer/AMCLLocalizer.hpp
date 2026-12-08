@@ -157,10 +157,11 @@ protected:
   void predict();
 
   /**
-   * @brief Applies the sensor model to update particle weights.
+   * @brief Applies the sensor model to update particle weights, with the perceptions at
+   * most a second old at \p now (ns, time of the domain).
    *
    */
-  void correct();
+  void correct(std::int64_t now);
 
   /**
    * @brief Replaces the worse half of the particles with copies of the better half.

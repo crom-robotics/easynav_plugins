@@ -201,14 +201,14 @@ TEST_F(AMCLScoresTest, TheScoresTellARightPoseFromAWrongOne)
   see_the_wall();
 
   place_all(*localizer, 0.0);  // where the robot is: the wall 1 m ahead
-  localizer->correct();
+  localizer->correct(node_->now_ns());
   ASSERT_TRUE(localizer->quality_.has_data());
   EXPECT_GT(localizer->quality_.match_score(), 0.8);
 
   // All of them 0.5 m off, still a compact cloud: the scan misses the wall.
   place_all(*localizer, -0.5);
   for (int i = 0; i < 40; ++i) {
-    localizer->correct();
+    localizer->correct(node_->now_ns());
   }
   EXPECT_LT(localizer->quality_.match_score(), 0.1);
   EXPECT_LT(localizer->quality_.quality_ratio(), 0.5) << "a drop from the first level";
@@ -333,7 +333,7 @@ TEST_F(AMCLScoresTest, PointsOutOfTheMapAreMisses)
   see_the_wall();
   // 0.9 m beyond the map's +x border (2 m): every point is out of the map
   place_all(*localizer, 2.0);
-  localizer->correct();
+  localizer->correct(node_->now_ns());
   for (const auto & p : localizer->particles_) {
     EXPECT_GT(p.possible_hits, 0);
     EXPECT_EQ(p.hits, 0);
@@ -414,7 +414,7 @@ TEST_F(AMCLScoresTest, TheCorrectionWeighsEachParticleByItsHits)
   ps[1].pose = easynav::isometry_from_xy_yaw(0.0, 0.0, M_PI);
   ps[2].pose = easynav::isometry_from_xy_yaw(-0.5, 0.0, 0.0);
   ps[3].pose = easynav::isometry_from_xy_yaw(50.0, 50.0, 0.0);
-  localizer->correct();
+  localizer->correct(node_->now_ns());
   EXPECT_GT(ps[0].hits, 0);
   EXPECT_EQ(ps[0].hits, ps[0].possible_hits);
   for (int i = 1; i < 4; ++i) {
@@ -431,7 +431,7 @@ TEST_F(AMCLScoresTest, TheCorrectionWeighsEachParticleByItsHits)
   for (auto & p : ps) {
     p.hits = p.possible_hits = 0;
   }
-  localizer->correct();
+  localizer->correct(node_->now_ns());
   EXPECT_EQ(ps[1].hits, ps[1].possible_hits);
   EXPECT_DOUBLE_EQ(ps[0].weight, 0.5);
   EXPECT_DOUBLE_EQ(ps[1].weight, 0.5);

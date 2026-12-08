@@ -329,7 +329,7 @@ MPCController::obstacle_points(const Eigen::VectorXd & pose, std::int64_t now)
   if (!perceptions_) {
     return out;  // Not initialized: no perceptions to avoid yet.
   }
-  const auto & perceptions = perceptions_->read();
+  const auto & perceptions = perceptions_->read(now);
   if (perceptions.empty()) {
     return out;
   }

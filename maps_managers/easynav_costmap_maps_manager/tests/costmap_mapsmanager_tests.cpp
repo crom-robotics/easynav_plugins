@@ -305,6 +305,7 @@ TEST_F(CostmapMapsManagerTest, WithoutAMapItsFiltersStillRun)
     .set("test.obstacles.plugin", kObstaclesFilter)
     .set("test.inflation.plugin", kInflationFilter));
   easynav::PointPerception perception;
+  perception.stamp = node_->now_ns();  // Of now: older ones are not used.
   perception.frame_id = "map";
   perception.valid = true;
   perception.data.push_back(pcl::PointXYZ(0.52f, 0.52f, 0.3f));
@@ -330,6 +331,7 @@ TEST_F(CostmapMapsManagerTest, TheCostmapKeepsTheCostsAnOccupancyGridCannotSay)
     .set("test.inflation.plugin", kInflationFilter));
   manager_->set_base_map(free_map(10));
   easynav::PointPerception perception;
+  perception.stamp = node_->now_ns();  // Of now: older ones are not used.
   perception.frame_id = "map";
   perception.valid = true;
   perception.data.push_back(pcl::PointXYZ(0.52f, 0.52f, 0.3f));
@@ -955,6 +957,7 @@ TEST_F(CostmapMapsManagerTest, AFilterThatFailsDoesNotKeepTheOthersNorTheMapFrom
   manager_->set_base_map(free_map(10));
 
   easynav::PointPerception perception;
+  perception.stamp = node_->now_ns();  // Of now: older ones are not used.
   perception.frame_id = "map";
   perception.valid = true;
   perception.data.push_back(pcl::PointXYZ(1.02f, 1.02f, 0.3f));
