@@ -20,7 +20,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include "gtest/gtest.h"
 
@@ -41,12 +43,18 @@ public:
   using CostmapPlanner::a_star_path;
   using CostmapPlanner::update;
 
-  // One update, in a cycle of its component.
+  // One update, in a cycle of its component; what it gives stays, as on "/plan".
   void update(easynav::NavState & nav_state)
   {
+    (void)take_path();
     easynav::testing::in_cycles(
       get_component(), [&](crom::Cycle & cycle) {CostmapPlanner::update(cycle, nav_state);});
+    if (auto path = take_path()) {
+      given = std::move(path);
+    }
   }
+
+  std::optional<nav_msgs::msg::Path> given;  // The last path it gave.
 };
 
 class CostmapPlannerTest : public ::testing::Test
@@ -191,7 +199,8 @@ protected:
 
   nav_msgs::msg::Path path() const
   {
-    return nav_state_.get<nav_msgs::msg::Path>("path");
+    EXPECT_TRUE(planner_->given.has_value());
+    return planner_->given.value_or(nav_msgs::msg::Path());
   }
 
   easynav::testing::Domain domain_;
@@ -205,7 +214,7 @@ TEST_F(CostmapPlannerTest, NothingPlannedWithoutInputs)
 {
   easynav::NavState empty;
   planner_->update(empty);
-  EXPECT_FALSE(empty.has("path"));
+  EXPECT_FALSE(planner_->given.has_value());
 }
 
 TEST_F(CostmapPlannerTest, ReachableGoalProducesAPathEndingAtTheGoal)
@@ -213,7 +222,7 @@ TEST_F(CostmapPlannerTest, ReachableGoalProducesAPathEndingAtTheGoal)
   set_goal(3.05, 3.05);
   planner_->update(nav_state_);
 
-  ASSERT_TRUE(nav_state_.has("path"));
+  ASSERT_TRUE(planner_->given.has_value());
   const auto p = path();
   ASSERT_FALSE(p.poses.empty());
   EXPECT_EQ(p.header.frame_id, "map");
@@ -498,26 +507,27 @@ TEST_F(CostmapPlannerTest, ThePathCarriesTheTimeOfTheCycleAndTheFrameOfTheGoals)
   }
 }
 
-TEST_F(CostmapPlannerTest, ThePathIsPublishedForWhoeverLooksAndEmptiedWhenThereIsNone)
+TEST_F(CostmapPlannerTest, APathIsGivenInEveryUpdateAndEmptiedWhenThereIsNone)
 {
-  crom::Component viewer("viewer", "/", easynav::testing::Parameters().arguments());
-  auto paths = viewer.connect<nav_msgs::msg::Path>(
-    "planner_node/planner/path", crom::Options::with_capacity(4 * 1024 * 1024));
-
   set_goal(3.05, 3.05);
   planner_->update(nav_state_);
-  auto seen = paths.get();
-  ASSERT_TRUE(seen);
-  EXPECT_EQ(seen->poses.size(), path().poses.size());
-  EXPECT_EQ(seen->header.frame_id, "map");
+  ASSERT_TRUE(planner_->given.has_value());
+  const auto planned = planner_->given->poses.size();
+  EXPECT_GT(planned, 0u);
+  EXPECT_EQ(planner_->given->header.frame_id, "map");
 
-  // No route any more: who looks sees that too.
+  // Nothing changed: the same path again, not nothing (its node publishes what it gets).
+  planner_->given.reset();
+  planner_->update(nav_state_);
+  ASSERT_TRUE(planner_->given.has_value());
+  EXPECT_EQ(planner_->given->poses.size(), planned);
+
+  // No route any more: an empty path, so the last one is not followed.
   wall_off(1.55, 3.05);
   set_goal(1.55, 3.05);
   planner_->update(nav_state_);
-  seen = paths.get();
-  ASSERT_TRUE(seen);
-  EXPECT_TRUE(seen->poses.empty());
+  ASSERT_TRUE(planner_->given.has_value());
+  EXPECT_TRUE(planner_->given->poses.empty());
 }
 
 TEST_F(CostmapPlannerTest, GivenParametersAreRead)
@@ -593,6 +603,6 @@ TEST_F(CostmapPlannerTest, TwoPlannersOfOneProcessKeepTheirOwnMemory)
   other_state.set("robot_pose", nav_state_.get<nav_msgs::msg::Odometry>("robot_pose"));
   other_state.set("goals", nav_state_.get<nav_msgs::msg::Goals>("goals"));
   other.update(other_state);
-  ASSERT_TRUE(other_state.has("path"));
-  EXPECT_FALSE(other_state.get<nav_msgs::msg::Path>("path").poses.empty());
+  ASSERT_TRUE(other.given.has_value());
+  EXPECT_FALSE(other.given->poses.empty());
 }

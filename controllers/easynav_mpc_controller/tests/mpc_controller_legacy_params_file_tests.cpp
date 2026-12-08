@@ -98,7 +98,10 @@ TEST_F(MpcLegacyParamsFileTest, TheControllerItLoadsCommandsTheRobotWithinThoseL
     pose.pose.orientation.w = 1.0;
     path.poses.push_back(pose);
   }
-  nav_state.set("path", path);
+  // What a planner gives, on "/plan".
+  crom::Component planner("planner_node", "/", easynav::testing::Parameters().arguments());
+  auto plan = planner.connect_out<nav_msgs::msg::Path>("/plan");
+  plan.set(path);
   nav_msgs::msg::Odometry robot_pose;
   robot_pose.header.frame_id = map_frame;
   robot_pose.pose.pose.orientation.w = 1.0;

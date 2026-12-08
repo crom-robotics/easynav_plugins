@@ -246,6 +246,7 @@ MPCController::on_initialize()
   predicted_pub_.reset();
   reference_pub_.reset();
   obstacles_pub_.reset();
+  plan_.emplace(component.connect<nav_msgs::msg::Path>("/plan"));
   predicted_pub_.emplace(
     component.connect_out<nav_msgs::msg::Path>(topic("predicted"), path_capacity));
   reference_pub_.emplace(
@@ -485,10 +486,11 @@ MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
     stop(nav_state, now);
     return;
   }
-  if (!nav_state.has("path") || !nav_state.has("robot_pose")) {
+  const nav_msgs::msg::Path * plan = plan_->get();
+  if (plan == nullptr || !nav_state.has("robot_pose")) {
     return;
   }
-  const auto & path = nav_state.get_safe<nav_msgs::msg::Path>("path");
+  const auto & path = *plan;
   if (path.poses.empty()) {
     reference_.reset();
     stop(nav_state, now);

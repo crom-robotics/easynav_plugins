@@ -69,9 +69,6 @@ public:
   void update(crom::Cycle & cycle, NavState & nav_state) override;
 
 protected:
-  /// Largest path that is published (bytes): some 40000 poses.
-  static constexpr std::size_t kPathCapacity = 4 * 1024 * 1024;
-
   double cost_factor_;        ///< Scaling factor applied to cell cost values.
   double inflation_penalty_;  ///< Extra cost penalty for paths near inflated obstacles.
   double heuristic_scale_ {1.0};  ///< Scaling factor applied to the heuristic term in A*.
@@ -84,12 +81,6 @@ protected:
   int last_sy_ {-1};
   geometry_msgs::msg::Pose last_goal_pose_;
   std::int64_t last_plan_time_ {0};
-
-  /// The computed path, for whoever looks at it (visualization or monitoring).
-  std::optional<crom::Out<nav_msgs::msg::Path>> path_pub_;
-
-  /// @brief Publishes the current path if somebody reads it.
-  void publish_path();
 
   /**
    * @brief Internal A* path planning routine.
@@ -111,8 +102,8 @@ protected:
     const geometry_msgs::msg::Pose & start,
     const geometry_msgs::msg::Pose & goal);
 
-  /// @brief Empties the path (NavState and topic), so a failed plan never keeps the last one.
-  void clear_current_path(std::int64_t now, NavState & nav_state);
+  /// @brief Gives an empty path, so a failed plan never keeps the last one.
+  void clear_current_path(std::int64_t now);
 };
 
 }  // namespace easynav

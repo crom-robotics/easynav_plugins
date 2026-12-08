@@ -85,6 +85,22 @@ public:
   std::set<std::string> configured;
 };
 
+/// What a planner gives: a path on "/plan", told by a component of the test.
+class Plan
+{
+public:
+  Plan()
+  : writer_("planner_node", "/", easynav::testing::Parameters().arguments()),
+    out_(writer_.connect_out<nav_msgs::msg::Path>("/plan", crom::Options::with_capacity(1 << 20)))
+  {}
+
+  void set(const nav_msgs::msg::Path & path) {out_.set(path);}
+
+private:
+  crom::Component writer_;
+  crom::Out<nav_msgs::msg::Path> out_;
+};
+
 /// A path along x from the origin, a pose every 0.1 m.
 inline nav_msgs::msg::Path straight_path(double length)
 {

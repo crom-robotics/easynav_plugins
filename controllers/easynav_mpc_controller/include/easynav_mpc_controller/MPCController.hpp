@@ -114,6 +114,7 @@ protected:
   bool limits_checked_ {false};         ///< check_limits_once() ran since on_initialize().
 
   // Written by the real-time cycle only.
+  std::optional<crom::In<nav_msgs::msg::Path>> plan_;  ///< The path to follow: "/plan".
   std::optional<crom::Out<nav_msgs::msg::Path>> predicted_pub_;
   std::optional<crom::Out<nav_msgs::msg::Path>> reference_pub_;
   std::optional<crom::Out<sensor_msgs::msg::PointCloud2>> obstacles_pub_;

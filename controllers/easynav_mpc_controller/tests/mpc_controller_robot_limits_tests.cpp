@@ -59,13 +59,14 @@ protected:
   }
 
   // A straight path ahead of a robot at the origin.
-  static void navigating(easynav::NavState & nav_state)
+  void navigating(easynav::NavState & nav_state)
   {
-    nav_state.set("path", mpc_test::straight_path(6.0));
+    plan_.set(mpc_test::straight_path(6.0));
     nav_state.set("robot_pose", mpc_test::robot_at(0.0, 0.0, 0.0));
   }
 
   easynav::testing::Domain domain_;
+  mpc_test::Plan plan_;
 };
 
 TEST_F(MpcRobotLimitsTest, DeprecatedParametersStillApply)

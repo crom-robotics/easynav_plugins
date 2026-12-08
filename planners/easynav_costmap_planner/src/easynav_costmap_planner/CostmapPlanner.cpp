@@ -157,26 +157,6 @@ void CostmapPlanner::on_initialize()
   inflation_penalty_ = parameter("inflation_penalty", 5.0);
   heuristic_scale_ = parameter("heuristic_scale", 1.0);
   continuous_replan_ = parameter("continuous_replan", true);
-
-  path_pub_.emplace(
-    get_component().connect_out<nav_msgs::msg::Path>(
-      topic("path"), crom::Options::with_capacity(kPathCapacity)));
-}
-
-void CostmapPlanner::publish_path()
-{
-  if (path_pub_->readers() == 0) {return;}
-  try {
-    path_pub_->set(current_path_);
-  } catch (const crom::Error & e) {
-    // The path is still planned and followed: only who looks at it misses it
-    static crom::Throttle rarely(std::chrono::seconds(1));
-    if (rarely()) {
-      get_component().warn(
-        "[%s] path of %zu poses not published: %s", get_plugin_name().c_str(),
-        current_path_.poses.size(), e.what());
-    }
-  }
 }
 
 void CostmapPlanner::update(crom::Cycle & cycle, NavState & nav_state)
@@ -190,7 +170,7 @@ void CostmapPlanner::update(crom::Cycle & cycle, NavState & nav_state)
 
   const auto & goals = nav_state.get<nav_msgs::msg::Goals>("goals");
   if (goals.goals.empty()) {
-    clear_current_path(now, nav_state);
+    clear_current_path(now);
     return;
   }
 
@@ -207,7 +187,7 @@ void CostmapPlanner::update(crom::Cycle & cycle, NavState & nav_state)
   if (goals.header.frame_id != tf_info.map_frame) {
     get_component().warn("Goals frame is not '%s': %s", tf_info.map_frame.c_str(),
       goals.header.frame_id.c_str());
-    clear_current_path(now, nav_state);
+    clear_current_path(now);
     return;
   }
 
@@ -215,7 +195,7 @@ void CostmapPlanner::update(crom::Cycle & cycle, NavState & nav_state)
   if (!map.worldToMap(goal.position.x, goal.position.y, gx, gy)) {
     get_component().warn("Goal (%.2f, %.2f) is outside the map", goal.position.x,
       goal.position.y);
-    clear_current_path(now, nav_state);
+    clear_current_path(now);
     return;
   }
 
@@ -252,7 +232,7 @@ void CostmapPlanner::update(crom::Cycle & cycle, NavState & nav_state)
     // Only allow skipping when continuous_replan_ is disabled (event-based planning)
     if (!continuous_replan_ && same_start_cell && same_goal_pose && since_last < 0.05) {
       // Skip re-planning when nothing relevant changed recently
-      nav_state.set("path", current_path_);
+      set_path(current_path_);
       return;
     }
   }
@@ -272,8 +252,6 @@ void CostmapPlanner::update(crom::Cycle & cycle, NavState & nav_state)
       pose_stamped.pose = pose;
       current_path_.poses.push_back(pose_stamped);
     }
-    // Always publish a newly computed path
-    publish_path();
     // Update last inputs snapshot
     unsigned int sx, sy;
     if (map.worldToMap(robot_pose.pose.pose.position.x, robot_pose.pose.pose.position.y, sx, sy)) {
@@ -282,21 +260,20 @@ void CostmapPlanner::update(crom::Cycle & cycle, NavState & nav_state)
     }
     last_goal_pose_ = goal;
     last_plan_time_ = now;
-    nav_state.set("path", current_path_);
+    set_path(current_path_);
   } else {
     // No route to the goal.
-    clear_current_path(now, nav_state);
+    clear_current_path(now);
   }
 }
 
-void CostmapPlanner::clear_current_path(std::int64_t now, NavState & nav_state)
+void CostmapPlanner::clear_current_path(std::int64_t now)
 {
   if (!current_path_.poses.empty()) {
     current_path_.poses.clear();
     current_path_.header.stamp = to_stamp(now);
-    publish_path();
   }
-  nav_state.set("path", current_path_);
+  set_path(current_path_);
 }
 
 std::vector<geometry_msgs::msg::Pose> CostmapPlanner::a_star_path(
