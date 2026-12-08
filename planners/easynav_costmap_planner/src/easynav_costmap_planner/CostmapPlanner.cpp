@@ -157,18 +157,21 @@ void CostmapPlanner::on_initialize()
   inflation_penalty_ = parameter("inflation_penalty", 5.0);
   heuristic_scale_ = parameter("heuristic_scale", 1.0);
   continuous_replan_ = parameter("continuous_replan", true);
+
+  goals_.emplace(get_component().connect<nav_msgs::msg::Goals>("/goals"));
 }
 
 void CostmapPlanner::update(crom::Cycle & cycle, NavState & nav_state)
 {
-  if (!nav_state.has("goals") || !nav_state.has("robot_pose") || !nav_state.has("map")) {
+  const nav_msgs::msg::Goals * goals_in = goals_->get();
+  if (goals_in == nullptr || !nav_state.has("robot_pose") || !nav_state.has("map")) {
     return;
   }
 
   // The same instant for everything this update does
   const std::int64_t now = cycle.now_ns();
 
-  const auto & goals = nav_state.get<nav_msgs::msg::Goals>("goals");
+  const auto & goals = *goals_in;
   if (goals.goals.empty()) {
     clear_current_path(now);
     return;

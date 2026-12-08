@@ -101,7 +101,14 @@ protected:
     goal.pose.position.y = y;
     goal.pose.orientation.w = 1.0;
     goals.goals.push_back(goal);
-    nav_state_.set("goals", goals);
+    send_goals(goals);
+  }
+
+  // What the goal manager does: the goals on "/goals".
+  void send_goals(const nav_msgs::msg::Goals & goals)
+  {
+    goals_out_.set(goals);
+    goals_sent_ = goals;
   }
 
   // Lethal ring around (x, y).
@@ -204,6 +211,10 @@ protected:
   }
 
   easynav::testing::Domain domain_;
+  crom::Component goal_manager_ {"system_node", "/", easynav::testing::Parameters().arguments()};
+  crom::Out<nav_msgs::msg::Goals> goals_out_ {goal_manager_.connect_out<nav_msgs::msg::Goals>(
+      "/goals")};
+  nav_msgs::msg::Goals goals_sent_;
   std::unique_ptr<crom::Component> node_;
   std::shared_ptr<TestableCostmapPlanner> planner_;
   easynav::Costmap2D map_;
@@ -453,7 +464,7 @@ TEST_F(CostmapPlannerTest, NoGoalClearsThePath)
   planner_->update(nav_state_);
   ASSERT_FALSE(path().poses.empty());
 
-  nav_state_.set("goals", nav_msgs::msg::Goals());
+  send_goals(nav_msgs::msg::Goals());
   planner_->update(nav_state_);
   EXPECT_TRUE(path().poses.empty());
 
@@ -484,9 +495,9 @@ TEST_F(CostmapPlannerTest, GoalInAnotherFrameClearsThePath)
   planner_->update(nav_state_);
   ASSERT_FALSE(path().poses.empty());
 
-  auto goals = nav_state_.get<nav_msgs::msg::Goals>("goals");
+  auto goals = goals_sent_;
   goals.header.frame_id = "odom";
-  nav_state_.set("goals", goals);
+  send_goals(goals);
   planner_->update(nav_state_);
   EXPECT_TRUE(path().poses.empty());
 }
@@ -601,7 +612,7 @@ TEST_F(CostmapPlannerTest, TwoPlannersOfOneProcessKeepTheirOwnMemory)
   other_state.set("map", map_);
   other_state.set("map_time", other_node.now_ns());
   other_state.set("robot_pose", nav_state_.get<nav_msgs::msg::Odometry>("robot_pose"));
-  other_state.set("goals", nav_state_.get<nav_msgs::msg::Goals>("goals"));
+  // The goals: the same /goals as the first one.
   other.update(other_state);
   ASSERT_TRUE(other.given.has_value());
   EXPECT_FALSE(other.given->poses.empty());

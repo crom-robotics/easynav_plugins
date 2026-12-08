@@ -26,6 +26,7 @@
 #include "crom/crom.hpp"
 
 #include "geometry_msgs/msg/pose.hpp"
+#include "nav_msgs/msg/goals.hpp"
 #include "nav_msgs/msg/path.hpp"
 
 #include "easynav_core/PlannerMethodBase.hpp"
@@ -74,6 +75,7 @@ protected:
   double heuristic_scale_ {1.0};  ///< Scaling factor applied to the heuristic term in A*.
   bool continuous_replan_ {true};    ///< Wheter replan path at freq time
   nav_msgs::msg::Path current_path_;  ///< Most recently computed path.
+  std::optional<crom::In<nav_msgs::msg::Goals>> goals_;  ///< Where to go: "/goals".
   geometry_msgs::msg::Pose current_goal_;  ///< Current goal.
 
   /// What the last plan was made from, to skip planning again when nothing changed.
