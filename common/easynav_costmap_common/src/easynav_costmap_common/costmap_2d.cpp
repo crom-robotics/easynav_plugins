@@ -61,7 +61,7 @@ Costmap2D::Costmap2D(
 }
 
 Costmap2D::Costmap2D(const nav_msgs::msg::OccupancyGrid & map)
-: default_value_(FREE_SPACE), last_modified_(map.header.stamp)
+: default_value_(FREE_SPACE), last_modified_(easynav::to_ns(map.header.stamp))
 {
   access_ = new mutex_t();
 
@@ -127,8 +127,7 @@ void Costmap2D::resetMaps()
   std::unique_lock<mutex_t> lock(*access_);
   memset(costmap_, default_value_, size_x_ * size_y_ * sizeof(unsigned char));
 
-  const int64_t new_stamp_ns = last_modified_.nanoseconds() + 1;
-  last_modified_ = rclcpp::Time(new_stamp_ns, last_modified_.get_clock_type());
+  ++last_modified_;
 }
 
 void Costmap2D::resetMap(unsigned int x0, unsigned int y0, unsigned int xn, unsigned int yn)
@@ -145,8 +144,7 @@ void Costmap2D::resetMapToValue(
     memset(costmap_ + y, value, len * sizeof(unsigned char));
   }
 
-  const int64_t new_stamp_ns = last_modified_.nanoseconds() + 1;
-  last_modified_ = rclcpp::Time(new_stamp_ns, last_modified_.get_clock_type());
+  ++last_modified_;
 }
 
 bool Costmap2D::copyCostmapWindow(
@@ -215,12 +213,7 @@ bool Costmap2D::copyWindow(
     sz_x, sz_y);
 
   {
-    const auto source_stamp = source.getLastModifiedStamp();
-    std::unique_lock<mutex_t> lock(*access_);
-    const int64_t new_stamp_ns = std::max(
-      last_modified_.nanoseconds(),
-      source_stamp.nanoseconds()) + 1;
-    last_modified_ = rclcpp::Time(new_stamp_ns, last_modified_.get_clock_type());
+    last_modified_ = std::max(last_modified_, source.getLastModifiedStamp()) + 1;
   }
   return true;
 }
@@ -230,9 +223,7 @@ Costmap2D::toOccupancyGridMsg(nav_msgs::msg::OccupancyGrid & msg) const
 {
   std::lock_guard<mutex_t> lock(*access_);
 
-  const int64_t stamp_ns = last_modified_.nanoseconds();
-  msg.header.stamp.sec = static_cast<int32_t>(stamp_ns / 1000000000LL);
-  msg.header.stamp.nanosec = static_cast<uint32_t>(stamp_ns % 1000000000LL);
+  msg.header.stamp = easynav::to_stamp(last_modified_);
 
   msg.info.width = size_x_;
   msg.info.height = size_y_;
@@ -263,7 +254,7 @@ Costmap2D::toOccupancyGridMsg(nav_msgs::msg::OccupancyGrid & msg) const
   }
 }
 
-rclcpp::Time Costmap2D::getLastModifiedStamp() const
+std::int64_t Costmap2D::getLastModifiedStamp() const
 {
   std::lock_guard<mutex_t> lock(*access_);
   return last_modified_;
@@ -272,8 +263,7 @@ rclcpp::Time Costmap2D::getLastModifiedStamp() const
 void Costmap2D::touch()
 {
   std::lock_guard<mutex_t> lock(*access_);
-  const int64_t new_stamp_ns = last_modified_.nanoseconds() + 1;
-  last_modified_ = rclcpp::Time(new_stamp_ns, last_modified_.get_clock_type());
+  ++last_modified_;
 }
 
 Costmap2D & Costmap2D::operator=(const Costmap2D & map)
@@ -360,8 +350,7 @@ void Costmap2D::setCost(unsigned int mx, unsigned int my, unsigned char cost)
   }
 
   costmap_[index] = cost;
-  const int64_t new_stamp_ns = last_modified_.nanoseconds() + 1;
-  last_modified_ = rclcpp::Time(new_stamp_ns, last_modified_.get_clock_type());
+  ++last_modified_;
 }
 
 void Costmap2D::mapToWorld(unsigned int mx, unsigned int my, double & wx, double & wy) const

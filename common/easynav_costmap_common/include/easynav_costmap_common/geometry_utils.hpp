@@ -21,7 +21,7 @@
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "geometry_msgs/msg/point.hpp"
 #include "geometry_msgs/msg/quaternion.hpp"
-#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
+#include "easynav_common/Transforms.hpp"
 #include "nav_msgs/msg/path.hpp"
 
 namespace easynav
@@ -34,9 +34,7 @@ namespace easynav
  */
 inline geometry_msgs::msg::Quaternion orientationAroundZAxis(double angle)
 {
-  tf2::Quaternion q;
-  q.setRPY(0, 0, angle);  // void returning function
-  return tf2::toMsg(q);
+  return quaternion_from_yaw(angle);
 }
 
 /**

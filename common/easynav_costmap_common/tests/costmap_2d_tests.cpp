@@ -17,7 +17,6 @@
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
-#include "rclcpp/time.hpp"
 
 using easynav::Costmap2D;
 
@@ -162,7 +161,7 @@ TEST_F(Costmap2DTest, TimestampFromOccupancyGridConstructor)
 
   Costmap2D map(in);
   const int64_t expected_ns = 123LL * 1000000000LL + 456LL;
-  EXPECT_EQ(map.getLastModifiedStamp().nanoseconds(), expected_ns);
+  EXPECT_EQ(map.getLastModifiedStamp(), expected_ns);
 
   nav_msgs::msg::OccupancyGrid out;
   map.toOccupancyGridMsg(out);
@@ -187,7 +186,7 @@ TEST_F(Costmap2DTest, TimestampFromCopyConstructor)
   Costmap2D copy(original);
 
   const int64_t expected_ns = 10LL * 1000000000LL + 20LL;
-  EXPECT_EQ(copy.getLastModifiedStamp().nanoseconds(), expected_ns);
+  EXPECT_EQ(copy.getLastModifiedStamp(), expected_ns);
 
   nav_msgs::msg::OccupancyGrid out;
   copy.toOccupancyGridMsg(out);
@@ -211,11 +210,11 @@ TEST_F(Costmap2DTest, TimestampUpdatedBySetCost)
   const int64_t expected_ns = 7LL * 1000000000LL + 8LL;
 
   map.setCost(1, 1, 100);
-  EXPECT_EQ(map.getLastModifiedStamp().nanoseconds(), expected_ns + 1);
+  EXPECT_EQ(map.getLastModifiedStamp(), expected_ns + 1);
 
   // Setting the same value should not change the stamp.
   map.setCost(1, 1, 100);
-  EXPECT_EQ(map.getLastModifiedStamp().nanoseconds(), expected_ns + 1);
+  EXPECT_EQ(map.getLastModifiedStamp(), expected_ns + 1);
 
   nav_msgs::msg::OccupancyGrid out;
   map.toOccupancyGridMsg(out);

@@ -19,10 +19,8 @@
   <buildtool_depend>ament_cmake</buildtool_depend>
 
   <depend>easynav_common</depend>
-  <depend>geometry_msgs</depend>
-  <depend>nav_msgs</depend>
-  <depend>rclcpp</depend>
-  <depend>tf2_geometry_msgs</depend>
+  <depend>crom_geometry_msgs</depend>
+  <depend>crom_nav_msgs</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_cmake_copyright</test_depend>
