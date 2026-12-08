@@ -19,6 +19,7 @@
 #ifndef EASYNAV_COSTMAP_PLANNER__COSTMAPPLANNER_HPP_
 #define EASYNAV_COSTMAP_PLANNER__COSTMAPPLANNER_HPP_
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -26,6 +27,7 @@
 #include "crom/crom.hpp"
 
 #include "geometry_msgs/msg/pose.hpp"
+#include "easynav_interfaces/msg/costmap.hpp"
 #include "nav_msgs/msg/goals.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/path.hpp"
@@ -79,6 +81,17 @@ protected:
   std::optional<crom::In<nav_msgs::msg::Goals>> goals_;  ///< Where to go: "/goals".
   /// Where the robot is: "/odometry/filtered".
   std::optional<crom::In<nav_msgs::msg::Odometry>> robot_pose_;
+  /// The costmap, with its exact costs: "/global_costmap/costmap_raw".
+  std::optional<crom::In<easynav_interfaces::msg::Costmap>> costmap_in_;
+  /// The last costmap that arrived, if it made sense; and the instant of what it shows.
+  std::optional<Costmap2D> costmap_;
+  std::int64_t costmap_time_ {0};
+  crom::Throttle bad_costmap_ {std::chrono::seconds(1)};
+  crom::Throttle costmap_elsewhere_ {std::chrono::seconds(1)};
+
+  /// @brief The costmap, taken again when a new one arrived; nullptr while there is none
+  /// that makes sense (then nothing is planned).
+  const Costmap2D * costmap();
   geometry_msgs::msg::Pose current_goal_;  ///< Current goal.
 
   /// What the last plan was made from, to skip planning again when nothing changed.

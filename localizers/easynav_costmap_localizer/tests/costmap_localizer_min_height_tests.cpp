@@ -15,6 +15,7 @@
 /// \brief AMCLLocalizer "min_height": points below it are floor hits, not used to correct.
 /// And what the correction does when it has nothing to correct with.
 
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -52,7 +53,7 @@ protected:
 
     easynav::NavState nav_state;
     easynav::Costmap2D map(80, 80, 0.05, -2.0, -2.0);
-    nav_state.set("map.base", map);
+    map_server_.tell(map);
 
     easynav::PointPerception perception;
     perception.frame_id = easynav::get_tf_info().robot_footprint_frame;
@@ -95,7 +96,7 @@ TEST_F(CostmapAMCLMinHeightTest, WithoutPerceptionsNothingIsCorrectedAndItIsSaid
 {
   auto localizer = make();
   easynav::NavState nav_state;
-  nav_state.set("map.base", easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
+  map_server_.tell(easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
   LogCapture log;
   for (int i = 0; i < 20; ++i) {
     localizer->correct(nav_state);
@@ -116,8 +117,37 @@ TEST_F(CostmapAMCLMinHeightTest, WithoutMapNothingIsCorrected)
   for (int i = 0; i < 20; ++i) {
     localizer->correct(nav_state);
   }
-  EXPECT_EQ(log.count({"There is yet no a map.base map"}), 1u);
+  EXPECT_EQ(log.count({"There is no map on /map yet"}), 1u);
   EXPECT_FALSE(localizer->quality_.has_data());
+}
+
+TEST_F(CostmapAMCLMinHeightTest, AMapOnMapThatMakesNoSenseIsNotTakenAndTheOneThereWasIsKept)
+{
+  auto localizer = make();
+  easynav::NavState nav_state;
+  nav_state.set("scan", wall_ahead());
+  map_server_.tell(easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
+  localizer->correct(nav_state);
+  ASSERT_TRUE(localizer->quality_.has_data()) << "the map is taken";
+
+  // Fewer cells than its size says, a resolution that is no length, an origin nowhere.
+  std::vector<nav_msgs::msg::OccupancyGrid> nonsense(3);
+  for (auto & grid : nonsense) {
+    easynav::Costmap2D(10, 10, 0.05, 0.0, 0.0).toOccupancyGridMsg(grid);
+    grid.header.frame_id = "map";
+  }
+  nonsense[0].data.pop_back();
+  nonsense[1].info.resolution = -0.05f;
+  nonsense[2].info.origin.position.x = std::numeric_limits<double>::quiet_NaN();
+  for (const auto & grid : nonsense) {
+    map_server_.tell(grid);
+    LogCapture log;
+    localizer->quality_ = decltype(localizer->quality_)();
+    EXPECT_NO_THROW(localizer->correct(nav_state));
+    EXPECT_LE(log.count({"A map on /map that makes no sense", "the one there was is kept"}), 1u);
+    EXPECT_EQ(log.count({"There is no map on /map yet"}), 0u);
+    EXPECT_TRUE(localizer->quality_.has_data()) << "still corrected with the 80 x 80 one";
+  }
 }
 
 TEST_F(CostmapAMCLMinHeightTest, AnEmptyMapCorrectsNothing)
@@ -125,10 +155,10 @@ TEST_F(CostmapAMCLMinHeightTest, AnEmptyMapCorrectsNothing)
   auto localizer = make();
   easynav::NavState nav_state;
   nav_state.set("scan", wall_ahead());
-  nav_state.set("map.base", easynav::Costmap2D());
+  map_server_.tell(easynav::Costmap2D());
   LogCapture log;
   localizer->correct(nav_state);
-  EXPECT_EQ(log.count({"The map.base map is empty"}), 1u);
+  EXPECT_EQ(log.count({"The map on /map is empty"}), 1u);
   EXPECT_FALSE(localizer->quality_.has_data());
   // Nor does a whole update with it, reseed included
   update(nav_state, 3);
@@ -142,7 +172,7 @@ TEST_F(CostmapAMCLMinHeightTest, AnEmptyOrInvalidPerceptionGivesNoPoints)
 {
   auto localizer = make();
   easynav::NavState nav_state;
-  nav_state.set("map.base", easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
+  map_server_.tell(easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
   easynav::PointPerception perception;
   perception.frame_id = easynav::get_tf_info().robot_footprint_frame;
   perception.valid = true;
@@ -159,7 +189,7 @@ TEST_F(CostmapAMCLMinHeightTest, PointsInAFrameNobodyToldAboutAreLeftOut)
 {
   auto localizer = make();
   easynav::NavState nav_state;
-  nav_state.set("map.base", easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
+  map_server_.tell(easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
   auto perception = wall_ahead();
   perception.frame_id = "a_laser_without_transform";
   nav_state.set("scan", perception);

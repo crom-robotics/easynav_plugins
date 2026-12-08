@@ -56,7 +56,8 @@ ObstacleFilter::on_initialize()
 }
 
 void
-ObstacleFilter::update(crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state)
+ObstacleFilter::update(
+  crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state, CostmapLayers & layers)
 {
   const auto & perceptions = nav_state.get_no_group<PointPerception>();
   if (perceptions.empty()) {
@@ -66,14 +67,7 @@ ObstacleFilter::update(crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state)
     return;
   }
 
-  if (!nav_state.has("map")) {
-    if (no_map_()) {
-      get_component().warn("[%s] There is no map in NavState", plugin_name_.c_str());
-    }
-    return;
-  }
-  auto dynamic_map_ptr = nav_state.get_ptr<Costmap2D>("map");
-  Costmap2D & dynamic_map = *dynamic_map_ptr;
+  Costmap2D & dynamic_map = layers.map;
 
   // No map yet: nothing to mark
   const double resolution = dynamic_map.getResolution();
@@ -114,7 +108,7 @@ ObstacleFilter::update(crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state)
   const auto & fused = view.as_points();
 
   // Points already in the map frame carry no transform: the map is of this cycle
-  nav_state.set("map_time", stamp != 0 ? stamp : cycle.now_ns());
+  layers.stamp = stamp != 0 ? stamp : cycle.now_ns();
 
   // Where the map is, to tell the points that fall in it
   const double map_min_x = dynamic_map.getOriginX();
@@ -148,10 +142,9 @@ ObstacleFilter::update(crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state)
     }
   }
 
-  if (any) {
-    ObstacleBounds bb{min_x, min_y, max_x, max_y};
-    nav_state.set("map.obstacle_bounds", bb);
-  }
+  // Perceptions, and nothing in them: nothing new to inflate either.
+  layers.obstacle_bounds = any ? ObstacleBounds{min_x, min_y, max_x, max_y} :
+  ObstacleBounds::none();
 }
 
 }  // namespace easynav

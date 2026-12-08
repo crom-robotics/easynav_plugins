@@ -18,23 +18,47 @@
 #define EASYNAV_COSTMAP_MAPS_MANAGER__FILTERS__COSTMAPFILTER_HPP_
 
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <string>
 
 #include "crom/crom.hpp"
 
 #include "easynav_common/types/NavState.hpp"
+#include "easynav_costmap_common/costmap_2d.hpp"
 
 namespace easynav
 {
 
+/// Where the obstacles of an update are, in the map frame: none if min > max.
 struct ObstacleBounds
 {
   double min_x, min_y, max_x, max_y;
+
+  /// No obstacles.
+  static ObstacleBounds none()
+  {
+    return {std::numeric_limits<double>::max(), std::numeric_limits<double>::max(),
+      std::numeric_limits<double>::lowest(), std::numeric_limits<double>::lowest()};
+  }
+
+  bool empty() const {return !(min_x <= max_x && min_y <= max_y);}
+};
+
+/// What the filters of a maps manager work on, one after another, in each of its updates.
+struct CostmapLayers
+{
+  const Costmap2D & base;  ///< The static map (the one on "/map").
+  Costmap2D & map;  ///< The map in the making: the base, and then what each filter adds.
+  std::int64_t stamp {0};  ///< The instant of what it shows; 0 until a filter says.
+  /// Where this update's obstacles are: unknown (none said), none, or a box.
+  std::optional<ObstacleBounds> obstacle_bounds;
 };
 
 /**
  * @class CostmapFilter
- * @brief A step in the making of the dynamic costmap ("map" in the NavState).
+ * @brief A step in the making of the dynamic costmap: it works on the CostmapLayers of
+ * each update of its maps manager.
  *
  * A filter works with the component of the maps manager that makes it: there it declares its
  * parameters ("<maps manager>.<filter>.<name>") and says things for people. Its update is
@@ -61,8 +85,11 @@ public:
    * @brief The work of the filter.
    * @param cycle The cycle it runs in: its time is the time of the whole update.
    * @param tf The transforms as that cycle sees them.
+   * @param nav_state Where the perceptions still are.
+   * @param layers The maps of this update.
    */
-  virtual void update(crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state) = 0;
+  virtual void update(
+    crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state, CostmapLayers & layers) = 0;
 
   const std::string & get_plugin_name() const;
 

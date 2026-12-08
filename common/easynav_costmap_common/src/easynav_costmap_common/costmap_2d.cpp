@@ -38,7 +38,11 @@
 #include "easynav_costmap_common/costmap_2d.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <stdexcept>
+#include <string>
 #include <vector>
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_common/occ_grid_values.hpp"
@@ -89,6 +93,47 @@ Costmap2D::Costmap2D(const nav_msgs::msg::OccupancyGrid & map)
         (easynav::OCC_GRID_OCCUPIED - easynav::OCC_GRID_FREE));
     }
   }
+}
+
+Costmap2D::Costmap2D(const easynav_interfaces::msg::Costmap & map)
+: default_value_(FREE_SPACE), last_modified_(easynav::to_ns(map.header.stamp))
+{
+  const auto & p = map.origin.position;
+  // A costmap with no cells says there is no map; with cells, they must be somewhere.
+  const bool has_cells = map.width != 0 && map.height != 0;
+  if (has_cells && (!std::isfinite(map.resolution) || map.resolution <= 0.0 ||
+    !std::isfinite(p.x) || !std::isfinite(p.y)))
+  {
+    throw std::invalid_argument("a costmap needs a positive resolution and a finite origin");
+  }
+  if (static_cast<std::uint64_t>(map.width) * map.height != map.data.size()) {
+    throw std::invalid_argument(
+            "a costmap of " + std::to_string(map.width) + " x " + std::to_string(map.height) +
+            " cells has " + std::to_string(map.data.size()) + " costs");
+  }
+  access_ = new mutex_t();
+  size_x_ = map.width;
+  size_y_ = map.height;
+  resolution_ = has_cells ? map.resolution : 0.0;
+  origin_x_ = has_cells ? p.x : 0.0;
+  origin_y_ = has_cells ? p.y : 0.0;
+  costmap_ = new unsigned char[map.data.size()];
+  std::copy(map.data.begin(), map.data.end(), costmap_);
+}
+
+void
+Costmap2D::toCostmapMsg(easynav_interfaces::msg::Costmap & msg) const
+{
+  std::lock_guard<mutex_t> lock(*access_);
+  msg.header.stamp = easynav::to_stamp(last_modified_);
+  msg.resolution = resolution_;
+  msg.width = size_x_;
+  msg.height = size_y_;
+  msg.origin = geometry_msgs::msg::Pose();
+  msg.origin.position.x = origin_x_;
+  msg.origin.position.y = origin_y_;
+  msg.origin.orientation.w = 1.0;
+  msg.data.assign(costmap_, costmap_ + static_cast<std::size_t>(size_x_) * size_y_);
 }
 
 void Costmap2D::deleteMaps()

@@ -24,6 +24,8 @@
 
 #include "gtest/gtest.h"
 
+#include "nav_msgs/msg/occupancy_grid.hpp"
+
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
@@ -151,11 +153,18 @@ using localizer_testing::TestAMCLLocalizer;
 /// 4 x 4 m, free, with a wall along x = 1 m.
 easynav::Costmap2D walled_map()
 {
-  easynav::Costmap2D map(80, 80, 0.05, -2.0, -2.0);
+  // As maps are published, with the resolution of an occupancy grid (a float). The wall is
+  // the two cells on either side of x = 1 m: points right on it fall in one or the other,
+  // whatever the rounding.
+  nav_msgs::msg::OccupancyGrid grid;
+  easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0).toOccupancyGridMsg(grid);
+  easynav::Costmap2D map(grid);
   for (unsigned int cy = 0; cy < 80; ++cy) {
-    unsigned int cx, unused;
-    map.worldToMap(1.0, 0.0, cx, unused);
-    map.setCost(cx, cy, easynav::LETHAL_OBSTACLE);
+    for (const double x : {0.99, 1.01}) {
+      unsigned int cx, unused;
+      map.worldToMap(x, 0.0, cx, unused);
+      map.setCost(cx, cy, easynav::LETHAL_OBSTACLE);
+    }
   }
   return map;
 }
@@ -189,7 +198,7 @@ TEST_F(AMCLScoresTest, TheScoresTellARightPoseFromAWrongOne)
     .set("scores_localizer.num_particles", 100)
     .set("scores_localizer.random_particles_max_fraction", 0.25), "scores_localizer");
   easynav::NavState nav_state;
-  nav_state.set("map.base", walled_map());
+  map_server_.tell(walled_map());
   see_the_wall(nav_state);
 
   place_all(*localizer, 0.0);  // where the robot is: the wall 1 m ahead
@@ -322,7 +331,7 @@ TEST_F(AMCLScoresTest, PointsOutOfTheMapAreMisses)
 {
   auto localizer = make_named("border_localizer", 10);
   easynav::NavState nav_state;
-  nav_state.set("map.base", walled_map());
+  map_server_.tell(walled_map());
   see_the_wall(nav_state);
   // 0.9 m beyond the map's +x border (2 m): every point is out of the map
   place_all(*localizer, 2.0);
@@ -400,7 +409,7 @@ TEST_F(AMCLScoresTest, TheCorrectionWeighsEachParticleByItsHits)
 {
   auto localizer = make_named("weights_localizer", 4);
   easynav::NavState nav_state;
-  nav_state.set("map.base", walled_map());
+  map_server_.tell(walled_map());
   see_the_wall(nav_state);
   auto & ps = localizer->particles_;
   // On the pose, turned so that it misses, half a meter short, and out of the map
@@ -440,7 +449,7 @@ TEST_F(AMCLScoresTest, TheUpdateTellsTheScoresInTheNavState)
   ASSERT_TRUE(last_pose_.has_value());
   ASSERT_TRUE(nav_state.has("localizer.amcl.covariance_trace"));
 
-  nav_state.set("map.base", walled_map());
+  map_server_.tell(walled_map());
   see_the_wall(nav_state);
   update(nav_state);
   ASSERT_TRUE(nav_state.has("localizer.amcl.match_score"));

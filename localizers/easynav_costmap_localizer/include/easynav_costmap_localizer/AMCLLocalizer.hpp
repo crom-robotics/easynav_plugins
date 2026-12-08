@@ -34,6 +34,7 @@
 #include "geometry_msgs/msg/pose_array.hpp"
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 #include "geometry_msgs/msg/twist.hpp"
+#include "nav_msgs/msg/occupancy_grid.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 
 #include "easynav_core/LocalizerMethodBase.hpp"
@@ -235,6 +236,15 @@ protected:
 
   /// Initial poses: read in the update that is not real-time.
   std::optional<crom::In<geometry_msgs::msg::PoseWithCovarianceStamped>> init_pose_in_;
+
+  /// The map the particles are weighed against: "/map", latched.
+  std::optional<crom::In<nav_msgs::msg::OccupancyGrid>> map_in_;
+  /// The last map from "/map" that made sense, as a costmap; none yet at first.
+  std::optional<Costmap2D> base_map_;
+
+  /// @brief The base map, taken again when a new one arrived; nullptr while there is none.
+  /// Only from the update that is not real-time: the one that weighs and reseeds.
+  const Costmap2D * base_map();
 
   /// @brief Whether to start from the last known pose after a reconfiguration.
   bool use_last_known_pose_ {true};

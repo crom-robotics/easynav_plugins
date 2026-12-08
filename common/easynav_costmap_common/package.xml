@@ -21,6 +21,8 @@
   <depend>easynav_common</depend>
   <depend>crom_geometry_msgs</depend>
   <depend>crom_nav_msgs</depend>
+  <!-- The costmap as a message, with its exact costs -->
+  <depend>easynav_interfaces</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_cmake_copyright</test_depend>

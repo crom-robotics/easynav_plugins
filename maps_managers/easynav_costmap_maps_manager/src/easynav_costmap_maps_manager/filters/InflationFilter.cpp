@@ -109,17 +109,10 @@ InflationFilter::on_initialize()
 }
 
 void
-InflationFilter::update(crom::Cycle & /*cycle*/, crom::Tf & /*tf*/, NavState & nav_state)
+InflationFilter::update(
+  crom::Cycle & /*cycle*/, crom::Tf & /*tf*/, NavState & /*nav_state*/, CostmapLayers & layers)
 {
-  if (!nav_state.has("map") || !nav_state.has("map.base")) {
-    if (no_map_()) {
-      get_component().warn("[%s] There is no map in NavState", plugin_name_.c_str());
-    }
-    return;
-  }
-
-  auto dynamic_map_ptr = nav_state.get_ptr<Costmap2D>("map");
-  Costmap2D & dynamic_map = *dynamic_map_ptr;
+  Costmap2D & dynamic_map = layers.map;
 
   const int size_x = dynamic_map.getSizeInCellsX();
   const int size_y = dynamic_map.getSizeInCellsY();
@@ -130,7 +123,7 @@ InflationFilter::update(crom::Cycle & /*cycle*/, crom::Tf & /*tf*/, NavState & n
     return;
   }
 
-  const auto & base_map = nav_state.get<Costmap2D>("map.base");
+  const auto & base_map = layers.base;
 
   // The base inflation is merged cell by cell: both maps must be the same grid
   const bool same_grid = base_map.getSizeInCellsX() == dynamic_map.getSizeInCellsX() &&
@@ -139,7 +132,7 @@ InflationFilter::update(crom::Cycle & /*cycle*/, crom::Tf & /*tf*/, NavState & n
   if (!same_grid) {
     if (not_same_grid_()) {
       get_component().warn(
-        "[%s] 'map' (%d x %d) and 'map.base' (%u x %u) are not the same grid: "
+        "[%s] the costmap (%d x %d) and the base map (%u x %u) are not the same grid: "
         "the base map is not inflated", plugin_name_.c_str(), size_x, size_y,
         base_map.getSizeInCellsX(), base_map.getSizeInCellsY());
     }
@@ -159,8 +152,11 @@ InflationFilter::update(crom::Cycle & /*cycle*/, crom::Tf & /*tf*/, NavState & n
   int max_i = size_x;
   int max_j = size_y;
 
-  if (nav_state.has("map.obstacle_bounds")) {
-    const auto & bb = nav_state.get<ObstacleBounds>("map.obstacle_bounds");
+  if (layers.obstacle_bounds && layers.obstacle_bounds->empty()) {
+    // No obstacles in this update: nothing of them to inflate.
+    max_i = max_j = 0;
+  } else if (layers.obstacle_bounds) {
+    const auto & bb = *layers.obstacle_bounds;
 
     // The cells of the bounds, kept inside the map: obstacles outside it were not marked
     auto cell = [resolution](double world, double origin, int size) {
@@ -196,8 +192,6 @@ InflationFilter::update(crom::Cycle & /*cycle*/, crom::Tf & /*tf*/, NavState & n
       }
     }
   }
-
-  nav_state.set("map", dynamic_map_ptr);
 }
 
 unsigned int

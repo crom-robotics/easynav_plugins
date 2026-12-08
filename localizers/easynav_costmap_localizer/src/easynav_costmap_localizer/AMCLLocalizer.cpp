@@ -350,6 +350,12 @@ AMCLLocalizer::on_initialize()
   estimate_pub_.emplace(
     get_component().connect_out<geometry_msgs::msg::PoseWithCovarianceStamped>(topic("pose")));
 
+  // The map, also when it was published before this localizer existed.
+  crom::Options map_options;
+  map_options.transient_local = true;
+  map_in_.emplace(get_component().connect<nav_msgs::msg::OccupancyGrid>("/map", map_options));
+  base_map_.reset();
+
   init_pose_in_.emplace(
     get_component().connect<geometry_msgs::msg::PoseWithCovarianceStamped>("initialpose"));
   // An initial pose given before this localizer existed is not for it: the topic keeps its
@@ -378,6 +384,28 @@ AMCLLocalizer::update_rt(crom::Cycle & cycle, NavState & nav_state)
   nav_state.set("localizer.amcl.covariance_trace", covariance_trace(odom));
 }
 
+const Costmap2D *
+AMCLLocalizer::base_map()
+{
+  if (map_in_ && map_in_->updated()) {
+    const nav_msgs::msg::OccupancyGrid * grid = map_in_->get();
+    // A grid whose cells are not its size, or with no length per cell, is no map: the one
+    // there was is kept.
+    // One with no cells is an empty map, not one that makes no sense.
+    const bool no_cells = grid != nullptr && (grid->info.width == 0 || grid->info.height == 0);
+    const bool sound = grid != nullptr &&
+      static_cast<std::uint64_t>(grid->info.width) * grid->info.height == grid->data.size() &&
+      (no_cells || (is_positive(grid->info.resolution) &&
+      std::isfinite(grid->info.origin.position.x) && std::isfinite(grid->info.origin.position.y)));
+    if (sound) {
+      base_map_.emplace(*grid);
+    } else if (rarely_no_map_()) {
+      get_component().warn("A map on /map that makes no sense: the one there was is kept");
+    }
+  }
+  return base_map_ ? &*base_map_ : nullptr;
+}
+
 void
 AMCLLocalizer::update(crom::Cycle & cycle, NavState & nav_state)
 {
@@ -390,8 +418,7 @@ AMCLLocalizer::update(crom::Cycle & cycle, NavState & nav_state)
   correct(nav_state);
 
   if (to_seconds(now - last_reseed_) > reseed_time_) {
-    const Costmap2D * map =
-      nav_state.has("map.base") ? &nav_state.get<Costmap2D>("map.base") : nullptr;
+    const Costmap2D * map = base_map();
     reseed(now, map, map ? random_particles_to_inject() : 0);
     last_reseed_ = now;
   }
@@ -755,19 +782,20 @@ AMCLLocalizer::correct(NavState & nav_state)
     return;
   }
 
-  if (!nav_state.has("map.base")) {
+  const Costmap2D * base = base_map();
+  if (base == nullptr) {
     if (rarely_no_map_()) {
-      get_component().warn("There is yet no a map.base map");
+      get_component().warn("There is no map on /map yet");
     }
     return;
   }
 
-  const auto & map_static = nav_state.get<Costmap2D>("map.base");
+  const auto & map_static = *base;
   if (map_static.getSizeInCellsX() == 0 || map_static.getSizeInCellsY() == 0 ||
     !is_positive(map_static.getResolution()))
   {
     if (rarely_no_map_()) {
-      get_component().warn("The map.base map is empty");
+      get_component().warn("The map on /map is empty");
     }
     return;
   }

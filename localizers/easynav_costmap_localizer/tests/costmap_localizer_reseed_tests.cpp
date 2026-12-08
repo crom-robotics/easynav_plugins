@@ -81,7 +81,7 @@ TEST_F(CostmapAMCLReseedTest, PredictAndReseedOnTwoThreadsKeepEveryParticleOnThe
       map.setCost(x, y, easynav::LETHAL_OBSTACLE);
     }
   }
-  corrections.set("map.base", map);
+  map_server_.tell(map);
   easynav::PointPerception perception;
   perception.frame_id = easynav::get_tf_info().robot_footprint_frame;
   perception.stamp = node_->now_ns();
@@ -415,7 +415,7 @@ TEST_F(CostmapAMCLReseedTest, AFewParticlesAreReseededWithoutEnd)
     EXPECT_NEAR(total, 1.0, 1e-12) << n;
     // And the rest of it works with so few
     easynav::NavState nav_state;
-    nav_state.set("map.base", easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
+    map_server_.tell(easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
     nav_state.set("scan", wall_ahead());
     localizer->on_odometry(localizer_testing::odometry_at(0.0, 0.0, 0.0));
     update_rt(nav_state, 2);
@@ -435,7 +435,7 @@ TEST_F(CostmapAMCLReseedTest, TheUpdateReseedsWhenItsTimeComesAndNotBefore)
   for (unsigned int y = 0; y < 80; ++y) {
     map.setCost(cx, y, easynav::LETHAL_OBSTACLE);
   }
-  nav_state.set("map.base", map);
+  map_server_.tell(map);
 
   // Never: the hits pile up
   make(localizer_testing::exact("test").set("test.reseed_freq", 0.0));

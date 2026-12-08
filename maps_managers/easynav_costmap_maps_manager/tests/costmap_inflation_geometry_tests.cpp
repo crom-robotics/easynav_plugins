@@ -19,6 +19,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -167,31 +168,39 @@ struct InflationBench
 
   void set_maps(const easynav::Costmap2D & base)
   {
-    nav_state.set("map.base", base);
-    nav_state.set("map", base);
+    this->base = base;
+    map = base;
   }
 
   // Marks a cell of the dynamic map, as the obstacle filter does.
   void mark(unsigned int x, unsigned int y)
   {
-    nav_state.get_ptr<easynav::Costmap2D>("map")->setCost(x, y, easynav::LETHAL_OBSTACLE);
+    map.setCost(x, y, easynav::LETHAL_OBSTACLE);
   }
 
+  // One update, with the maps and the bounds of the obstacles as they are.
   void update()
   {
     easynav::testing::in_cycles(
-      node, [&](crom::Cycle & cycle) {filter.update(cycle, tf, nav_state);});
+      node, [&](crom::Cycle & cycle) {
+        easynav::CostmapLayers layers{base, map};
+        layers.obstacle_bounds = bounds;
+        filter.update(cycle, tf, nav_state, layers);
+      });
   }
 
   unsigned char cost(unsigned int x, unsigned int y) const
   {
-    return nav_state.get<easynav::Costmap2D>("map").getCost(x, y);
+    return map.getCost(x, y);
   }
 
   crom::Component node;
   crom::Tf tf;
   TestInflationFilter filter;
   easynav::NavState nav_state;
+  easynav::Costmap2D base;
+  easynav::Costmap2D map;
+  std::optional<easynav::ObstacleBounds> bounds;  // Unknown: the whole map.
 };
 
 }  // namespace
@@ -244,7 +253,7 @@ TEST_F(CostmapInflationGeometryTest, TheBaseMapIsInflatedOnceAndAgainWhenItChang
 
   // In the cycles that follow the dynamic map starts from the base map again.
   for (int i = 0; i < 3; ++i) {
-    bench.nav_state.set("map", base);
+    bench.map = base;
     bench.update();
     EXPECT_EQ(bench.cost(11, 10), easynav::INSCRIBED_INFLATED_OBSTACLE) << "cycle " << i;
     EXPECT_EQ(bench.cost(30, 30), easynav::FREE_SPACE) << "cycle " << i;
@@ -293,7 +302,7 @@ TEST_F(CostmapInflationGeometryTest, OnlyAroundTheBoundsOfTheObstaclesIsInflated
   bench.mark(10, 10);
   bench.mark(30, 30);
   // Whoever marked says where: only (10, 10) is inside.
-  bench.nav_state.set("map.obstacle_bounds", easynav::ObstacleBounds{1.02, 1.02, 1.08, 1.08});
+  bench.bounds = easynav::ObstacleBounds{1.02, 1.02, 1.08, 1.08};
   bench.update();
   EXPECT_EQ(bench.cost(11, 10), easynav::INSCRIBED_INFLATED_OBSTACLE);
   EXPECT_EQ(bench.cost(31, 30), easynav::FREE_SPACE);
@@ -310,31 +319,28 @@ TEST_F(CostmapInflationGeometryTest, BoundsThatMakeNoSenseOrLeaveTheMapAreContai
   for (std::size_t i = 0; i < all.size(); ++i) {
     InflationBench bench(Parameters().set("costmap.inflation.inflation_radius", 0.5));
     bench.mark(10, 10);
-    bench.nav_state.set("map.obstacle_bounds", all[i]);
+    bench.bounds = all[i];
     EXPECT_NO_THROW(bench.update()) << "bounds " << i;
     EXPECT_EQ(bench.cost(10, 10), easynav::LETHAL_OBSTACLE) << "bounds " << i;
     EXPECT_EQ(bench.cost(39, 0), easynav::FREE_SPACE) << "bounds " << i;
   }
 }
 
-TEST_F(CostmapInflationGeometryTest, WithoutMapsNothingIsDoneAndItIsToldOnce)
+TEST_F(CostmapInflationGeometryTest, NoObstaclesInAnUpdateMeansNothingNewToInflate)
 {
-  crom::Component node("maps_manager_node", "/", Parameters().arguments());
-  auto tf = node.tf();
-  easynav::InflationFilter filter;
-  filter.initialize(node, "costmap.inflation");
+  // The obstacle filter says where this update's obstacles are; none, nothing to do there.
+  InflationBench bench;
+  bench.mark(20, 20);
+  bench.bounds = easynav::ObstacleBounds::none();
+  bench.update();
+  EXPECT_EQ(bench.cost(20, 20), easynav::LETHAL_OBSTACLE);
+  EXPECT_EQ(bench.cost(21, 20), easynav::FREE_SPACE) << "not inflated: none were said";
 
-  easynav::NavState nav_state;
-  easynav::testing::LogCapture log;
-  for (int i = 0; i < 3; ++i) {
-    easynav::testing::in_cycles(
-      node, [&](crom::Cycle & cycle) {EXPECT_NO_THROW(filter.update(cycle, tf, nav_state));});
-  }
-  // The dynamic map alone is not enough.
-  nav_state.set("map", easynav::Costmap2D(10, 10, 0.1, 0.0, 0.0, easynav::FREE_SPACE));
-  easynav::testing::in_cycles(
-    node, [&](crom::Cycle & cycle) {EXPECT_NO_THROW(filter.update(cycle, tf, nav_state));});
-  EXPECT_EQ(log.count({"costmap.inflation", "There is no map in NavState"}), 1u);
+  // Not said at all (no obstacle filter before it): the whole map, as always.
+  bench.bounds.reset();
+  bench.update();
+  EXPECT_GT(bench.cost(21, 20), easynav::FREE_SPACE);
+  EXPECT_LT(bench.cost(21, 20), easynav::LETHAL_OBSTACLE);
 }
 
 TEST_F(CostmapInflationGeometryTest, MapsWithoutCellsAreLeftAlone)
@@ -342,7 +348,7 @@ TEST_F(CostmapInflationGeometryTest, MapsWithoutCellsAreLeftAlone)
   InflationBench bench;
   bench.set_maps(easynav::Costmap2D());
   EXPECT_NO_THROW(bench.update());
-  EXPECT_EQ(bench.nav_state.get<easynav::Costmap2D>("map").getSizeInCellsX(), 0u);
+  EXPECT_EQ(bench.map.getSizeInCellsX(), 0u);
 
   // The map arrives later.
   easynav::Costmap2D base(40, 40, 0.1, 0.0, 0.0, easynav::FREE_SPACE);
@@ -357,8 +363,8 @@ TEST_F(CostmapInflationGeometryTest, ADynamicMapThatIsNotTheGridOfTheBaseMapIsSt
   InflationBench bench(Parameters().set("costmap.inflation.inflation_radius", 0.5));
   easynav::Costmap2D base(40, 40, 0.1, 0.0, 0.0, easynav::FREE_SPACE);
   base.setCost(5, 5, easynav::LETHAL_OBSTACLE);
-  bench.nav_state.set("map.base", base);
-  bench.nav_state.set("map", easynav::Costmap2D(80, 20, 0.1, 0.0, 0.0, easynav::FREE_SPACE));
+  bench.base = base;
+  bench.map = easynav::Costmap2D(80, 20, 0.1, 0.0, 0.0, easynav::FREE_SPACE);
   bench.mark(70, 10);
 
   easynav::testing::LogCapture log;

@@ -143,17 +143,19 @@ CostmapMapsManager::on_initialize()
   crom::Options base_options = crom::Options::with_capacity(map_capacity_);
   base_options.depth = 1;
   base_options.transient_local = true;
-  base_occ_pub_.emplace(
-    component.connect_out<nav_msgs::msg::OccupancyGrid>(topic("map"), base_options));
+  base_occ_pub_.emplace(component.connect_out<nav_msgs::msg::OccupancyGrid>("/map", base_options));
 
   dynamic_occ_pub_.emplace(
     component.connect_out<nav_msgs::msg::OccupancyGrid>(
-      topic("dynamic_map"), crom::Options::with_capacity(map_capacity_)));
+      "/global_costmap/costmap", crom::Options::with_capacity(map_capacity_)));
+  costmap_pub_.emplace(
+    component.connect_out<easynav_interfaces::msg::Costmap>(
+      "/global_costmap/costmap_raw", crom::Options::with_capacity(map_capacity_)));
 
   const auto tf_info = get_tf_info();
 
   map_base_ = Costmap2D();
-  dynamic_map_.reset();
+  dynamic_map_ = Costmap2D();
   base_grid_msg_ = nav_msgs::msg::OccupancyGrid();
 
   map_path_ = "/tmp/default.map.yaml";
@@ -222,6 +224,31 @@ CostmapMapsManager::publish_dynamic_map()
         get_plugin_name().c_str(), dynamic_grid_msg_.info.width, dynamic_grid_msg_.info.height,
         map_capacity_, e.what());
     }
+  }
+}
+
+void
+CostmapMapsManager::publish_costmap(std::int64_t stamp)
+{
+  if (!costmap_pub_) {return;}
+  dynamic_map_.toCostmapMsg(costmap_msg_);
+  costmap_msg_.header.frame_id = get_tf_info().map_frame;
+  costmap_msg_.header.stamp = to_stamp(stamp);
+  try {
+    costmap_pub_->set(costmap_msg_);
+  } catch (const crom::Error & e) {
+    // The planner must not plan on an old map as if it were this one: no map instead.
+    if (costmap_not_published_()) {
+      get_component().error(
+        "[%s] costmap of %u x %u cells not published (map_capacity is %zu bytes): %s. An empty "
+        "one instead: nothing is planned", get_plugin_name().c_str(), costmap_msg_.width,
+        costmap_msg_.height, map_capacity_, e.what());
+    }
+    easynav_interfaces::msg::Costmap empty;
+    empty.header = costmap_msg_.header;
+    empty.resolution = costmap_msg_.resolution;
+    empty.origin = costmap_msg_.origin;
+    costmap_pub_->set(empty);
   }
 }
 
@@ -329,42 +356,14 @@ CostmapMapsManager::update(crom::Cycle & cycle, NavState & nav_state)
   take_incoming_map(now);
   serve_savemap();
 
-  // Sync internal base map with NavState, preferring the newest stamp.
-  if (nav_state.has("map.base")) {
-    const auto & external_base = nav_state.get<Costmap2D>("map.base");
-
-    const std::int64_t internal_ns = map_base_.getLastModifiedStamp();
-    const std::int64_t external_ns = external_base.getLastModifiedStamp();
-
-    if (external_ns > internal_ns) {
-      map_base_ = external_base;
-
-      map_base_.toOccupancyGridMsg(base_grid_msg_);
-      base_grid_msg_.header.frame_id = get_tf_info().map_frame;
-      publish_base_map();
-    } else if (internal_ns > external_ns) {
-      nav_state.set("map.base", map_base_);
-    }
-  } else {
-    nav_state.set("map.base", map_base_);
-  }
-
-  if (!dynamic_map_) {
-    dynamic_map_ = std::make_shared<Costmap2D>(map_base_);
-  } else {
-    *dynamic_map_ = map_base_;
-  }
-
-  nav_state.set("map", dynamic_map_);
-
-  if (!nav_state.has("map_time")) {
-    nav_state.set("map_time", now);
-  }
+  // The costmap of this update: the base map, and what the filters add to it.
+  dynamic_map_ = map_base_;
+  CostmapLayers layers{map_base_, dynamic_map_};
 
   for (std::size_t i = 0; i < costmap_filters_.size(); ++i) {
     const auto & filter = costmap_filters_[i];
     try {
-      filter->update(cycle, get_tf(), nav_state);
+      filter->update(cycle, get_tf(), nav_state, layers);
     } catch (const std::exception & e) {
       // The filters that follow still run, and the map is still told
       if (filter_failed_[i]()) {
@@ -375,13 +374,13 @@ CostmapMapsManager::update(crom::Cycle & cycle, NavState & nav_state)
     }
   }
 
-  *dynamic_map_ = nav_state.get<Costmap2D>("map");
-
-  const std::int64_t map_stamp = nav_state.get<std::int64_t>("map_time");
+  // The instant of what it shows: the perceptions it was made with, or this update's.
+  const std::int64_t map_stamp = layers.stamp != 0 ? layers.stamp : now;
+  publish_costmap(map_stamp);
 
   // Converting the map is only worth it when somebody looks at it
   if (dynamic_occ_pub_ && dynamic_occ_pub_->readers() > 0) {
-    dynamic_map_->toOccupancyGridMsg(dynamic_grid_msg_);
+    dynamic_map_.toOccupancyGridMsg(dynamic_grid_msg_);
     dynamic_grid_msg_.header.frame_id = get_tf_info().map_frame;
     dynamic_grid_msg_.header.stamp = to_stamp(map_stamp);
     publish_dynamic_map();

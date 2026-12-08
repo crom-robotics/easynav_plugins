@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <optional>
@@ -26,12 +27,14 @@
 
 #include "gtest/gtest.h"
 
+#include "easynav_interfaces/msg/costmap.hpp"
 #include "nav_msgs/msg/goals.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/path.hpp"
 
 #include "easynav_common/Time.hpp"
 #include "easynav_common/testing/Domain.hpp"
+#include "easynav_common/testing/LogCapture.hpp"
 #include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
@@ -69,8 +72,7 @@ protected:
 
     // Free 4 x 4 m map, robot near a corner.
     map_ = easynav::Costmap2D(kCells, kCells, kResolution, 0.0, 0.0, easynav::FREE_SPACE);
-    nav_state_.set("map", map_);
-    nav_state_.set("map_time", node_->now_ns());
+    send_map();
 
     nav_msgs::msg::Odometry robot;
     robot.header.frame_id = "map";
@@ -78,6 +80,19 @@ protected:
     robot.pose.pose.position.y = 0.55;
     robot.pose.pose.orientation.w = 1.0;
     send_pose(robot);
+  }
+
+  // What the maps manager does: the costmap on "/global_costmap/costmap_raw", made now.
+  // Returns the instant it is stamped with.
+  std::int64_t send_map(const std::string & frame = "map")
+  {
+    easynav_interfaces::msg::Costmap msg;
+    map_.toCostmapMsg(msg);
+    msg.header.frame_id = frame;
+    const std::int64_t stamp = node_->now_ns();
+    msg.header.stamp = easynav::to_stamp(stamp);
+    costmap_out_.set(msg);
+    return stamp;
   }
 
   // What the localizer does: the robot's pose on "/odometry/filtered".
@@ -130,7 +145,7 @@ protected:
         }
       }
     }
-    nav_state_.set("map", map_);
+    send_map();
   }
 
   // Vertical lethal wall at x, across the whole map, optionally leaving a gap at gap_y.
@@ -144,7 +159,7 @@ protected:
         map_.setCost(cx, y, easynav::LETHAL_OBSTACLE);
       }
     }
-    nav_state_.set("map", map_);
+    send_map();
   }
 
   void set_cell(double x, double y, unsigned char cost)
@@ -152,7 +167,7 @@ protected:
     unsigned int cx, cy;
     ASSERT_TRUE(map_.worldToMap(x, y, cx, cy));
     map_.setCost(cx, cy, cost);
-    nav_state_.set("map", map_);
+    send_map();
   }
 
   // Every point along the path's segments, not just its poses, is out of collision.
@@ -186,7 +201,7 @@ protected:
         map_.setCost(x, y, easynav::LETHAL_OBSTACLE);
       }
     }
-    nav_state_.set("map", map_);
+    send_map();
   }
 
   // Cells within r (m) of (x, y) at cost, unless already costlier.
@@ -201,7 +216,7 @@ protected:
         }
       }
     }
-    nav_state_.set("map", map_);
+    send_map();
   }
 
   unsigned char cost_at(const geometry_msgs::msg::Pose & pose) const
@@ -226,6 +241,9 @@ protected:
   crom::Out<nav_msgs::msg::Odometry> pose_out_ {localizer_.connect_out<nav_msgs::msg::Odometry>(
       "/odometry/filtered")};
   nav_msgs::msg::Odometry pose_sent_;
+  crom::Out<easynav_interfaces::msg::Costmap> costmap_out_ {
+    goal_manager_.connect_out<easynav_interfaces::msg::Costmap>(
+      "/global_costmap/costmap_raw", crom::Options::with_capacity(1024 * 1024))};
   std::unique_ptr<crom::Component> node_;
   std::shared_ptr<TestableCostmapPlanner> planner_;
   easynav::Costmap2D map_;
@@ -420,7 +438,7 @@ TEST_F(CostmapPlannerTest, FromAFreeCellInflatedCellsAreNotCrossed)
   for (unsigned int y = 0; y < kCells; ++y) {
     map_.setCost(20, y, easynav::INSCRIBED_INFLATED_OBSTACLE);
   }
-  nav_state_.set("map", map_);
+  send_map();
   set_goal(3.05, 3.05);
   planner_->update(nav_state_);
   EXPECT_TRUE(path().poses.empty()) << "the band is only crossed when starting inside it";
@@ -576,7 +594,7 @@ TEST_F(CostmapPlannerTest, WithoutContinuousReplanAnAttendedGoalIsNotPlannedAgai
 
   // The map changes after the goal was given, the goal does not: the path stays as it was.
   vertical_wall(2.05, 3.55);
-  nav_state_.set("map_time", node_->now_ns());
+  send_map();
   for (int i = 0; i < 3; ++i) {
     planner_->update(nav_state_);
     EXPECT_EQ(path().poses, first.poses) << "cycle " << i;
@@ -620,10 +638,59 @@ TEST_F(CostmapPlannerTest, TwoPlannersOfOneProcessKeepTheirOwnMemory)
   ASSERT_FALSE(path().poses.empty());
 
   easynav::NavState other_state;
-  other_state.set("map", map_);
-  other_state.set("map_time", other_node.now_ns());
-  // The goals and the robot: the same /goals and /odometry/filtered as the first one.
+  // The map, the goals and the robot: the same topics as the first one.
   other.update(other_state);
   ASSERT_TRUE(other.given.has_value());
   EXPECT_FALSE(other.given->poses.empty());
+}
+
+TEST_F(CostmapPlannerTest, WithoutAMapThatMakesSenseNothingIsPlannedNorFollowed)
+{
+  set_goal(3.05, 3.05);
+  planner_->update(nav_state_);
+  ASSERT_FALSE(path().poses.empty());
+
+  // A costmap in another frame: no map, so the last path is not followed any more.
+  easynav::testing::LogCapture log;
+  send_map("odom");
+  planner_->update(nav_state_);
+  EXPECT_TRUE(path().poses.empty());
+  EXPECT_EQ(log.count({"a costmap in frame 'odom', not in 'map'"}, "ERROR"), 1u);
+
+  // The map again: planned again.
+  send_map();
+  planner_->update(nav_state_);
+  EXPECT_FALSE(path().poses.empty());
+
+  // A costmap whose cells are not its size: no map either.
+  easynav_interfaces::msg::Costmap broken;
+  map_.toCostmapMsg(broken);
+  broken.header.frame_id = "map";
+  broken.data.pop_back();
+  costmap_out_.set(broken);
+  planner_->update(nav_state_);
+  EXPECT_TRUE(path().poses.empty());
+  EXPECT_EQ(log.count({"a costmap that makes no sense"}, "ERROR"), 1u);
+
+  // An empty costmap (no map published by the maps manager): nowhere to plan.
+  map_ = easynav::Costmap2D();
+  send_map();
+  planner_->update(nav_state_);
+  EXPECT_TRUE(path().poses.empty());
+}
+
+TEST_F(CostmapPlannerTest, TheMapIsTakenWhenANewOneArrivesAndKeptUntilThen)
+{
+  set_goal(3.05, 3.05);
+  planner_->update(nav_state_);
+  ASSERT_FALSE(path().poses.empty());
+  // No new costmap for a while: the one there was is still planned on.
+  for (int i = 0; i < 3; ++i) {
+    planner_->update(nav_state_);
+    EXPECT_FALSE(path().poses.empty()) << "update " << i;
+  }
+  // The path is stamped no earlier than the costmap it was made on.
+  const std::int64_t sent = send_map();
+  planner_->update(nav_state_);
+  EXPECT_GE(easynav::to_ns(path().header.stamp), sent);
 }

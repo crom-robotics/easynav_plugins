@@ -16,6 +16,7 @@
 /// \file
 /// \brief Implementation of the CostmapPlanner class using A* on Costmap2D.
 
+#include <stdexcept>
 #include <chrono>
 #include <cstdint>
 #include <queue>
@@ -160,13 +161,48 @@ void CostmapPlanner::on_initialize()
 
   goals_.emplace(get_component().connect<nav_msgs::msg::Goals>("/goals"));
   robot_pose_.emplace(get_component().connect<nav_msgs::msg::Odometry>("/odometry/filtered"));
+  costmap_in_.emplace(
+    get_component().connect<easynav_interfaces::msg::Costmap>("/global_costmap/costmap_raw"));
+  costmap_.reset();
+  costmap_time_ = 0;
 }
 
-void CostmapPlanner::update(crom::Cycle & cycle, NavState & nav_state)
+const Costmap2D * CostmapPlanner::costmap()
+{
+  if (costmap_in_ && costmap_in_->updated()) {
+    const easynav_interfaces::msg::Costmap * msg = costmap_in_->get();
+    // A costmap that makes no sense is not planned on, nor is the old one as if it were new.
+    costmap_.reset();
+    if (msg != nullptr && msg->header.frame_id == get_tf_info().map_frame) {
+      try {
+        costmap_.emplace(*msg);
+        costmap_time_ = to_ns(msg->header.stamp);
+      } catch (const std::invalid_argument & e) {
+        if (bad_costmap_()) {
+          get_component().error(
+            "[%s] a costmap that makes no sense: %s", get_plugin_name().c_str(), e.what());
+        }
+      }
+    } else if (msg != nullptr && costmap_elsewhere_()) {
+      get_component().error(
+        "[%s] a costmap in frame '%s', not in '%s'", get_plugin_name().c_str(),
+        msg->header.frame_id.c_str(), get_tf_info().map_frame.c_str());
+    }
+  }
+  return costmap_ ? &*costmap_ : nullptr;
+}
+
+void CostmapPlanner::update(crom::Cycle & cycle, NavState & /*nav_state*/)
 {
   const nav_msgs::msg::Goals * goals_in = goals_->get();
   const nav_msgs::msg::Odometry * robot_pose_in = robot_pose_->get();
-  if (goals_in == nullptr || robot_pose_in == nullptr || !nav_state.has("map")) {
+  const Costmap2D * costmap_now = costmap();
+  if (goals_in == nullptr || robot_pose_in == nullptr) {
+    return;
+  }
+  if (costmap_now == nullptr) {
+    // No map to plan on: nothing to follow either.
+    clear_current_path(cycle.now_ns());
     return;
   }
 
@@ -179,13 +215,13 @@ void CostmapPlanner::update(crom::Cycle & cycle, NavState & nav_state)
     return;
   }
 
-  const auto & map = nav_state.get<Costmap2D>("map");
+  const auto & map = *costmap_now;
   const auto & robot_pose = *robot_pose_in;
   const auto & goal = goals.goals.front().pose;
   const auto tf_info = get_tf_info();
 
   const std::int64_t latest_stamp = std::max(
-    {nav_state.get<std::int64_t>("map_time"), to_ns(robot_pose.header.stamp),
+    {costmap_time_, to_ns(robot_pose.header.stamp),
       to_ns(goals.goals.front().header.stamp)});
   current_path_.header.stamp = to_stamp(latest_stamp);
 

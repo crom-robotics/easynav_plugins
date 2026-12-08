@@ -84,7 +84,9 @@ public:
 
   /// @throws std::runtime_error if a parameter is out of range.
   void on_initialize() override;
-  void update(crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state) override;
+  void update(
+    crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state,
+    CostmapLayers & layers) override;
 
   /// Largest inflation radius, in cells: what the caches of distances are sized for.
   static constexpr unsigned int kMaxCellInflationRadius = 1024;
@@ -249,7 +251,6 @@ protected:
   } base_sig_;
 
   /// One warning per period of each thing that may be wrong in every cycle.
-  crom::Throttle no_map_ {std::chrono::seconds(1)};
   crom::Throttle not_same_grid_ {std::chrono::seconds(1)};
   crom::Throttle radius_limited_ {std::chrono::seconds(10)};
 
