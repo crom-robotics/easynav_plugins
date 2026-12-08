@@ -441,21 +441,29 @@ TEST_F(AMCLScoresTest, TheCorrectionWeighsEachParticleByItsHits)
   EXPECT_DOUBLE_EQ(ps[1].weight, 0.5);
 }
 
-TEST_F(AMCLScoresTest, TheUpdateTellsTheScoresInTheNavState)
+TEST_F(AMCLScoresTest, TheUpdateTellsTheScoresOnDiagnostics)
 {
+  localizer_testing::Diagnostics diagnostics;
   auto localizer = make(localizer_testing::exact("scores"), "scores");
   easynav::NavState nav_state;
+  update_rt(nav_state);
+  EXPECT_FALSE(diagnostics.status()) << "only the update that corrects tells";
   update(nav_state);
-  EXPECT_FALSE(nav_state.has("localizer.amcl.match_score")) << "no correction yet";
   ASSERT_TRUE(last_pose_.has_value());
-  ASSERT_TRUE(nav_state.has("localizer.amcl.covariance_trace"));
+  ASSERT_TRUE(diagnostics.status());
+  EXPECT_EQ(diagnostics.status()->level, diagnostic_msgs::msg::DiagnosticStatus::OK);
+  EXPECT_EQ(diagnostics.status()->hardware_id, "scores");
+  EXPECT_EQ(diagnostics.status()->message, "Not weighed against the map yet");
+  EXPECT_TRUE(diagnostics.value("covariance_trace"));
+  EXPECT_FALSE(diagnostics.value("match_score")) << "no correction yet";
 
   map_server_.tell(walled_map());
   see_the_wall(nav_state);
   update(nav_state);
-  ASSERT_TRUE(nav_state.has("localizer.amcl.match_score"));
-  EXPECT_DOUBLE_EQ(nav_state.get<double>("localizer.amcl.match_score"), 1.0);
-  EXPECT_DOUBLE_EQ(nav_state.get<double>("localizer.amcl.quality_ratio"), 1.0);
+  EXPECT_EQ(diagnostics.status()->message, "Localized");
+  ASSERT_TRUE(diagnostics.value("match_score"));
+  EXPECT_NEAR(*diagnostics.value("match_score"), 1.0, 1e-6);
+  EXPECT_NEAR(*diagnostics.value("quality_ratio"), 1.0, 1e-6);
 }
 
 }  // namespace

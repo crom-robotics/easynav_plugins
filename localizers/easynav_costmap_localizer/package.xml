@@ -17,6 +17,7 @@
   <depend>crom_cpp</depend>
   <depend>crom_geometry_msgs</depend>
   <depend>crom_nav_msgs</depend>
+  <depend>crom_diagnostic_msgs</depend>
   <depend>pluginlib</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>

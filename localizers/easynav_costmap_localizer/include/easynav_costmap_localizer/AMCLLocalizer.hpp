@@ -34,6 +34,7 @@
 #include "geometry_msgs/msg/pose_array.hpp"
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 #include "geometry_msgs/msg/twist.hpp"
+#include "diagnostic_msgs/msg/diagnostic_array.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 
@@ -240,6 +241,9 @@ protected:
 
   /// The map the particles are weighed against: "/map", latched.
   std::optional<crom::In<nav_msgs::msg::OccupancyGrid>> map_in_;
+  /// How sure it is, for whoever looks: "/diagnostics", from the update that is not real-time.
+  std::optional<crom::Out<diagnostic_msgs::msg::DiagnosticArray>> diagnostics_;
+  void publish_diagnostics(std::int64_t now, const nav_msgs::msg::Odometry & odom);
   /// What the sensors see, each in its frame: "/perceptions/points".
   std::optional<PointPerceptionsReader> perceptions_;
   /// The last map from "/map" that made sense, as a costmap; none yet at first.

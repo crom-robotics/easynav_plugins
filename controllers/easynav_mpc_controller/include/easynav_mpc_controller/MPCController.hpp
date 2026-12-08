@@ -77,7 +77,7 @@ protected:
   /// own body seen by its sensors), at \p pose. \p now (ns) stamps what it publishes.
   std::vector<Eigen::Vector3d> obstacle_points(
     const NavState & nav_state, const Eigen::VectorXd & pose, std::int64_t now);
-  /// Writes "cmd_vel", stamped \p now (ns).
+  /// Gives the command (set_command()), stamped \p now (ns).
   void publish_command(NavState & nav_state, const Eigen::VectorXd & v, std::int64_t now);
   void stop(NavState & nav_state, std::int64_t now);
   /// The velocity braking from the current one within the deceleration limits.

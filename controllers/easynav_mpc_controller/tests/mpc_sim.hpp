@@ -165,6 +165,7 @@ inline Result run(const Scenario & sc)
   double yaw = sc.yaw;
   Eigen::Vector4d vel = Eigen::Vector4d::Zero();  // vx, vy, vz, wz (body)
   geometry_msgs::msg::Twist last_cmd;
+  geometry_msgs::msg::Twist held;
 
   const double dt = 1.0 / 30.0;
   Result r;
@@ -208,8 +209,11 @@ inline Result run(const Scenario & sc)
         sensors_.tell("points", perception);
       }
 
-      mpc.update_rt(cycle, nav_state);
-      const auto cmd = nav_state.get<geometry_msgs::msg::TwistStamped>("cmd_vel").twist;
+      // The command it gives; with none, the robot keeps the last one.
+      if (const auto given = mpc.internal_update_rt(cycle, nav_state)) {
+        held = given->twist;
+      }
+      const auto cmd = held;
       r.max_solve_ms = std::max(r.max_solve_ms, mpc.last_result().solve_ms);
       const auto & qp = mpc.last_result();
       // It ran (not turning in place, or at the goal) and found no solution

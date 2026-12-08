@@ -124,7 +124,7 @@ TEST_F(MpcUpdateTest, WithNothingToFollowItCommandsNothing)
 {
   auto & mpc = make();
   mpc.update(nav_state_);
-  EXPECT_FALSE(nav_state_.has("cmd_vel"));
+  EXPECT_FALSE(mpc.gave());
 }
 
 TEST_F(MpcUpdateTest, APathWithoutARobotPoseCommandsNothing)
@@ -132,7 +132,7 @@ TEST_F(MpcUpdateTest, APathWithoutARobotPoseCommandsNothing)
   auto & mpc = make();
   plan_.set(straight_path(3.0));
   mpc.update(nav_state_);
-  EXPECT_FALSE(nav_state_.has("cmd_vel")) << "a path, but no robot pose";
+  EXPECT_FALSE(mpc.gave()) << "a path, but no robot pose";
 }
 
 TEST_F(MpcUpdateTest, ARobotPoseWithoutAPathCommandsNothing)
@@ -140,7 +140,7 @@ TEST_F(MpcUpdateTest, ARobotPoseWithoutAPathCommandsNothing)
   auto & mpc = make();
   pose_.set(robot_at(0.0, 0.0, 0.0));
   mpc.update(nav_state_);
-  EXPECT_FALSE(nav_state_.has("cmd_vel")) << "a robot pose, but no path";
+  EXPECT_FALSE(mpc.gave()) << "a robot pose, but no path";
 }
 
 TEST_F(MpcUpdateTest, AnEmptyPathStopsWithACommandOfItsCycle)
@@ -149,8 +149,8 @@ TEST_F(MpcUpdateTest, AnEmptyPathStopsWithACommandOfItsCycle)
   plan_.set(nav_msgs::msg::Path());
   pose_.set(robot_at(0.0, 0.0, 0.0));
   mpc.update(nav_state_);
-  ASSERT_TRUE(nav_state_.has("cmd_vel"));
-  const auto cmd = nav_state_.get<TwistStamped>("cmd_vel");
+  ASSERT_TRUE(mpc.gave());
+  const auto cmd = mpc.last_command();
   EXPECT_TRUE(is_zero(cmd.twist));
   EXPECT_EQ(easynav::to_ns(cmd.header.stamp), mpc.stamp());
   EXPECT_EQ(cmd.header.frame_id, easynav::get_tf_info().robot_frame);
@@ -165,7 +165,7 @@ TEST_F(MpcUpdateTest, FollowsAPathAheadWithCommandsStampedByTheirCycles)
   double fastest = 0.0;
   for (int i = 0; i < 20; ++i) {
     mpc.update(nav_state_);
-    const auto cmd = nav_state_.get<TwistStamped>("cmd_vel");
+    const auto cmd = mpc.last_command();
     EXPECT_EQ(easynav::to_ns(cmd.header.stamp), mpc.stamp());
     EXPECT_GT(mpc.stamp(), last_stamp) << "a new command in every cycle";
     last_stamp = mpc.stamp();
@@ -191,7 +191,7 @@ TEST_F(MpcUpdateTest, TheFramesOfItsCommandAreThoseOfTheCycle)
   easynav::set_tf_info(tf_info);
   mpc.update(nav_state_);
   EXPECT_EQ(
-    nav_state_.get<TwistStamped>("cmd_vel").header.frame_id,
+    mpc.last_command().header.frame_id,
     "robot7/" + easynav::TFInfo().robot_frame);
 }
 
@@ -205,18 +205,18 @@ TEST_F(MpcUpdateTest, IdleStopsAndActiveMoves)
   for (int i = 0; i < 5; ++i) {
     mpc.update(nav_state_);
   }
-  EXPECT_GT(command(nav_state_).linear.x, 0.0);
+  EXPECT_GT(command(mpc).linear.x, 0.0);
 
   navigation_.tell(mpc_test::Navigation::State::IDLE);
   mpc.update(nav_state_);
-  EXPECT_TRUE(is_zero(command(nav_state_)));
+  EXPECT_TRUE(is_zero(command(mpc)));
 
   // And it starts over when there is a goal again
   navigation_.tell(mpc_test::Navigation::State::ACTIVE);
   for (int i = 0; i < 5; ++i) {
     mpc.update(nav_state_);
   }
-  EXPECT_GT(command(nav_state_).linear.x, 0.0);
+  EXPECT_GT(command(mpc).linear.x, 0.0);
 }
 
 TEST_F(MpcUpdateTest, APathThatGoesAndComesBackIsFollowedAgain)
@@ -228,10 +228,10 @@ TEST_F(MpcUpdateTest, APathThatGoesAndComesBackIsFollowedAgain)
     for (int i = 0; i < 5; ++i) {
       mpc.update(nav_state_);
     }
-    EXPECT_GT(command(nav_state_).linear.x, 0.0) << "round " << round;
+    EXPECT_GT(command(mpc).linear.x, 0.0) << "round " << round;
     plan_.set(nav_msgs::msg::Path());
     mpc.update(nav_state_);
-    EXPECT_TRUE(is_zero(command(nav_state_))) << "round " << round;
+    EXPECT_TRUE(is_zero(command(mpc))) << "round " << round;
   }
 }
 
@@ -244,13 +244,13 @@ TEST_F(MpcUpdateTest, ARobotPoseThatIsNotFiniteStops)
     pose.pose.pose.position.x = bad;
     pose_.set(pose);
     mpc.update(nav_state_);
-    EXPECT_TRUE(is_zero(command(nav_state_))) << "x = " << bad;
+    EXPECT_TRUE(is_zero(command(mpc))) << "x = " << bad;
 
     pose = robot_at(0.0, 0.0, 0.0);
     pose.pose.pose.orientation.w = bad;
     pose_.set(pose);
     mpc.update(nav_state_);
-    EXPECT_TRUE(is_finite(command(nav_state_))) << "w = " << bad;
+    EXPECT_TRUE(is_finite(command(mpc))) << "w = " << bad;
   }
   // And a twist that is not finite is no velocity
   make(Parameters().set("mpc.use_odometry_velocity", true));
@@ -259,7 +259,7 @@ TEST_F(MpcUpdateTest, ARobotPoseThatIsNotFiniteStops)
   pose_.set(pose);
   for (int i = 0; i < 3; ++i) {
     mpc_->update(nav_state_);
-    EXPECT_TRUE(is_finite(command(nav_state_)));
+    EXPECT_TRUE(is_finite(command(mpc)));
   }
 }
 
@@ -274,9 +274,9 @@ TEST_F(MpcUpdateTest, PosesOfThePathThatAreNotFiniteAreLeftOut)
   plan_.set(path);
   for (int i = 0; i < 10; ++i) {
     mpc.update(nav_state_);
-    ASSERT_TRUE(is_finite(command(nav_state_)));
+    ASSERT_TRUE(is_finite(command(mpc)));
   }
-  EXPECT_GT(command(nav_state_).linear.x, 0.0) << "it follows the others";
+  EXPECT_GT(command(mpc).linear.x, 0.0) << "it follows the others";
 
   // None left: nothing to follow
   for (auto & pose : path.poses) {
@@ -284,7 +284,7 @@ TEST_F(MpcUpdateTest, PosesOfThePathThatAreNotFiniteAreLeftOut)
   }
   plan_.set(path);
   mpc.update(nav_state_);
-  EXPECT_TRUE(is_zero(command(nav_state_)));
+  EXPECT_TRUE(is_zero(command(mpc)));
 }
 
 TEST_F(MpcUpdateTest, APathOfOnePoseFarAwayIsNoPath)
@@ -297,7 +297,7 @@ TEST_F(MpcUpdateTest, APathOfOnePoseFarAwayIsNoPath)
   path.poses[0].pose.orientation.w = 1.0;
   plan_.set(path);
   mpc.update(nav_state_);
-  EXPECT_TRUE(is_zero(command(nav_state_)));
+  EXPECT_TRUE(is_zero(command(mpc)));
 }
 
 TEST_F(MpcUpdateTest, AtTheGoalItTurnsToItsHeadingAndStops)
@@ -308,21 +308,21 @@ TEST_F(MpcUpdateTest, AtTheGoalItTurnsToItsHeadingAndStops)
   // There, one radian off the heading of the goal: it turns towards it, in place
   pose_.set(robot_at(2.0, 0.05, 1.0));
   mpc.update(nav_state_);
-  auto cmd = command(nav_state_);
+  auto cmd = command(mpc);
   EXPECT_DOUBLE_EQ(cmd.linear.x, 0.0);
   EXPECT_DOUBLE_EQ(cmd.angular.z, -1.0) << "gain 1, within the angular limit of 1 rad/s";
 
   // Pushed a little out of the tolerance while it turns: it goes on turning
   pose_.set(robot_at(2.3, 0.0, 0.5));
   mpc.update(nav_state_);
-  cmd = command(nav_state_);
+  cmd = command(mpc);
   EXPECT_DOUBLE_EQ(cmd.linear.x, 0.0);
   EXPECT_DOUBLE_EQ(cmd.angular.z, -0.5);
 
   // Aligned: stopped
   pose_.set(robot_at(2.0, 0.0, 0.1));
   mpc.update(nav_state_);
-  EXPECT_TRUE(is_zero(command(nav_state_)));
+  EXPECT_TRUE(is_zero(command(mpc)));
 }
 
 TEST_F(MpcUpdateTest, AGoalWithoutHeadingAsksForNoTurn)
@@ -334,7 +334,7 @@ TEST_F(MpcUpdateTest, AGoalWithoutHeadingAsksForNoTurn)
   plan_.set(path);
   pose_.set(robot_at(2.0, 0.0, 2.0));
   mpc.update(nav_state_);
-  EXPECT_TRUE(is_zero(command(nav_state_)));
+  EXPECT_TRUE(is_zero(command(mpc)));
 }
 
 TEST_F(MpcUpdateTest, ACarAtTheGoalDoesNotTurnInPlace)
@@ -344,7 +344,7 @@ TEST_F(MpcUpdateTest, ACarAtTheGoalDoesNotTurnInPlace)
   plan_.set(straight_path(2.0));
   pose_.set(robot_at(2.0, 0.0, 1.0));
   mpc.update(nav_state_);
-  EXPECT_TRUE(is_zero(command(nav_state_)));
+  EXPECT_TRUE(is_zero(command(mpc)));
 }
 
 TEST_F(MpcUpdateTest, TheGoalToleranceOfTheMissionOnlyTightensItsOwn)
@@ -353,26 +353,26 @@ TEST_F(MpcUpdateTest, TheGoalToleranceOfTheMissionOnlyTightensItsOwn)
   plan_.set(straight_path(2.0));
   pose_.set(robot_at(1.9, 0.0, 0.0));  // 0.1 m short: within its 0.2 m
   mpc.update(nav_state_);
-  EXPECT_TRUE(is_zero(command(nav_state_)));
+  EXPECT_TRUE(is_zero(command(mpc)));
 
   navigation_.tell(mpc_test::Navigation::State::ACTIVE, 0.02);
   for (int i = 0; i < 5; ++i) {
     mpc.update(nav_state_);
   }
-  EXPECT_GT(command(nav_state_).linear.x, 0.0) << "not there yet for a goal this strict";
+  EXPECT_GT(command(mpc).linear.x, 0.0) << "not there yet for a goal this strict";
 
   navigation_.tell(mpc_test::Navigation::State::ACTIVE, 5.0);
   pose_.set(robot_at(1.0, 0.0, 0.0));
   for (int i = 0; i < 5; ++i) {
     mpc.update(nav_state_);
   }
-  EXPECT_GT(command(nav_state_).linear.x, 0.0) << "a looser one does not stop it a metre short";
+  EXPECT_GT(command(mpc).linear.x, 0.0) << "a looser one does not stop it a metre short";
 
   // One that is no number is as if there were none
   navigation_.tell(mpc_test::Navigation::State::ACTIVE, kNaN, kNaN);
   pose_.set(robot_at(1.9, 0.0, 0.0));
   mpc.update(nav_state_);
-  EXPECT_TRUE(is_zero(command(nav_state_)));
+  EXPECT_TRUE(is_zero(command(mpc)));
 }
 
 TEST_F(MpcUpdateTest, ADifferentialRobotFacingAwayTurnsInPlaceFirst)
@@ -381,7 +381,7 @@ TEST_F(MpcUpdateTest, ADifferentialRobotFacingAwayTurnsInPlaceFirst)
   plan_.set(straight_path(5.0));
   pose_.set(robot_at(0.0, 0.0, 2.5));
   mpc.update(nav_state_);
-  const auto cmd = command(nav_state_);
+  const auto cmd = command(mpc);
   EXPECT_DOUBLE_EQ(cmd.linear.x, 0.0);
   EXPECT_DOUBLE_EQ(cmd.angular.z, -owner_.limits.max_angular_vel) << "the short way round";
   EXPECT_EQ(mpc.last_result().variables, 0) << "without solving";
@@ -401,8 +401,8 @@ TEST_F(MpcUpdateTest, AnOmnidirectionalRobotMovesSidewaysAndADroneClimbs)
     for (int i = 0; i < 10; ++i) {
       mpc.update(nav_state_);
     }
-    EXPECT_GT(command(nav_state_).linear.y, 0.05);
-    EXPECT_DOUBLE_EQ(command(nav_state_).linear.z, 0.0);
+    EXPECT_GT(command(mpc).linear.y, 0.05);
+    EXPECT_DOUBLE_EQ(command(mpc).linear.z, 0.0);
   }
   {
     auto & mpc = make(Parameters().set("mpc.motion_model", "aerial"));
@@ -415,9 +415,9 @@ TEST_F(MpcUpdateTest, AnOmnidirectionalRobotMovesSidewaysAndADroneClimbs)
     for (int i = 0; i < 10; ++i) {
       mpc.update(nav_state_);
     }
-    EXPECT_GT(command(nav_state_).linear.x, 0.05);
-    EXPECT_GT(command(nav_state_).linear.z, 0.05);
-    EXPECT_LE(command(nav_state_).linear.z, 1.0 + 1e-6);
+    EXPECT_GT(command(mpc).linear.x, 0.05);
+    EXPECT_GT(command(mpc).linear.z, 0.05);
+    EXPECT_LE(command(mpc).linear.z, 1.0 + 1e-6);
   }
 }
 
@@ -496,7 +496,7 @@ TEST_F(MpcUpdateTest, AHorizonThatDoesNotFitIsNotPublishedAndTheRobotIsStillComm
   }
   EXPECT_EQ(predicted.get(), nullptr);
   EXPECT_EQ(reference.get(), nullptr);
-  EXPECT_GT(command(nav_state_).linear.x, 0.0);
+  EXPECT_GT(command(mpc).linear.x, 0.0);
 
   // With the usual ones it is published again
   easynav::set_tf_info(easynav::TFInfo());
@@ -564,7 +564,7 @@ TEST_F(MpcUpdateTest, ObstaclesThatDoNotFitAreNotPublishedAndStillAvoided)
   }
   EXPECT_EQ(cloud.get(), nullptr);
   EXPECT_EQ(mpc.obstacles(), 96u);
-  EXPECT_GT(command(nav_state_).linear.x, 0.0);
+  EXPECT_GT(command(mpc).linear.x, 0.0);
 
   // Fewer fit again
   sensors_.tell("points", wall(map_frame, node_->now_ns(), 12));
@@ -590,7 +590,7 @@ TEST_F(MpcUpdateTest, APerceptionWhoseFrameIsNotKnownIsLeftOut)
   ASSERT_NE(cloud.get(), nullptr) << "an empty cloud says there are none";
   EXPECT_EQ(cloud.get()->width, 0u);
   EXPECT_TRUE(cloud.get()->data.empty());
-  EXPECT_GT(command(nav_state_).linear.x, 0.0) << "and the path is still followed";
+  EXPECT_GT(command(mpc).linear.x, 0.0) << "and the path is still followed";
 
   // Once it is known they are obstacles; those of a sensor nobody placed, never
   robot_at_origin();
@@ -625,7 +625,7 @@ TEST_F(MpcUpdateTest, PointsThatAreNoObstaclesAreLeftOut)
   sensors_.tell("points", perception);
   mpc.update(nav_state_);
   EXPECT_EQ(mpc.obstacles(), 1u);
-  EXPECT_TRUE(is_finite(command(nav_state_)));
+  EXPECT_TRUE(is_finite(command(mpc)));
 
   // An empty perception, and one that is not valid, are none
   easynav::PointPerception empty;

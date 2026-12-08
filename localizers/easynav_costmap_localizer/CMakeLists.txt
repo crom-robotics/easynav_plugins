@@ -14,6 +14,7 @@ find_package(pluginlib REQUIRED)
 find_package(crom_cpp REQUIRED)
 find_package(crom_geometry_msgs REQUIRED)
 find_package(crom_nav_msgs REQUIRED)
+find_package(crom_diagnostic_msgs REQUIRED)
 find_package(Eigen3 REQUIRED NO_MODULE)
 
 
@@ -39,6 +40,7 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
   crom_cpp::crom_cpp
   crom::geometry_msgs
   crom::nav_msgs
+  crom::diagnostic_msgs
   Eigen3::Eigen
 )
 
@@ -86,5 +88,6 @@ ament_export_dependencies(
   crom_geometry_msgs
   crom_nav_msgs
   Eigen3
+  crom_diagnostic_msgs
 )
 ament_package()

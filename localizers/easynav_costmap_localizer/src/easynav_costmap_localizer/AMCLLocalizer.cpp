@@ -355,6 +355,8 @@ AMCLLocalizer::on_initialize()
   map_options.transient_local = true;
   map_in_.emplace(get_component().connect<nav_msgs::msg::OccupancyGrid>("/map", map_options));
   perceptions_.emplace(get_component());
+  diagnostics_.emplace(
+    get_component().connect_out<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics"));
   base_map_.reset();
 
   init_pose_in_.emplace(
@@ -382,7 +384,33 @@ AMCLLocalizer::update_rt(crom::Cycle & cycle, NavState & nav_state)
 
   const auto odom = get_pose();
   set_pose(odom);
-  nav_state.set("localizer.amcl.covariance_trace", covariance_trace(odom));
+}
+
+void
+AMCLLocalizer::publish_diagnostics(std::int64_t now, const nav_msgs::msg::Odometry & odom)
+{
+  if (!diagnostics_) {return;}
+  // How sure it is: the spread of its estimate and, once it weighed, how well the scan fits.
+  diagnostic_msgs::msg::DiagnosticStatus status;
+  status.name = "localizer";
+  status.hardware_id = get_plugin_name();
+  status.level = diagnostic_msgs::msg::DiagnosticStatus::OK;
+  status.message = quality_.has_data() ? "Localized" : "Not weighed against the map yet";
+  auto value = [&status](const std::string & key, double number) {
+      diagnostic_msgs::msg::KeyValue kv;
+      kv.key = key;
+      kv.value = std::to_string(number);
+      status.values.push_back(kv);
+    };
+  value("covariance_trace", covariance_trace(odom));
+  if (quality_.has_data()) {
+    value("match_score", quality_.match_score());
+    value("quality_ratio", quality_.quality_ratio());
+  }
+  diagnostic_msgs::msg::DiagnosticArray array;
+  array.header.stamp = to_stamp(now);
+  array.status.push_back(status);
+  diagnostics_->set(array);
 }
 
 const Costmap2D *
@@ -426,12 +454,7 @@ AMCLLocalizer::update(crom::Cycle & cycle, NavState & nav_state)
 
   const auto odom = get_pose();
   set_pose(odom);
-  nav_state.set("localizer.amcl.covariance_trace", covariance_trace(odom));
-  if (quality_.has_data()) {
-    // Read by AmclConvergenceEvaluator and AmclRelocalizeMitigation.
-    nav_state.set("localizer.amcl.match_score", quality_.match_score());
-    nav_state.set("localizer.amcl.quality_ratio", quality_.quality_ratio());
-  }
+  publish_diagnostics(now, odom);
 
   publishParticles();
 }

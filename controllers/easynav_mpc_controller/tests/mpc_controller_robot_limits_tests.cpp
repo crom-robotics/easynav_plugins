@@ -177,7 +177,7 @@ TEST_F(MpcRobotLimitsTest, InvalidLimitsOfAnOwnerKnownLaterStopTheRobot)
   LogCapture log;
   mpc.update(nav_state);
   EXPECT_EQ(log.count({"invalid robot limits", "max_linear_acc"}, "ERROR"), 1u);
-  const auto cmd = mpc_test::command(nav_state);
+  const auto cmd = mpc_test::command(mpc);
   EXPECT_DOUBLE_EQ(cmd.linear.x, 0.0);
   EXPECT_DOUBLE_EQ(cmd.angular.z, 0.0);
 }
@@ -218,7 +218,7 @@ TEST_F(MpcRobotLimitsTest, LimitsThatChangeWhileItRunsApplyInTheNextCycle)
   double fast = 0.0;
   for (int i = 0; i < 30; ++i) {
     mpc.update(nav_state);
-    fast = std::max(fast, mpc_test::command(nav_state).linear.x);
+    fast = std::max(fast, mpc_test::command(mpc).linear.x);
   }
   EXPECT_GT(fast, 0.5);
   EXPECT_LE(fast, 1.0 + 1e-6);
@@ -227,7 +227,7 @@ TEST_F(MpcRobotLimitsTest, LimitsThatChangeWhileItRunsApplyInTheNextCycle)
   owner.limits.max_linear_vel = 0.2;
   for (int i = 0; i < 30; ++i) {
     mpc.update(nav_state);
-    EXPECT_LE(mpc_test::command(nav_state).linear.x, 0.2 + 1e-3) << "cycle " << i;
+    EXPECT_LE(mpc_test::command(mpc).linear.x, 0.2 + 1e-3) << "cycle " << i;
   }
   EXPECT_DOUBLE_EQ(mpc.limits().max_linear_vel, 0.2);
 
@@ -236,7 +236,7 @@ TEST_F(MpcRobotLimitsTest, LimitsThatChangeWhileItRunsApplyInTheNextCycle)
   fast = 0.0;
   for (int i = 0; i < 30; ++i) {
     mpc.update(nav_state);
-    fast = std::max(fast, mpc_test::command(nav_state).linear.x);
+    fast = std::max(fast, mpc_test::command(mpc).linear.x);
   }
   EXPECT_GT(fast, 0.5);
 }
@@ -257,9 +257,9 @@ TEST_F(MpcRobotLimitsTest, LoadedByTheControllerNodeItTakesTheLimitsOfTheNode)
   double fastest = 0.0;
   easynav::testing::in_rt_cycles(
     node.component(), [&](crom::Cycle & cycle) {
-      node.cycle_rt(cycle, nav_state);
-      ASSERT_TRUE(nav_state.has("cmd_vel"));
-      const auto cmd = mpc_test::command(nav_state);
+      const auto proposed = node.cycle_rt(cycle, nav_state);
+      ASSERT_TRUE(proposed.has_value()) << "a new command in every cycle";
+      const auto cmd = proposed->twist;
       fastest = std::max(fastest, cmd.linear.x);
       EXPECT_LE(std::abs(cmd.angular.z), std::abs(cmd.linear.x) / 2.0 + 1e-6);
     }, 60);

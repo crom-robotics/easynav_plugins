@@ -61,15 +61,23 @@ public:
     easynav::testing::in_rt_cycles(
       get_component(), [&](crom::Cycle & cycle) {
         stamp_ = cycle.now_ns();
-        internal_update_rt(cycle, nav_state);
+        given_ = internal_update_rt(cycle, nav_state);
+        if (given_) {last_given_ = given_;}
       });
   }
+
+  /// Whether the last update() gave a command.
+  bool gave() const {return given_.has_value();}
+  /// The last command it gave, in this update() or an earlier one.
+  const geometry_msgs::msg::TwistStamped & last_command() const {return last_given_.value();}
 
   /// The time of the cycle of the last update() (ns).
   std::int64_t stamp() const {return stamp_;}
 
 private:
   std::int64_t stamp_ {0};
+  std::optional<geometry_msgs::msg::TwistStamped> given_;
+  std::optional<geometry_msgs::msg::TwistStamped> last_given_;
 };
 
 /// The owner of the robot limits: what the controller node is for its plugins.
@@ -173,9 +181,9 @@ inline nav_msgs::msg::Odometry robot_at(double x, double y, double yaw)
   return odom;
 }
 
-inline geometry_msgs::msg::Twist command(const easynav::NavState & nav_state)
+inline geometry_msgs::msg::Twist command(const TestMpc & mpc)
 {
-  return nav_state.get<geometry_msgs::msg::TwistStamped>("cmd_vel").twist;
+  return mpc.last_command().twist;
 }
 
 }  // namespace mpc_test

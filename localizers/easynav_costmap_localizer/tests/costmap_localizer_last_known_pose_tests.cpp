@@ -226,17 +226,21 @@ TEST_F(CostmapLastKnownPoseTest, ChainOfReconfigurations)
 
 TEST_F(CostmapLastKnownPoseTest, PublishesItsCovarianceTrace)
 {
-  // Read by AmclConvergenceEvaluator: variances x + y + yaw of the published pose.
+  // On "/diagnostics": variances x + y + yaw of the pose it gives.
+  localizer_testing::Diagnostics diagnostics;
   auto localizer = make_localizer(false);
   easynav::NavState nav_state;
-  EXPECT_FALSE(nav_state.has("localizer.amcl.covariance_trace"));
+  EXPECT_FALSE(diagnostics.value("covariance_trace"));
 
-  const auto given = first_update_rt(*localizer, nav_state);
-  ASSERT_TRUE(nav_state.has("localizer.amcl.covariance_trace"));
+  std::optional<nav_msgs::msg::Odometry> given;
+  easynav::testing::in_cycles(
+    *node_, [&](crom::Cycle & cycle) {given = localizer->internal_update(cycle, nav_state);});
   ASSERT_TRUE(given);
-  const auto pose = *given;
-  EXPECT_DOUBLE_EQ(
-    nav_state.get<double>("localizer.amcl.covariance_trace"),
-    pose.pose.covariance[0] + pose.pose.covariance[7] + pose.pose.covariance[35]);
-  EXPECT_LT(nav_state.get<double>("localizer.amcl.covariance_trace"), 0.01) << "converged";
+  const auto trace = diagnostics.value("covariance_trace");
+  ASSERT_TRUE(trace);
+  // As text: std::to_string() keeps six decimals.
+  EXPECT_NEAR(
+    *trace, given->pose.covariance[0] + given->pose.covariance[7] + given->pose.covariance[35],
+    1e-6);
+  EXPECT_LT(*trace, 0.01) << "converged";
 }

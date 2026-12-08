@@ -404,7 +404,7 @@ MPCController::publish_command(NavState & nav_state, const Eigen::VectorXd & v, 
   if (layout_.vy >= 0) {cmd_vel_.twist.linear.y = v(layout_.vy);}
   if (layout_.vz >= 0) {cmd_vel_.twist.linear.z = v(layout_.vz);}
   cmd_vel_.twist.angular.z = v(layout_.wz);
-  nav_state.set("cmd_vel", cmd_vel_);
+  set_command(cmd_vel_);
   last_cmd_ = v;
 }
 

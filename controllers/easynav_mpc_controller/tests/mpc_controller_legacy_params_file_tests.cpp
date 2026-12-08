@@ -114,10 +114,9 @@ TEST_F(MpcLegacyParamsFileTest, TheControllerItLoadsCommandsTheRobotWithinThoseL
   double fastest = 0.0;
   easynav::testing::in_rt_cycles(
     node.component(), [&](crom::Cycle & cycle) {
-      node.cycle_rt(cycle, nav_state);
-      ASSERT_TRUE(nav_state.has("cmd_vel"));
-      const auto cmd = nav_state.get<geometry_msgs::msg::TwistStamped>("cmd_vel");
-      fastest = std::max(fastest, cmd.twist.linear.x);
+      const auto cmd = node.cycle_rt(cycle, nav_state);
+      ASSERT_TRUE(cmd.has_value()) << "a new command in every cycle";
+      fastest = std::max(fastest, cmd->twist.linear.x);
     }, 50);
   EXPECT_GT(fastest, 0.0) << "it moves along the path";
   EXPECT_LE(fastest, easynav::RobotLimits().max_linear_vel + 1e-6);

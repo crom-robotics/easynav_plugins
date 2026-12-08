@@ -28,6 +28,7 @@
 
 #include "gtest/gtest.h"
 
+#include "diagnostic_msgs/msg/diagnostic_array.hpp"
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include "nav_msgs/msg/odometry.hpp"
@@ -173,6 +174,44 @@ private:
 
   crom::Component node_;
   crom::Out<nav_msgs::msg::OccupancyGrid> out_;
+};
+
+/// What a monitor sees of the localizer on "/diagnostics": its last status.
+class Diagnostics
+{
+public:
+  Diagnostics()
+  : node_("monitor", "/", easynav::testing::Parameters().arguments()),
+    in_(node_.connect<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics"))
+  {}
+
+  /// The last status of the localizer, if it published one.
+  std::optional<diagnostic_msgs::msg::DiagnosticStatus> status()
+  {
+    in_.drain(
+      [&](const diagnostic_msgs::msg::DiagnosticArray & array, const crom::SampleInfo &) {
+        for (const auto & status : array.status) {
+          if (status.name == "localizer") {last_ = status;}
+        }
+      });
+    return last_;
+  }
+
+  /// A value of its last status, if there is one.
+  std::optional<double> value(const std::string & key)
+  {
+    const auto last = status();
+    if (!last) {return std::nullopt;}
+    for (const auto & kv : last->values) {
+      if (kv.key == key) {return std::stod(kv.value);}
+    }
+    return std::nullopt;
+  }
+
+private:
+  crom::Component node_;
+  crom::In<diagnostic_msgs::msg::DiagnosticArray> in_;
+  std::optional<diagnostic_msgs::msg::DiagnosticStatus> last_;
 };
 
 /// A localizer in a component of its own. The domain goes first: it must outlive them.
