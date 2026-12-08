@@ -453,7 +453,7 @@ TEST_F(AMCLPredictionTest, WithoutOdometryNoTransformIsToldAndThePoseIsStill)
   update_rt(nav_state_, 5);
   EXPECT_FALSE(map_to_odom());
   EXPECT_FALSE(poses.get()) << "nor is the estimate published yet";
-  const auto pose = nav_state_.get<nav_msgs::msg::Odometry>("robot_pose");
+  const auto pose = last_pose();
   EXPECT_NEAR(pose.pose.pose.position.x, 2.0, 1e-9);
   EXPECT_NEAR(easynav::get_yaw(pose.pose.pose.orientation), 0.3, 1e-9);
 }
@@ -780,7 +780,7 @@ TEST_F(AMCLPredictionTest, TheOdometryFromTFPredictsTheSame)
     easynav::compose_map_to_odom(
       easynav::isometry_from_xy_yaw(2.0, 1.0, M_PI / 2.0),
       easynav::isometry_from_xy_yaw(5.0, 5.0, 0.0)), 1e-9);
-  const auto twist = nav_state_.get<nav_msgs::msg::Odometry>("robot_pose").twist.twist;
+  const auto twist = last_pose().twist.twist;
   EXPECT_NEAR(twist.linear.x, 5.0, 1e-6);
   EXPECT_NEAR(twist.angular.z, 2.0, 1e-6);
 

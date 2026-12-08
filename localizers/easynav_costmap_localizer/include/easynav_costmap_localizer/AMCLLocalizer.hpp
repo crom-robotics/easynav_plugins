@@ -78,7 +78,7 @@ geometry_msgs::msg::Twist twist_between(
  * footprint), moves the particles and tells map -> odom. The other update attends the initial
  * poses (topic "initialpose"), weighs the particles against "map.base" with the point
  * perceptions, reseeds them and publishes them ("<node>/<plugin>/particles"). The estimate is
- * published on "<node>/<plugin>/pose" and kept in the NavState as "robot_pose".
+ * published on "<node>/<plugin>/pose", and given as the robot's (on "/odometry/filtered").
  */
 class AMCLLocalizer : public LocalizerMethodBase
 {

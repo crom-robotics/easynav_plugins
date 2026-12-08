@@ -42,6 +42,22 @@
 
 using easynav::testing::Parameters;
 
+// What a localizer gives: the robot's pose on "/odometry/filtered".
+class Localizer
+{
+public:
+  Localizer()
+  : node_("localizer_node", "/", easynav::testing::Parameters().arguments()),
+    out_(node_.connect_out<nav_msgs::msg::Odometry>("/odometry/filtered"))
+  {}
+
+  void tell(const nav_msgs::msg::Odometry & pose) {out_.set(pose);}
+
+private:
+  crom::Component node_;
+  crom::Out<nav_msgs::msg::Odometry> out_;
+};
+
 class CostmapObstacleFilterTest : public ::testing::Test
 {
 protected:
@@ -149,13 +165,15 @@ protected:
 
     easynav::NavState nav_state;
     nav_state.set("map", easynav::Costmap2D(400, 400, 0.1, -20.0, -20.0, easynav::FREE_SPACE));
+    std::optional<Localizer> localizer;
     if (robot) {
+      localizer.emplace();
       nav_msgs::msg::Odometry pose;
       pose.header.frame_id = "map";
       pose.pose.pose.position.x = robot->first;
       pose.pose.pose.position.y = robot->second;
       pose.pose.pose.orientation.w = 1.0;
-      nav_state.set("robot_pose", pose);
+      localizer->tell(pose);
     }
 
     nav_state.set("scan", perception_of(points, "map", node.now_ns()));
@@ -310,6 +328,7 @@ struct FilterBench
   crom::Tf tf;
   easynav::ObstacleFilter filter;
   easynav::NavState nav_state;
+  Localizer localizer;
 };
 
 }  // namespace
@@ -426,7 +445,7 @@ TEST_F(CostmapObstacleFilterTest, PointsThatAreNowhereOrOutsideTheMapAreLeftOut)
     nav_msgs::msg::Odometry pose;
     pose.pose.pose.position.x = 2.0;
     pose.pose.pose.position.y = 2.0;
-    bench.nav_state.set("robot_pose", pose);
+    bench.localizer.tell(pose);
     bench.nav_state.set(
       "scan", perception_of(
         {pcl::PointXYZ(nan, 1.0f, 0.3f), pcl::PointXYZ(1.0f, nan, 0.3f),
@@ -479,7 +498,7 @@ TEST_F(CostmapObstacleFilterTest, ARobotThatIsNowhereHasNoSquareAroundIt)
   nav_msgs::msg::Odometry pose;
   pose.pose.pose.position.x = std::numeric_limits<double>::quiet_NaN();
   pose.pose.pose.position.y = std::numeric_limits<double>::infinity();
-  bench.nav_state.set("robot_pose", pose);
+  bench.localizer.tell(pose);
   bench.nav_state.set(
     "scan", perception_of(
       {pcl::PointXYZ(0.52f, 0.52f, 0.3f), pcl::PointXYZ(3.52f, 3.52f, 0.3f)}, "map",

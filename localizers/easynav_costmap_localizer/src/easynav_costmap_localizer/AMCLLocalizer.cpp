@@ -374,7 +374,7 @@ AMCLLocalizer::update_rt(crom::Cycle & cycle, NavState & nav_state)
   predict(nav_state);
 
   const auto odom = get_pose();
-  nav_state.set("robot_pose", odom);
+  set_pose(odom);
   nav_state.set("localizer.amcl.covariance_trace", covariance_trace(odom));
 }
 
@@ -397,7 +397,7 @@ AMCLLocalizer::update(crom::Cycle & cycle, NavState & nav_state)
   }
 
   const auto odom = get_pose();
-  nav_state.set("robot_pose", odom);
+  set_pose(odom);
   nav_state.set("localizer.amcl.covariance_trace", covariance_trace(odom));
   if (quality_.has_data()) {
     // Read by AmclConvergenceEvaluator and AmclRelocalizeMitigation.

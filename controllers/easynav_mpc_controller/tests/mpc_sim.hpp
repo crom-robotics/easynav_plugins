@@ -142,6 +142,9 @@ inline Result run(const Scenario & sc)
   auto plan = planner.connect_out<nav_msgs::msg::Path>(
     "/plan", crom::Options::with_capacity(1 << 20));
   plan.set(polyline(path_pts));
+  // What a localizer gives, on "/odometry/filtered".
+  crom::Component localizer("localizer_node", "/", easynav::testing::Parameters().arguments());
+  auto robot_pose = localizer.connect_out<nav_msgs::msg::Odometry>("/odometry/filtered");
   // What a goal manager tells: a mission, with the tolerances of the scenario.
   crom::Component system("system_node", "/", easynav::testing::Parameters().arguments());
   auto navigation = system.connect_out<easynav_interfaces::msg::NavigationState>(
@@ -178,7 +181,7 @@ inline Result run(const Scenario & sc)
       odom.pose.pose.position.z = pos.z();
       odom.pose.pose.orientation.z = std::sin(yaw / 2.0);
       odom.pose.pose.orientation.w = std::cos(yaw / 2.0);
-      nav_state.set("robot_pose", odom);
+      robot_pose.set(odom);
 
     // What the controller knows of the frames: where the robot is now
       crom::Transform tf;

@@ -59,6 +59,7 @@ protected:
 
     crom::Component viewer("viewer", "/", Parameters().arguments());
     mpc_test::Plan plan;
+    mpc_test::Pose pose;
     auto cloud_in = viewer.connect<sensor_msgs::msg::PointCloud2>(
       "/controller_node/mpc/obstacles");
     EXPECT_EQ(mpc.obstacles_out().readers(), 1u);
@@ -66,7 +67,7 @@ protected:
     const auto tf_info = easynav::get_tf_info();
     easynav::NavState nav_state;
     plan.set(mpc_test::straight_path(2.0));
-    nav_state.set("robot_pose", mpc_test::robot_at(0.0, 0.0, 0.0));
+    pose.set(mpc_test::robot_at(0.0, 0.0, 0.0));
 
     easynav::PointPerception perception;
     perception.frame_id = tf_info.map_frame;

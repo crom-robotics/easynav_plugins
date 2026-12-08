@@ -77,7 +77,14 @@ protected:
     robot.pose.pose.position.x = 0.55;
     robot.pose.pose.position.y = 0.55;
     robot.pose.pose.orientation.w = 1.0;
-    nav_state_.set("robot_pose", robot);
+    send_pose(robot);
+  }
+
+  // What the localizer does: the robot's pose on "/odometry/filtered".
+  void send_pose(const nav_msgs::msg::Odometry & pose)
+  {
+    pose_out_.set(pose);
+    pose_sent_ = pose;
   }
 
   // A planner in a component of its own, with those parameters. The one there was goes first.
@@ -215,6 +222,10 @@ protected:
   crom::Out<nav_msgs::msg::Goals> goals_out_ {goal_manager_.connect_out<nav_msgs::msg::Goals>(
       "/goals")};
   nav_msgs::msg::Goals goals_sent_;
+  crom::Component localizer_ {"localizer_node", "/", easynav::testing::Parameters().arguments()};
+  crom::Out<nav_msgs::msg::Odometry> pose_out_ {localizer_.connect_out<nav_msgs::msg::Odometry>(
+      "/odometry/filtered")};
+  nav_msgs::msg::Odometry pose_sent_;
   std::unique_ptr<crom::Component> node_;
   std::shared_ptr<TestableCostmapPlanner> planner_;
   easynav::Costmap2D map_;
@@ -345,7 +356,7 @@ TEST_F(CostmapPlannerTest, ARobotInsideTheInflatedZoneLeavesIt)
   // two cells deep, are inside
   disc(0.45, 0.55, 0.05, easynav::LETHAL_OBSTACLE);
   disc(0.45, 0.55, 0.3, easynav::INSCRIBED_INFLATED_OBSTACLE);
-  ASSERT_EQ(cost_at(nav_state_.get<nav_msgs::msg::Odometry>("robot_pose").pose.pose),
+  ASSERT_EQ(cost_at(pose_sent_.pose.pose),
     easynav::INSCRIBED_INFLATED_OBSTACLE);
 
   set_goal(3.05, 3.05);
@@ -611,8 +622,7 @@ TEST_F(CostmapPlannerTest, TwoPlannersOfOneProcessKeepTheirOwnMemory)
   easynav::NavState other_state;
   other_state.set("map", map_);
   other_state.set("map_time", other_node.now_ns());
-  other_state.set("robot_pose", nav_state_.get<nav_msgs::msg::Odometry>("robot_pose"));
-  // The goals: the same /goals as the first one.
+  // The goals and the robot: the same /goals and /odometry/filtered as the first one.
   other.update(other_state);
   ASSERT_TRUE(other.given.has_value());
   EXPECT_FALSE(other.given->poses.empty());

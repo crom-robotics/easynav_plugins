@@ -105,7 +105,10 @@ TEST_F(MpcLegacyParamsFileTest, TheControllerItLoadsCommandsTheRobotWithinThoseL
   nav_msgs::msg::Odometry robot_pose;
   robot_pose.header.frame_id = map_frame;
   robot_pose.pose.pose.orientation.w = 1.0;
-  nav_state.set("robot_pose", robot_pose);
+  // What a localizer gives, on "/odometry/filtered".
+  crom::Component localizer("localizer_node", "/", easynav::testing::Parameters().arguments());
+  auto pose = localizer.connect_out<nav_msgs::msg::Odometry>("/odometry/filtered");
+  pose.set(robot_pose);
 
   easynav::testing::LogCapture log;
   double fastest = 0.0;

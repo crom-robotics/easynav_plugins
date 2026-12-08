@@ -103,6 +103,22 @@ private:
   crom::Out<nav_msgs::msg::Path> out_;
 };
 
+/// What a localizer gives: the robot's pose on "/odometry/filtered", by a component of the test.
+class Pose
+{
+public:
+  Pose()
+  : writer_("localizer_node", "/", easynav::testing::Parameters().arguments()),
+    out_(writer_.connect_out<nav_msgs::msg::Odometry>("/odometry/filtered"))
+  {}
+
+  void set(const nav_msgs::msg::Odometry & pose) {out_.set(pose);}
+
+private:
+  crom::Component writer_;
+  crom::Out<nav_msgs::msg::Odometry> out_;
+};
+
 /// What a goal manager tells: "/navigation_state", by a component of the test.
 class Navigation
 {

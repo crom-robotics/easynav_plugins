@@ -246,6 +246,7 @@ MPCController::on_initialize()
   reference_pub_.reset();
   obstacles_pub_.reset();
   plan_.emplace(component.connect<nav_msgs::msg::Path>("/plan"));
+  robot_pose_.emplace(component.connect<nav_msgs::msg::Odometry>("/odometry/filtered"));
   navigation_state_.emplace(
     component.connect<easynav_interfaces::msg::NavigationState>("/navigation_state"));
   predicted_pub_.emplace(
@@ -490,7 +491,8 @@ MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
     return;
   }
   const nav_msgs::msg::Path * plan = plan_->get();
-  if (plan == nullptr || !nav_state.has("robot_pose")) {
+  const nav_msgs::msg::Odometry * robot_pose = robot_pose_->get();
+  if (plan == nullptr || robot_pose == nullptr) {
     return;
   }
   const auto & path = *plan;
@@ -515,7 +517,7 @@ MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
 
   // The robot's state: pose, and velocity (the commands, lagging as the model says, or the
   // odometry's)
-  const auto & odom = nav_state.get_safe<nav_msgs::msg::Odometry>("robot_pose");
+  const auto & odom = *robot_pose;
   const auto & pp = odom.pose.pose;
   Eigen::VectorXd pose(layout_.np);
   pose(0) = pp.position.x;

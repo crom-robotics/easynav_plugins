@@ -18,9 +18,11 @@
 #define EASYNAV_COSTMAP_MAPS_MANAGER__FILTERS__OBSTACLEFILTER_HPP_
 
 #include <chrono>
+#include <optional>
 #include <string>
 
 #include "crom/crom.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 
 #include "easynav_common/types/NavState.hpp"
 
@@ -50,6 +52,7 @@ protected:
   /// One warning per second of each thing that may be missing in every cycle.
   crom::Throttle no_perceptions_ {std::chrono::seconds(1)};
   crom::Throttle no_map_ {std::chrono::seconds(1)};
+  std::optional<crom::In<nav_msgs::msg::Odometry>> robot_pose_;  ///< "/odometry/filtered".
 };
 
 }  // namespace easynav

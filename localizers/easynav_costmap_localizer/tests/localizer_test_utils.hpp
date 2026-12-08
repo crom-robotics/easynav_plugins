@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "gtest/gtest.h"
@@ -154,24 +155,36 @@ protected:
   {
     localizer_.reset();
     node_.reset();
+    last_pose_.reset();
     node_ = std::make_unique<crom::Component>("localizer_node", "/", parameters.arguments());
     localizer_ = std::make_shared<TestAMCLLocalizer>();
     localizer_->initialize(*node_, plugin);
     return localizer_;
   }
 
-  /// Real-time updates, in real-time cycles of the component.
+  /// Real-time updates, in real-time cycles of the component, as its node runs them.
   void update_rt(easynav::NavState & nav_state, std::uint64_t cycles = 1)
   {
     easynav::testing::in_rt_cycles(
-      *node_, [&](crom::Cycle & cycle) {localizer_->update_rt(cycle, nav_state);}, cycles);
+      *node_, [&](crom::Cycle & cycle) {
+        if (auto pose = localizer_->internal_update_rt(cycle, nav_state)) {last_pose_ = pose;}
+      }, cycles);
   }
 
-  /// The other updates, in main cycles of the component.
+  /// The other updates, in main cycles of the component, as its node runs them.
   void update(easynav::NavState & nav_state, std::uint64_t cycles = 1)
   {
     easynav::testing::in_cycles(
-      *node_, [&](crom::Cycle & cycle) {localizer_->update(cycle, nav_state);}, cycles);
+      *node_, [&](crom::Cycle & cycle) {
+        if (auto pose = localizer_->internal_update(cycle, nav_state)) {last_pose_ = pose;}
+      }, cycles);
+  }
+
+  /// The last pose the localizer gave (what its node publishes on "/odometry/filtered").
+  nav_msgs::msg::Odometry last_pose() const
+  {
+    EXPECT_TRUE(last_pose_.has_value()) << "the localizer gave no pose";
+    return last_pose_.value_or(nav_msgs::msg::Odometry());
   }
 
   /// A component of somebody else: the robot, RViz...
@@ -196,6 +209,7 @@ protected:
   easynav::testing::Domain domain_;
   std::unique_ptr<crom::Component> node_;
   std::shared_ptr<TestAMCLLocalizer> localizer_;
+  std::optional<nav_msgs::msg::Odometry> last_pose_;
 };
 
 }  // namespace localizer_testing

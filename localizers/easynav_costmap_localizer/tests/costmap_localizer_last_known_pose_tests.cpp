@@ -14,12 +14,13 @@
 // limitations under the License.
 
 /// \file
-/// \brief After a reconfiguration, the localizer starts from the pose the previous one left in
-/// NavState ("robot_pose"), whatever localizer that was.
+/// \brief After a reconfiguration, the localizer starts from the pose last published on
+/// "/odometry/filtered", whatever localizer that was.
 
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -88,11 +89,14 @@ protected:
     return localizer;
   }
 
-  // The first real-time update of a localizer, as its node runs it.
-  void first_update_rt(easynav::AMCLLocalizer & localizer, easynav::NavState & nav_state)
+  // The first real-time update of a localizer, as its node runs it: the pose it gives.
+  std::optional<nav_msgs::msg::Odometry> first_update_rt(
+    easynav::AMCLLocalizer & localizer, easynav::NavState & nav_state)
   {
+    std::optional<nav_msgs::msg::Odometry> given;
     in_rt_cycles(
-      *node_, [&](crom::Cycle & cycle) {localizer.internal_update_rt(cycle, nav_state);});
+      *node_, [&](crom::Cycle & cycle) {given = localizer.internal_update_rt(cycle, nav_state);});
+    return given;
   }
 
   // The first update that is not real-time.
@@ -111,6 +115,10 @@ protected:
 
   easynav::testing::Domain domain_;
   std::unique_ptr<crom::Component> node_;
+  // What the localizer there was before left: the robot's pose on "/odometry/filtered".
+  crom::Component before_ {"localizer_before", "/", Parameters().arguments()};
+  crom::Out<nav_msgs::msg::Odometry> left_ {before_.connect_out<nav_msgs::msg::Odometry>(
+      "/odometry/filtered")};
 };
 
 }  // namespace
@@ -119,18 +127,19 @@ TEST_F(CostmapLastKnownPoseTest, StartsFromTheLastKnownPose)
 {
   auto localizer = make_localizer();
   easynav::NavState nav_state;
-  nav_state.set("robot_pose", pose_at(-3.0, 4.0, -1.2));
+  left_.set(pose_at(-3.0, 4.0, -1.2));
 
-  first_update_rt(*localizer, nav_state);
+  const auto given = first_update_rt(*localizer, nav_state);
   expect_pose(localizer->get_pose(), -3.0, 4.0, -1.2);
-  expect_pose(nav_state.get<nav_msgs::msg::Odometry>("robot_pose"), -3.0, 4.0, -1.2);
+  ASSERT_TRUE(given) << "and it gives it as the robot's";
+  expect_pose(*given, -3.0, 4.0, -1.2);
 }
 
 TEST_F(CostmapLastKnownPoseTest, StartsFromItToWhenTheOtherUpdateIsTheFirst)
 {
   auto localizer = make_localizer();
   easynav::NavState nav_state;
-  nav_state.set("robot_pose", pose_at(-3.0, 4.0, -1.2));
+  left_.set(pose_at(-3.0, 4.0, -1.2));
 
   first_update(*localizer, nav_state);
   expect_pose(localizer->get_pose(), -3.0, 4.0, -1.2);
@@ -140,11 +149,11 @@ TEST_F(CostmapLastKnownPoseTest, OnlyTheFirstUpdateLooksAtIt)
 {
   auto localizer = make_localizer();
   easynav::NavState nav_state;
-  nav_state.set("robot_pose", pose_at(-3.0, 4.0, -1.2));
+  left_.set(pose_at(-3.0, 4.0, -1.2));
   first_update_rt(*localizer, nav_state);
 
   // What other nodes leave there later moves nothing
-  nav_state.set("robot_pose", pose_at(8.0, 8.0, 0.0));
+  left_.set(pose_at(8.0, 8.0, 0.0));
   first_update_rt(*localizer, nav_state);
   first_update(*localizer, nav_state);
   expect_pose(localizer->get_pose(), -3.0, 4.0, -1.2);
@@ -154,7 +163,7 @@ TEST_F(CostmapLastKnownPoseTest, KeepsTheInitialPoseWhenDisabled)
 {
   auto localizer = make_localizer(false);
   easynav::NavState nav_state;
-  nav_state.set("robot_pose", pose_at(-3.0, 4.0, -1.2));
+  left_.set(pose_at(-3.0, 4.0, -1.2));
 
   first_update_rt(*localizer, nav_state);
   expect_pose(localizer->get_pose(), kInitX, kInitY, kInitYaw);
@@ -175,7 +184,7 @@ TEST_F(CostmapLastKnownPoseTest, IgnoresAPoseInAnotherFrame)
   easynav::NavState nav_state;
   auto odom = pose_at(-3.0, 4.0, -1.2);
   odom.header.frame_id = "odom";
-  nav_state.set("robot_pose", odom);
+  left_.set(odom);
 
   first_update_rt(*localizer, nav_state);
   expect_pose(localizer->get_pose(), kInitX, kInitY, kInitYaw);
@@ -195,7 +204,7 @@ TEST_F(CostmapLastKnownPoseTest, IgnoresAPoseThatMakesNoSense)
       // The base lets it through: it is the localizer that refuses it
       odom.pose.covariance[0] = std::numeric_limits<double>::infinity();
     }
-    nav_state.set("robot_pose", odom);
+    left_.set(odom);
 
     first_update_rt(*localizer, nav_state);
     expect_pose(localizer->get_pose(), kInitX, kInitY, kInitYaw);
@@ -206,12 +215,12 @@ TEST_F(CostmapLastKnownPoseTest, ChainOfReconfigurations)
 {
   // Each new instance continues from where the previous one left the robot.
   easynav::NavState nav_state;
-  nav_state.set("robot_pose", pose_at(-3.0, 4.0, -1.2));
+  left_.set(pose_at(-3.0, 4.0, -1.2));
   for (int i = 0; i < 3; ++i) {
     auto localizer = make_localizer();
     first_update_rt(*localizer, nav_state);
     expect_pose(localizer->get_pose(), -3.0 + i, 4.0, -1.2);
-    nav_state.set("robot_pose", pose_at(-3.0 + i + 1, 4.0, -1.2));
+    left_.set(pose_at(-3.0 + i + 1, 4.0, -1.2));
   }
 }
 
@@ -222,9 +231,10 @@ TEST_F(CostmapLastKnownPoseTest, PublishesItsCovarianceTrace)
   easynav::NavState nav_state;
   EXPECT_FALSE(nav_state.has("localizer.amcl.covariance_trace"));
 
-  first_update_rt(*localizer, nav_state);
+  const auto given = first_update_rt(*localizer, nav_state);
   ASSERT_TRUE(nav_state.has("localizer.amcl.covariance_trace"));
-  const auto pose = nav_state.get<nav_msgs::msg::Odometry>("robot_pose");
+  ASSERT_TRUE(given);
+  const auto pose = *given;
   EXPECT_DOUBLE_EQ(
     nav_state.get<double>("localizer.amcl.covariance_trace"),
     pose.pose.covariance[0] + pose.pose.covariance[7] + pose.pose.covariance[35]);

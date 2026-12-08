@@ -109,7 +109,7 @@ TEST_F(AMCLLocalizerVelocityTest, TheOdometryIsReadInTheRealTimeUpdate)
 
   update_rt(nav_state_);
   EXPECT_TRUE(localizer->initialized_odom_);
-  const auto pose = nav_state_.get<nav_msgs::msg::Odometry>("robot_pose");
+  const auto pose = last_pose();
   EXPECT_DOUBLE_EQ(pose.twist.twist.linear.x, 0.3);
   EXPECT_EQ(easynav::to_ns(pose.header.stamp), 42'000'000'000) << "the stamp of the odometry";
   EXPECT_EQ(pose.header.frame_id, "map");
@@ -258,7 +258,7 @@ TEST_F(AMCLLocalizerVelocityTest, WithoutTheTransformItWaitsAndSaysSoOnce)
   EXPECT_FALSE(localizer->initialized_odom_);
   EXPECT_EQ(log.count({"AMCLLocalizer::update: TF failed"}), 1u) << "not in every cycle";
   // The pose is still told, where it started
-  ASSERT_TRUE(nav_state_.has("robot_pose"));
+  ASSERT_TRUE(last_pose_.has_value());
 
   set_odom_tf(1.0, 0.5, 0.0, 0.0);
   update_rt(nav_state_);

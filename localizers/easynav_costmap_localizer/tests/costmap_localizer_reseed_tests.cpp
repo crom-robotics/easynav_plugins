@@ -107,7 +107,7 @@ TEST_F(CostmapAMCLReseedTest, PredictAndReseedOnTwoThreadsKeepEveryParticleOnThe
       schedule.handle_signals(false);
       node_->run(
         schedule, crom::Inputs(), [&](crom::Cycle & cycle) {
-          localizer->update(cycle, corrections);
+          (void)localizer->internal_update(cycle, corrections);
           ++corrected;
           if (done.load()) {cycle.stop();}
         });
@@ -123,7 +123,7 @@ TEST_F(CostmapAMCLReseedTest, PredictAndReseedOnTwoThreadsKeepEveryParticleOnThe
       odom.pose.pose.position.x = k * kStep;
       odom.pose.pose.orientation.w = 1.0;
       odom_pub.set(odom);
-      localizer->update_rt(cycle, predictions);
+      (void)localizer->internal_update_rt(cycle, predictions);
       ++k;
     }, kSteps + 1);
   done.store(true);
@@ -420,7 +420,7 @@ TEST_F(CostmapAMCLReseedTest, AFewParticlesAreReseededWithoutEnd)
     localizer->on_odometry(localizer_testing::odometry_at(0.0, 0.0, 0.0));
     update_rt(nav_state, 2);
     update(nav_state, 2);
-    for (const double c : nav_state.get<nav_msgs::msg::Odometry>("robot_pose").pose.covariance) {
+    for (const double c : last_pose().pose.covariance) {
       EXPECT_TRUE(std::isfinite(c)) << n;
     }
   }

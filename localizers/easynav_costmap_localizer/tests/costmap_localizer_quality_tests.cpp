@@ -437,7 +437,7 @@ TEST_F(AMCLScoresTest, TheUpdateTellsTheScoresInTheNavState)
   easynav::NavState nav_state;
   update(nav_state);
   EXPECT_FALSE(nav_state.has("localizer.amcl.match_score")) << "no correction yet";
-  ASSERT_TRUE(nav_state.has("robot_pose"));
+  ASSERT_TRUE(last_pose_.has_value());
   ASSERT_TRUE(nav_state.has("localizer.amcl.covariance_trace"));
 
   nav_state.set("map.base", walled_map());

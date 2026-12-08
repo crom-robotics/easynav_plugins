@@ -159,12 +159,14 @@ void CostmapPlanner::on_initialize()
   continuous_replan_ = parameter("continuous_replan", true);
 
   goals_.emplace(get_component().connect<nav_msgs::msg::Goals>("/goals"));
+  robot_pose_.emplace(get_component().connect<nav_msgs::msg::Odometry>("/odometry/filtered"));
 }
 
 void CostmapPlanner::update(crom::Cycle & cycle, NavState & nav_state)
 {
   const nav_msgs::msg::Goals * goals_in = goals_->get();
-  if (goals_in == nullptr || !nav_state.has("robot_pose") || !nav_state.has("map")) {
+  const nav_msgs::msg::Odometry * robot_pose_in = robot_pose_->get();
+  if (goals_in == nullptr || robot_pose_in == nullptr || !nav_state.has("map")) {
     return;
   }
 
@@ -178,7 +180,7 @@ void CostmapPlanner::update(crom::Cycle & cycle, NavState & nav_state)
   }
 
   const auto & map = nav_state.get<Costmap2D>("map");
-  const auto & robot_pose = nav_state.get_safe<nav_msgs::msg::Odometry>("robot_pose");
+  const auto & robot_pose = *robot_pose_in;
   const auto & goal = goals.goals.front().pose;
   const auto tf_info = get_tf_info();
 

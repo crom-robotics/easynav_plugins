@@ -44,6 +44,7 @@ ObstacleFilter::on_initialize()
 {
   min_height_ = parameter("min_height", min_height_);
   update_distance_ = parameter("update_distance", update_distance_);
+  robot_pose_.emplace(get_component().connect<nav_msgs::msg::Odometry>("/odometry/filtered"));
 
   for (const auto & [name, value] : {std::pair{"min_height", min_height_},
       {"update_distance", update_distance_}})
@@ -89,8 +90,9 @@ ObstacleFilter::update(crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state)
 
   auto view = PointPerceptionsOpsView(perceptions);
   bool cropped = false;
-  if (update_distance_ > 0.0 && nav_state.has("robot_pose")) {
-    const auto robot = nav_state.get_safe<nav_msgs::msg::Odometry>("robot_pose").pose.pose.position;
+  const nav_msgs::msg::Odometry * robot_pose = robot_pose_->get();
+  if (update_distance_ > 0.0 && robot_pose != nullptr) {
+    const auto robot = robot_pose->pose.pose.position;
     // A robot that is nowhere has no square around it
     if (std::isfinite(robot.x) && std::isfinite(robot.y)) {
       // Only the square around the robot updates the map. Cropped first, eagerly in the map
