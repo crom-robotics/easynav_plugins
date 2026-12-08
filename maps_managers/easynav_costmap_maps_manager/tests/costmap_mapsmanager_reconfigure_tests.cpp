@@ -18,30 +18,39 @@
 /// called twice on the same node (as happens across a cleanup/reconfigure
 /// cycle) without throwing.
 
-#include <vector>
+#include <memory>
 #include <string>
-#include "easynav_costmap_maps_manager/CostmapMapsManager.hpp"
-
-#include "rclcpp/rclcpp.hpp"
-#include "rclcpp_lifecycle/lifecycle_node.hpp"
+#include <vector>
 
 #include "gtest/gtest.h"
+
+#include "easynav_common/testing/Domain.hpp"
+#include "easynav_common/types/NavState.hpp"
+#include "easynav_costmap_maps_manager/CostmapMapsManager.hpp"
+
+using easynav::testing::Parameters;
 
 class CostmapMapsManagerReconfigureTest : public ::testing::Test
 {
 protected:
-  void SetUp() override
+  static Parameters with_filters()
   {
-    if (!rclcpp::ok()) {
-      rclcpp::init(0, nullptr);
-    }
+    return Parameters()
+           .set("test_maps_manager.filters", std::vector<std::string>{"obstacles", "inflation"})
+           .set(
+      "test_maps_manager.obstacles.plugin",
+      "easynav_costmap_maps_manager/CostmapMapsManager/ObstaclesFilter")
+           .set(
+      "test_maps_manager.inflation.plugin",
+      "easynav_costmap_maps_manager/CostmapMapsManager/InflationFilter");
   }
+
+  easynav::testing::Domain domain_;
 };
 
 TEST_F(CostmapMapsManagerReconfigureTest, InitializeTwiceOnSameNodeDoesNotThrow)
 {
-  auto node = rclcpp_lifecycle::LifecycleNode::make_shared(
-    "costmap_maps_manager_reconfigure_test");
+  crom::Component node("costmap_maps_manager_reconfigure_test", "/", with_filters().arguments());
 
   auto plugin1 = std::make_shared<easynav::CostmapMapsManager>();
   ASSERT_NO_THROW(plugin1->initialize(node, "test_maps_manager"));
@@ -50,37 +59,26 @@ TEST_F(CostmapMapsManagerReconfigureTest, InitializeTwiceOnSameNodeDoesNotThrow)
   ASSERT_NO_THROW(plugin2->initialize(node, "test_maps_manager"));
 }
 
-TEST_F(CostmapMapsManagerReconfigureTest, InitializeWhenAnotherPluginLeftSomeOfItsParameters)
+TEST_F(CostmapMapsManagerReconfigureTest, InitializeAgainAfterTheFirstOneIsGone)
 {
-  // A plugin of another type under the same name may have left any subset of them declared.
-  std::vector<std::string> names;
-  std::vector<rclcpp::ParameterValue> values;
-  {
-    auto node = rclcpp_lifecycle::LifecycleNode::make_shared(
-      "costmap_maps_manager_reconfigure_test");
-
+  crom::Component node("costmap_maps_manager_reconfigure_test", "/", with_filters().arguments());
+  for (int round = 0; round < 3; ++round) {
     auto plugin = std::make_shared<easynav::CostmapMapsManager>();
-    plugin->initialize(node, "test_maps_manager");
-    for (const auto & n : node->list_parameters({"test_maps_manager"}, 10).names) {
-      try {
-        values.push_back(node->get_parameter(n).get_parameter_value());
-        names.push_back(n);
-      } catch (const rclcpp::exceptions::ParameterUninitializedException &) {
-        // Declared by type only, without a value: nothing another plugin could have left.
-      }
-    }
-  }
-  ASSERT_FALSE(names.empty());
+    ASSERT_NO_THROW(plugin->initialize(node, "test_maps_manager")) << "round " << round;
 
-  for (std::size_t i = 0; i < names.size(); ++i) {
-    auto node = rclcpp_lifecycle::LifecycleNode::make_shared(
-      "costmap_maps_manager_reconfigure_test");
-
-    node->declare_parameter(names[i], values[i]);
-    auto plugin = std::make_shared<easynav::CostmapMapsManager>();
-    ASSERT_NO_THROW(plugin->initialize(node, "test_maps_manager")) << "left declared: " << names[i];
-    for (const auto & n : names) {
-      EXPECT_TRUE(node->has_parameter(n)) << "left declared: " << names[i] << ", missing: " << n;
-    }
+    // And it works: its topics and its service are its own again.
+    easynav::NavState nav_state;
+    easynav::testing::in_cycles(
+      node, [&](crom::Cycle & cycle) {plugin->internal_update(cycle, nav_state);});
+    EXPECT_TRUE(nav_state.has("map")) << "round " << round;
   }
+}
+
+TEST_F(CostmapMapsManagerReconfigureTest, AParameterOfAnotherKindUnderItsNameIsRefused)
+{
+  // Whatever was left declared with another type is not silently taken for its own.
+  crom::Component node("costmap_maps_manager_reconfigure_test", "/", Parameters().arguments());
+  (void)node.param("test_maps_manager.map_path_file", 3.0);
+  easynav::CostmapMapsManager plugin;
+  EXPECT_THROW(plugin.initialize(node, "test_maps_manager"), crom::Error);
 }

@@ -47,6 +47,7 @@ At the core of this stack lies the Costmap2D data structure. `Costmap2D` extends
 | `<plugin>.map_path_file` | `string` | `""` | Relative path (inside the package) to a ROS 1–style YAML map (with `image`, `resolution`, `origin`, etc.). |
 | `<plugin>.filters` | `string[]` | `[]` | List of filter identifiers to be instantiated (see section below). |
 | `<plugin>.<filter>.plugin` | `string` | `""` | Type of filter plugin (e.g., `easynav_costmap_maps_manager/InflationFilter`). |
+| `<plugin>.map_capacity` | `int` | `16777216` | Largest map (bytes, one per cell plus the header) that is published or received: 1024 to 1 GiB. A larger map is still used, but not published (with a warning). |
 
 ---
 
@@ -134,8 +135,10 @@ maps_manager_node:
 | Direction | Topic | Type | Purpose | QoS |
 |---|---|---|---|---|
 | Subscription | `<node_fqn>/<plugin>/incoming_map` | `nav_msgs/msg/OccupancyGrid` | Input occupancy map used to update the dynamic map. | `depth=1, transient_local, reliable` |
-| Publisher | `<node_fqn>/<plugin>/map` | `nav_msgs/msg/OccupancyGrid` | Publishes the base costmap. | `depth=1` |
-| Publisher | `<node_fqn>/<plugin>/dynamic_map` | `nav_msgs/msg/OccupancyGrid` | Publishes the dynamic (live) costmap. | `depth=100` |
+| Publisher | `<node_fqn>/<plugin>/map` | `nav_msgs/msg/OccupancyGrid` | Publishes the base costmap when it changes. | `depth=1, transient_local, reliable` |
+| Publisher | `<node_fqn>/<plugin>/dynamic_map` | `nav_msgs/msg/OccupancyGrid` | Publishes the dynamic (live) costmap in every cycle, while somebody reads it. | `depth=10, reliable` |
+
+The incoming map and the requests to save the map are attended in the update of the maps manager (`<plugin>.freq`).
 
 ### Services
 
@@ -152,6 +155,7 @@ maps_manager_node:
 | `map.base` | `Costmap2D` | **Write** | Base map loaded from YAML. |
 | `map` | `Costmap2D` | **Read/Write** | Dynamic map after applying filters; if an existing filtered `map` is available, the manager may use it as input. |
 | `map.obstacle_bounds` | `ObstacleBounds` | **Read** | Bounding box of updated obstacles (used to limit inflation region). |
+| `map_time` | `std::int64_t` | **Read/Write** | Time of the dynamic map (ns): that of the transforms the obstacles were fused with, or of the cycle. |
 
 ---
 

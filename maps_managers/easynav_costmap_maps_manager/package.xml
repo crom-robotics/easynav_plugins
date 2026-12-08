@@ -16,14 +16,10 @@
   <depend>easynav_sensors</depend>
   <depend>eigen</depend>
   <depend>graphicsmagick</depend>
-  <depend>nav_msgs</depend>
+  <depend>crom_cpp</depend>
+  <depend>crom_nav_msgs</depend>
+  <depend>crom_std_srvs</depend>
   <depend>pluginlib</depend>
-  <depend>rclcpp</depend>
-  <depend>rclcpp_lifecycle</depend>
-  <depend>std_srvs</depend>
-  <depend>tf2</depend>
-  <depend>tf2_ros</depend>
-  <depend>yaets</depend>
   <depend>yaml_cpp_vendor</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>

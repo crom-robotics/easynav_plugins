@@ -8,19 +8,16 @@ endif()
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR}/cmake_modules)
 
 find_package(ament_cmake REQUIRED)
-find_package(rclcpp REQUIRED)
-find_package(rclcpp_lifecycle REQUIRED)
 find_package(easynav_common REQUIRED)
 find_package(easynav_core REQUIRED)
 find_package(easynav_sensors REQUIRED)
-find_package(tf2_ros REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(easynav_costmap_common REQUIRED)
-find_package(nav_msgs REQUIRED)
-find_package(std_srvs REQUIRED)
+find_package(crom_cpp REQUIRED)
+find_package(crom_nav_msgs REQUIRED)
+find_package(crom_std_srvs REQUIRED)
 find_package(yaml_cpp_vendor REQUIRED)
-find_package(yaets REQUIRED)
 find_package(GRAPHICSMAGICKCPP REQUIRED)
 find_package(Eigen3 REQUIRED NO_MODULE)
 
@@ -41,16 +38,13 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
   easynav_common::easynav_common
   easynav_core::easynav_core
   easynav_sensors::easynav_sensors
-  tf2_ros::tf2_ros
   pluginlib::pluginlib
   ament_index_cpp::ament_index_cpp
   easynav_costmap_common::easynav_costmap_common
-  rclcpp::rclcpp
-  rclcpp_lifecycle::rclcpp_lifecycle
+  crom_cpp::crom_cpp
+  crom::nav_msgs
+  crom::std_srvs
   Eigen3::Eigen
-  yaets::yaets
-  ${nav_msgs_TARGETS}
-  ${std_srvs_TARGETS}
   yaml-cpp
   ${GRAPHICSMAGICKCPP_LIBRARIES}
 )
@@ -101,15 +95,12 @@ ament_export_dependencies(
   easynav_common
   easynav_core
   easynav_sensors
-  rclcpp
-  rclcpp_lifecycle
-  tf2_ros
   pluginlib
-  nav_msgs
+  crom_cpp
+  crom_nav_msgs
   ament_index_cpp
   easynav_costmap_common
-  std_srvs
-  yaets
+  crom_std_srvs
   yaml_cpp_vendor
   Eigen3
 )

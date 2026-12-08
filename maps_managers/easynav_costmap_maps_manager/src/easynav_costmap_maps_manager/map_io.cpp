@@ -37,7 +37,13 @@
 
 #include <Eigen/Dense>
 
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 #include <fstream>
@@ -48,12 +54,21 @@
 
 #include "yaml-cpp/yaml.h"
 
-#include "tf2/LinearMath/Matrix3x3.hpp"
-#include "tf2/LinearMath/Quaternion.hpp"
+#include "easynav_common/Time.hpp"
+#include "easynav_common/Transforms.hpp"
 #include "easynav_costmap_common/occ_grid_values.hpp"
 #include "easynav_costmap_common/geometry_utils.hpp"
 
-#include "rclcpp/rclcpp.hpp"
+// These functions belong to no component: they say things on the standard error
+#define MAP_IO_LOG(level, args) \
+  do { \
+    std::ostringstream map_io_text; \
+    map_io_text << args; \
+    std::fprintf(stderr, "[%s] [map_io]: %s\n", level, map_io_text.str().c_str()); \
+  } while (0)
+#define MAP_IO_INFO(args) MAP_IO_LOG("INFO", args)
+#define MAP_IO_WARN(args) MAP_IO_LOG("WARN", args)
+#define MAP_IO_ERROR(args) MAP_IO_LOG("ERROR", args)
 
 #ifdef _WIN32
 // https://github.com/rtv/Stage/blob/master/replace/dirname.c
@@ -103,6 +118,18 @@ char * dirname(char * path)
 namespace easynav
 {
 
+namespace
+{
+
+// The time of the system: these functions have no cycle to ask
+std::int64_t system_now_ns()
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+    std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+}  // namespace
+
 // === Map input part ===
 
 /// Get the given subnode value.
@@ -137,9 +164,7 @@ std::string expand_user_home_dir_if_needed(
     return yaml_filename;
   }
   if (home_variable_value.empty()) {
-    RCLCPP_INFO_STREAM(
-      rclcpp::get_logger(
-        "map_io"), "Map yaml file name starts with '~/' but no HOME variable set. \n"
+    MAP_IO_INFO("Map yaml file name starts with '~/' but no HOME variable set. \n"
         << "[INFO] [map_io] User home dir will be not expanded \n");
     return yaml_filename;
   }
@@ -188,18 +213,14 @@ LoadParameters loadMapYaml(const std::string & yaml_filename)
     load_parameters.negate = yaml_get_value<bool>(doc, "negate");
   }
 
-  RCLCPP_INFO_STREAM(rclcpp::get_logger("map_io"), "resolution: " << load_parameters.resolution);
-  RCLCPP_INFO_STREAM(rclcpp::get_logger("map_io"), "origin[0]: " << load_parameters.origin[0]);
-  RCLCPP_INFO_STREAM(rclcpp::get_logger("map_io"), "origin[1]: " << load_parameters.origin[1]);
-  RCLCPP_INFO_STREAM(rclcpp::get_logger("map_io"), "origin[2]: " << load_parameters.origin[2]);
-  RCLCPP_INFO_STREAM(rclcpp::get_logger("map_io"), "free_thresh: " << load_parameters.free_thresh);
-  RCLCPP_INFO_STREAM(
-    rclcpp::get_logger(
-      "map_io"), "occupied_thresh: " << load_parameters.occupied_thresh);
-  RCLCPP_INFO_STREAM(
-    rclcpp::get_logger("map_io"),
-    "mode: " << map_mode_to_string(load_parameters.mode));
-  RCLCPP_INFO_STREAM(rclcpp::get_logger("map_io"), "negate: " << load_parameters.negate);
+  MAP_IO_INFO("resolution: " << load_parameters.resolution);
+  MAP_IO_INFO("origin[0]: " << load_parameters.origin[0]);
+  MAP_IO_INFO("origin[1]: " << load_parameters.origin[1]);
+  MAP_IO_INFO("origin[2]: " << load_parameters.origin[2]);
+  MAP_IO_INFO("free_thresh: " << load_parameters.free_thresh);
+  MAP_IO_INFO("occupied_thresh: " << load_parameters.occupied_thresh);
+  MAP_IO_INFO("mode: " << map_mode_to_string(load_parameters.mode));
+  MAP_IO_INFO("negate: " << load_parameters.negate);
 
   return load_parameters;
 }
@@ -211,8 +232,7 @@ void loadMapFromFile(
   Magick::InitializeMagick(nullptr);
   nav_msgs::msg::OccupancyGrid msg;
 
-  RCLCPP_INFO_STREAM(
-    rclcpp::get_logger("map_io"), "Loading image_file: " <<
+  MAP_IO_INFO("Loading image_file: " <<
       load_parameters.image_file_name);
   Magick::Image img(load_parameters.image_file_name);
 
@@ -330,15 +350,12 @@ void loadMapFromFile(
     Eigen::RowMajor> flipped = result.colwise().reverse();
   std::memcpy(msg.data.data(), flipped.data(), width * height);
 
-  // Since loadMapFromFile() does not belong to any node, publishing in a system time.
-  rclcpp::Clock clock(RCL_SYSTEM_TIME);
-  msg.info.map_load_time = clock.now();
+  // Since loadMapFromFile() does not belong to any component, publishing in a system time.
+  msg.info.map_load_time = to_stamp(system_now_ns());
   msg.header.frame_id = "map";
-  msg.header.stamp = clock.now();
+  msg.header.stamp = msg.info.map_load_time;
 
-  RCLCPP_INFO_STREAM(
-    rclcpp::get_logger(
-      "map_io"), "Read map " << load_parameters.image_file_name
+  MAP_IO_INFO("Read map "    << load_parameters.image_file_name
                              << ": " << msg.info.width << " X " << msg.info.height << " map @ "
                              << msg.info.resolution << " m/cell");
 
@@ -350,31 +367,26 @@ LOAD_MAP_STATUS loadMapFromYaml(
   nav_msgs::msg::OccupancyGrid & map)
 {
   if (yaml_file.empty()) {
-    RCLCPP_ERROR_STREAM(rclcpp::get_logger("map_io"), "YAML file name is empty, can't load!");
+    MAP_IO_ERROR("YAML file name is empty, can't load!");
     return MAP_DOES_NOT_EXIST;
   }
-  RCLCPP_INFO_STREAM(rclcpp::get_logger("map_io"), "Loading yaml file: " << yaml_file);
+  MAP_IO_INFO("Loading yaml file: " << yaml_file);
   LoadParameters load_parameters;
   try {
     load_parameters = loadMapYaml(yaml_file);
   } catch (YAML::Exception & e) {
-    RCLCPP_ERROR_STREAM(
-      rclcpp::get_logger(
-        "map_io"), "Failed processing YAML file " << yaml_file << " at position (" <<
+    MAP_IO_ERROR("Failed processing YAML file " << yaml_file << " at position (" <<
         e.mark.line << ":" << e.mark.column << ") for reason: " << e.what());
     return INVALID_MAP_METADATA;
   } catch (std::exception & e) {
-    RCLCPP_ERROR_STREAM(
-      rclcpp::get_logger("map_io"), "Failed to parse map YAML loaded from file " << yaml_file <<
+    MAP_IO_ERROR("Failed to parse map YAML loaded from file " << yaml_file <<
         " for reason: " << e.what());
     return INVALID_MAP_METADATA;
   }
   try {
     loadMapFromFile(load_parameters, map);
   } catch (std::exception & e) {
-    RCLCPP_ERROR_STREAM(
-      rclcpp::get_logger(
-        "map_io"), "Failed to load image file " << load_parameters.image_file_name <<
+    MAP_IO_ERROR("Failed to load image file " << load_parameters.image_file_name <<
         " for reason: " << e.what());
     return INVALID_MAP_DATA;
   }
@@ -397,48 +409,40 @@ void checkSaveParameters(SaveParameters & save_parameters)
 
   // Checking map file name
   if (save_parameters.map_file_name == "") {
-    rclcpp::Clock clock(RCL_SYSTEM_TIME);
     save_parameters.map_file_name = "map_" +
-      std::to_string(static_cast<int>(clock.now().seconds()));
-    RCLCPP_WARN_STREAM(
-      rclcpp::get_logger("map_io"), "Map file unspecified. Map will be saved to " <<
+      std::to_string(static_cast<int>(to_seconds(system_now_ns())));
+    MAP_IO_WARN("Map file unspecified. Map will be saved to " <<
         save_parameters.map_file_name << " file");
   }
 
   // Checking thresholds
   if (save_parameters.occupied_thresh == 0.0) {
     save_parameters.occupied_thresh = 0.65;
-    RCLCPP_WARN_STREAM(
-      rclcpp::get_logger(
-        "map_io"), "Occupied threshold unspecified. Setting it to default value: " <<
+    MAP_IO_WARN("Occupied threshold unspecified. Setting it to default value: " <<
         save_parameters.occupied_thresh);
   }
   if (save_parameters.free_thresh == 0.0) {
     save_parameters.free_thresh = 0.25;
-    RCLCPP_WARN_STREAM(
-      rclcpp::get_logger("map_io"), "Free threshold unspecified. Setting it to default value: " <<
+    MAP_IO_WARN("Free threshold unspecified. Setting it to default value: " <<
         save_parameters.free_thresh);
   }
   if (1.0 < save_parameters.occupied_thresh) {
-    RCLCPP_ERROR_STREAM(rclcpp::get_logger("map_io"), "Threshold_occupied must be 1.0 or less");
+    MAP_IO_ERROR("Threshold_occupied must be 1.0 or less");
     throw std::runtime_error("Incorrect thresholds");
   }
   if (save_parameters.free_thresh < 0.0) {
-    RCLCPP_ERROR_STREAM(rclcpp::get_logger("map_io"), "Free threshold must be 0.0 or greater");
+    MAP_IO_ERROR("Free threshold must be 0.0 or greater");
     throw std::runtime_error("Incorrect thresholds");
   }
   if (save_parameters.occupied_thresh <= save_parameters.free_thresh) {
-    RCLCPP_ERROR_STREAM(
-      rclcpp::get_logger(
-        "map_io"), "Threshold_free must be smaller than threshold_occupied");
+    MAP_IO_ERROR("Threshold_free must be smaller than threshold_occupied");
     throw std::runtime_error("Incorrect thresholds");
   }
 
   // Checking image format
   if (save_parameters.image_format == "") {
     save_parameters.image_format = save_parameters.mode == MapMode::Scale ? "png" : "pgm";
-    RCLCPP_WARN_STREAM(
-      rclcpp::get_logger("map_io"), "Image format unspecified. Setting it to: " <<
+    MAP_IO_WARN("Image format unspecified. Setting it to: " <<
         save_parameters.image_format);
   }
 
@@ -462,8 +466,7 @@ void checkSaveParameters(SaveParameters & save_parameters)
       ss << "'" << format_name << "'";
       first = false;
     }
-    RCLCPP_WARN_STREAM(
-      rclcpp::get_logger("map_io"), "Requested image format '" << save_parameters.image_format <<
+    MAP_IO_WARN("Requested image format '" << save_parameters.image_format <<
         "' is not one of the recommended formats: " << ss.str());
   }
   const std::string FALLBACK_FORMAT = "png";
@@ -471,16 +474,13 @@ void checkSaveParameters(SaveParameters & save_parameters)
   try {
     Magick::CoderInfo info(save_parameters.image_format);
     if (!info.isWritable()) {
-      RCLCPP_WARN_STREAM(
-        rclcpp::get_logger("map_io"), "Format '" << save_parameters.image_format <<
+      MAP_IO_WARN("Format '" << save_parameters.image_format <<
           "' is not writable. Using '" << FALLBACK_FORMAT << "' instead");
       save_parameters.image_format = FALLBACK_FORMAT;
     }
   } catch (Magick::ErrorOption & e) {
-    RCLCPP_WARN_STREAM(
-      rclcpp::get_logger(
-        "map_io"), "Format '" << save_parameters.image_format << "' is not usable. Using '" <<
-        FALLBACK_FORMAT << "' instead:" << std::endl << e.what());
+    MAP_IO_WARN("Format '" << save_parameters.image_format << "' is not usable. Using '" <<
+        FALLBACK_FORMAT << "' instead:\n" << e.what());
     save_parameters.image_format = FALLBACK_FORMAT;
   }
 
@@ -491,8 +491,7 @@ void checkSaveParameters(SaveParameters & save_parameters)
     save_parameters.image_format == "jpg" ||
     save_parameters.image_format == "jpeg"))
   {
-    RCLCPP_WARN_STREAM(
-      rclcpp::get_logger("map_io"), "Map mode 'scale' requires transparency, but format '" <<
+    MAP_IO_WARN("Map mode 'scale' requires transparency, but format '" <<
         save_parameters.image_format <<
         "' does not support it. Consider switching image format to 'png'.");
   }
@@ -508,10 +507,18 @@ void tryWriteMapToFile(
   const nav_msgs::msg::OccupancyGrid & map,
   const SaveParameters & save_parameters)
 {
-  RCLCPP_INFO_STREAM(
-    rclcpp::get_logger(
-      "map_io"), "Received a " << map.info.width << " X " << map.info.height << " map @ " <<
+  MAP_IO_INFO("Received a " << map.info.width << " X " << map.info.height << " map @ " <<
       map.info.resolution << " m/pix");
+
+  // The cells are read by row and column below: there must be one for each
+  if (map.info.width == 0 || map.info.height == 0 ||
+    map.data.size() != static_cast<std::uint64_t>(map.info.width) * map.info.height)
+  {
+    throw std::runtime_error(
+            "map of " + std::to_string(map.info.width) + " X " +
+            std::to_string(map.info.height) + " with " + std::to_string(map.data.size()) +
+            " cells");
+  }
 
   std::string mapdatafile = save_parameters.map_file_name + "." + save_parameters.image_format;
   {
@@ -567,18 +574,14 @@ void tryWriteMapToFile(
             pixel = Magick::Color(q, q, q);
             break;
           default:
-            RCLCPP_ERROR_STREAM(
-              rclcpp::get_logger(
-                "map_io"), "Map mode should be Trinary, Scale or Raw");
+            MAP_IO_ERROR("Map mode should be Trinary, Scale or Raw");
             throw std::runtime_error("Invalid map mode");
         }
         image.pixelColor(x, y, pixel);
       }
     }
 
-    RCLCPP_INFO_STREAM(
-      rclcpp::get_logger("map_io"),
-      "Writing map occupancy data to " << mapdatafile);
+    MAP_IO_INFO("Writing map occupancy data to " << mapdatafile);
     image.write(mapdatafile);
   }
 
@@ -587,9 +590,7 @@ void tryWriteMapToFile(
     std::ofstream yaml(mapmetadatafile);
 
     geometry_msgs::msg::Quaternion orientation = map.info.origin.orientation;
-    tf2::Matrix3x3 mat(tf2::Quaternion(orientation.x, orientation.y, orientation.z, orientation.w));
-    double yaw, pitch, roll;
-    mat.getEulerYPR(yaw, pitch, roll);
+    const double yaw = get_yaw(orientation);
 
     const int file_name_index = mapdatafile.find_last_of("/\\");
     std::string image_name = mapdatafile.substr(file_name_index + 1);
@@ -617,15 +618,14 @@ void tryWriteMapToFile(
     }
 
     if (!e.good()) {
-      RCLCPP_ERROR_STREAM(
-        rclcpp::get_logger("map_io"), "YAML writer failed with an error " << e.GetLastError() <<
+      MAP_IO_ERROR("YAML writer failed with an error " << e.GetLastError() <<
           ". The map metadata may be invalid.");
     }
 
-    RCLCPP_INFO_STREAM(rclcpp::get_logger("map_io"), "Writing map metadata to " << mapmetadatafile);
+    MAP_IO_INFO("Writing map metadata to " << mapmetadatafile);
     std::ofstream(mapmetadatafile) << e.c_str();
   }
-  RCLCPP_INFO_STREAM(rclcpp::get_logger("map_io"), "Map saved");
+  MAP_IO_INFO("Map saved");
 }
 
 bool saveMapToFile(
@@ -656,9 +656,7 @@ bool saveMapToFile(
 
     tryWriteMapToFile(map, save_parameters_loc);
   } catch (std::exception & e) {
-    RCLCPP_ERROR_STREAM(
-      rclcpp::get_logger("map_io"),
-      "Failed to write map for reason: " << e.what());
+    MAP_IO_ERROR("Failed to write map for reason: " << e.what());
     return false;
   }
   return true;

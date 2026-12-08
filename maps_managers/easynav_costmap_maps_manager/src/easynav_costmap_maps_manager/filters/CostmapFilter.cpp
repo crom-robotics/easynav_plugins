@@ -14,6 +14,7 @@
 // limitations under the License.
 
 
+#include <stdexcept>
 #include <string>
 
 #include "easynav_costmap_maps_manager/filters/CostmapFilter.hpp"
@@ -26,20 +27,21 @@ CostmapFilter::CostmapFilter()
 }
 
 void
-CostmapFilter::initialize(
-  const std::shared_ptr<rclcpp_lifecycle::LifecycleNode> parent_node,
-  const std::string & plugin_name)
+CostmapFilter::initialize(crom::Component & component, const std::string & plugin_name)
 {
-  parent_node_ = parent_node;
+  component_ = &component;
   plugin_name_ = plugin_name;
 
   on_initialize();
 }
 
-std::shared_ptr<rclcpp_lifecycle::LifecycleNode>
-CostmapFilter::get_node() const
+crom::Component &
+CostmapFilter::get_component() const
 {
-  return parent_node_.lock();
+  if (component_ == nullptr) {
+    throw std::runtime_error("the filter was not initialized: it has no component yet");
+  }
+  return *component_;
 }
 
 const std::string &
@@ -47,6 +49,5 @@ CostmapFilter::get_plugin_name() const
 {
   return plugin_name_;
 }
-
 
 }  // namespace easynav

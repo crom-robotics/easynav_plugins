@@ -13,25 +13,30 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <exception>
+#include <limits>
+#include <memory>
+#include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
-#include "easynav_common/Parameters.hpp"
 #include "easynav_costmap_maps_manager/CostmapMapsManager.hpp"
-
-#include "easynav_common/YTSession.hpp"
 
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_maps_manager/map_io.hpp"
-#include "easynav_common/RTTFBuffer.hpp"
 
 #include "easynav_common/PackageShare.hpp"
-#include "ament_index_cpp/get_package_prefix.hpp"
+#include "easynav_common/TFInfo.hpp"
+#include "easynav_common/Time.hpp"
 
 namespace easynav
 {
-
-using std::placeholders::_1;
 
 CostmapMapsManager::CostmapMapsManager()
 {
@@ -49,135 +54,259 @@ CostmapMapsManager::CostmapMapsManager()
 
 CostmapMapsManager::~CostmapMapsManager() {}
 
+bool
+CostmapMapsManager::valid_grid(const nav_msgs::msg::OccupancyGrid & grid, std::string & why)
+{
+  const auto & info = grid.info;
+  const std::uint64_t cells = static_cast<std::uint64_t>(info.width) * info.height;
+  if (cells == 0) {
+    why = "it has no cells (" + std::to_string(info.width) + " x " +
+      std::to_string(info.height) + ")";
+  } else if (cells > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
+    // Cells are counted with int all over the costmap code
+    why = "it has too many cells (" + std::to_string(info.width) + " x " +
+      std::to_string(info.height) + ")";
+  } else if (grid.data.size() != cells) {
+    why = "it says " + std::to_string(info.width) + " x " + std::to_string(info.height) +
+      " cells and carries " + std::to_string(grid.data.size());
+  } else if (!std::isfinite(info.resolution) || info.resolution <= 0.0f) {
+    why = "its resolution is " + std::to_string(info.resolution);
+  } else if (!std::isfinite(info.origin.position.x) || !std::isfinite(info.origin.position.y)) {
+    why = "its origin is not a place";
+  } else {
+    why.clear();
+    return true;
+  }
+  return false;
+}
+
 void
 CostmapMapsManager::on_initialize()
 {
-  auto node = get_node();
+  auto & component = get_component();
   const auto & plugin_name = get_plugin_name();
 
-  std::string package_name, map_path_file;
-  easynav::declare_parameter_if_absent(*node, plugin_name + ".package", package_name);
-  easynav::declare_parameter_if_absent(*node, plugin_name + ".map_path_file", map_path_file);
+  const std::string package_name = parameter("package", "");
+  const std::string map_path_file = parameter("map_path_file", "");
+  const auto costmap_filters = parameter("filters", std::vector<std::string>{});
 
-  node->get_parameter(plugin_name + ".package", package_name);
-  node->get_parameter(plugin_name + ".map_path_file", map_path_file);
+  const std::int64_t map_capacity = parameter<std::int64_t>("map_capacity", kDefaultMapCapacity);
+  if (map_capacity < kMinMapCapacity || map_capacity > kMaxMapCapacity) {
+    throw std::runtime_error(
+            "[" + plugin_name + "] Invalid " + plugin_name + ".map_capacity=" +
+            std::to_string(map_capacity) + " (bytes, from " + std::to_string(kMinMapCapacity) +
+            " to " + std::to_string(kMaxMapCapacity) + ")");
+  }
+  map_capacity_ = static_cast<std::size_t>(map_capacity);
 
-  std::vector<std::string> costmap_filters;
-  easynav::declare_parameter_if_absent(*node, plugin_name + ".filters", costmap_filters);
-  node->get_parameter(plugin_name + ".filters", costmap_filters);
-
+  // Made again from scratch if the plugin is initialized again
+  costmap_filters_.clear();
+  filter_failed_.clear();
+  std::set<std::string> filter_names;
   for (const auto & costmap_filter : costmap_filters) {
-    std::string plugin;
-    easynav::declare_parameter_if_absent(
-      *node, plugin_name + "." + costmap_filter + ".plugin",
-      plugin);
-    node->get_parameter(plugin_name + "." + costmap_filter + ".plugin", plugin);
+    if (costmap_filter.empty() || !filter_names.insert(costmap_filter).second) {
+      throw std::runtime_error(
+              "[" + plugin_name + "] Invalid " + plugin_name + ".filters: '" + costmap_filter +
+              "' is " + (costmap_filter.empty() ? "empty" : "repeated"));
+    }
+
+    const std::string plugin = parameter(costmap_filter + ".plugin", "");
 
     try {
-      RCLCPP_INFO(
-        node->get_logger(),
-        "Loading CostmapFilter %s [%s]", costmap_filter.c_str(), plugin.c_str());
+      component.info("Loading CostmapFilter %s [%s]", costmap_filter.c_str(), plugin.c_str());
 
       std::shared_ptr<CostmapFilter> instance;
       instance = costmap_filters_loader_->createSharedInstance(plugin);
 
       try {
-        instance->initialize(node, plugin_name + "." + costmap_filter);
-      } catch (std::runtime_error & ex) {
-        RCLCPP_ERROR(
-          node->get_logger(),
-          "Unable to initialize [%s]. Error: %s", plugin.c_str(), ex.what());
+        instance->initialize(component, plugin_name + "." + costmap_filter);
+      } catch (const std::exception & ex) {
+        component.error("Unable to initialize [%s]. Error: %s", plugin.c_str(), ex.what());
         throw std::runtime_error(
                 "Unable to initialize " +
                 plugin + " . Error: " + ex.what());
       }
 
       costmap_filters_.push_back(instance);
+      filter_failed_.emplace_back(std::chrono::seconds(1));
 
-      RCLCPP_INFO(
-        node->get_logger(),
-        "Loaded CostmapFilter %s [%s]", costmap_filter.c_str(), plugin.c_str());
+      component.info("Loaded CostmapFilter %s [%s]", costmap_filter.c_str(), plugin.c_str());
     } catch (pluginlib::PluginlibException & ex) {
-      RCLCPP_ERROR(
-        node->get_logger(),
-        "Unable to load plugin easynav::CostmapFilter. Error: %s", ex.what());
+      component.error("Unable to load plugin easynav::CostmapFilter. Error: %s", ex.what());
       throw std::runtime_error(
               "Unable to load plugin easynav::CostmapFilter " +
               costmap_filter + " . Error: " + ex.what());
     }
   }
 
-  base_occ_pub_ = node->create_publisher<nav_msgs::msg::OccupancyGrid>(
-    node->get_node_base_interface()->get_fully_qualified_name() + std::string("/") + plugin_name +
-    "/map",
-    rclcpp::QoS(1).transient_local().reliable());
+  // Latched: whoever arrives later still gets the base map
+  crom::Options base_options = crom::Options::with_capacity(map_capacity_);
+  base_options.depth = 1;
+  base_options.transient_local = true;
+  base_occ_pub_.emplace(
+    component.connect_out<nav_msgs::msg::OccupancyGrid>(topic("map"), base_options));
 
-  dynamic_occ_pub_ = node->create_publisher<nav_msgs::msg::OccupancyGrid>(
-    node->get_node_base_interface()->get_fully_qualified_name() + std::string("/") + plugin_name +
-    "/dynamic_map", 100);
+  dynamic_occ_pub_.emplace(
+    component.connect_out<nav_msgs::msg::OccupancyGrid>(
+      topic("dynamic_map"), crom::Options::with_capacity(map_capacity_)));
 
-  const auto & tf_info = RTTFBuffer::getInstance()->get_tf_info();
+  const auto tf_info = get_tf_info();
+
+  map_base_ = Costmap2D();
+  dynamic_map_.reset();
+  base_grid_msg_ = nav_msgs::msg::OccupancyGrid();
 
   map_path_ = "/tmp/default.map.yaml";
   if (!package_name.empty() && !map_path_file.empty()) {
     try {
       const std::string pkgpath = easynav::get_package_share_path(package_name);
       map_path_ = pkgpath + std::string("/") + map_path_file;
-    } catch (ament_index_cpp::PackageNotFoundError & ex) {
+    } catch (const std::exception & ex) {
       throw std::runtime_error("Package " + package_name + " not found. Error: " + ex.what());
     }
 
-    if (auto ret = loadMapFromYaml(map_path_, base_grid_msg_) != LOAD_MAP_SUCCESS) {
-      std::cerr << "loadMapFromYaml returned" << ret << std::endl;
-      throw std::runtime_error("YAML file [" + map_path_ + "] not found or invalid: ");
+    nav_msgs::msg::OccupancyGrid loaded;
+    const auto ret = loadMapFromYaml(map_path_, loaded);
+    if (ret != LOAD_MAP_SUCCESS) {
+      throw std::runtime_error(
+              "YAML file [" + map_path_ + "] not found or invalid (status " +
+              std::to_string(static_cast<int>(ret)) + ")");
+    }
+    std::string why;
+    if (!valid_grid(loaded, why)) {
+      throw std::runtime_error("The map of [" + map_path_ + "] is not valid: " + why);
     }
 
+    base_grid_msg_ = loaded;
     base_grid_msg_.header.frame_id = tf_info.map_frame;
-    base_grid_msg_.header.stamp = node->now();
+    base_grid_msg_.header.stamp = to_stamp(component.now_ns());
 
     map_base_ = Costmap2D(base_grid_msg_);
-    base_occ_pub_->publish(base_grid_msg_);
+    publish_base_map();
   }
 
-  incoming_map_sub_ = node->create_subscription<nav_msgs::msg::OccupancyGrid>(
-    node->get_node_base_interface()->get_fully_qualified_name() + std::string("/") + plugin_name +
-    "/incoming_map",
-    rclcpp::QoS(1).transient_local().reliable(),
-    [&](nav_msgs::msg::OccupancyGrid::UniquePtr msg) {
-      base_grid_msg_ = *msg;
+  crom::Options incoming_options = base_options;
+  incoming_map_sub_.emplace(
+    component.connect<nav_msgs::msg::OccupancyGrid>(topic("incoming_map"), incoming_options));
 
-      base_grid_msg_.header.frame_id = RTTFBuffer::getInstance()->get_tf_info().map_frame;
-      base_grid_msg_.header.stamp = this->get_node()->now();
+  savemap_srv_.emplace(component.serve<std_srvs::srv::Trigger>(topic("savemap")));
+}
+
+void
+CostmapMapsManager::publish_base_map()
+{
+  if (!base_occ_pub_) {return;}
+  try {
+    base_occ_pub_->set(base_grid_msg_);
+  } catch (const crom::Error & e) {
+    // The map is still used: only who looks at it misses it
+    if (base_not_published_()) {
+      get_component().warn(
+        "[%s] base map of %u x %u cells not published (map_capacity is %zu bytes): %s",
+        get_plugin_name().c_str(), base_grid_msg_.info.width, base_grid_msg_.info.height,
+        map_capacity_, e.what());
+    }
+  }
+}
+
+void
+CostmapMapsManager::publish_dynamic_map()
+{
+  if (!dynamic_occ_pub_) {return;}
+  try {
+    dynamic_occ_pub_->set(dynamic_grid_msg_);
+  } catch (const crom::Error & e) {
+    if (dynamic_not_published_()) {
+      get_component().warn(
+        "[%s] dynamic map of %u x %u cells not published (map_capacity is %zu bytes): %s",
+        get_plugin_name().c_str(), dynamic_grid_msg_.info.width, dynamic_grid_msg_.info.height,
+        map_capacity_, e.what());
+    }
+  }
+}
+
+void
+CostmapMapsManager::take_incoming_map(std::int64_t now)
+{
+  if (!incoming_map_sub_) {return;}
+
+  std::string why;
+  try {
+    if (!incoming_map_sub_->updated()) {return;}
+    const auto * incoming = incoming_map_sub_->get();
+    if (incoming == nullptr) {return;}
+
+    if (valid_grid(*incoming, why)) {
+      base_grid_msg_ = *incoming;
+      base_grid_msg_.header.frame_id = get_tf_info().map_frame;
+      base_grid_msg_.header.stamp = to_stamp(now);
 
       map_base_ = Costmap2D(base_grid_msg_);
+      publish_base_map();
+      return;
+    }
+  } catch (const std::exception & e) {
+    // A map that cannot be read: the one there was is kept
+    why = e.what();
+  }
 
-      base_occ_pub_->publish(base_grid_msg_);
-    });
+  if (incoming_refused_()) {
+    get_component().warn(
+      "[%s] incoming map refused: %s", get_plugin_name().c_str(), why.c_str());
+  }
+}
 
-  savemap_srv_ = node->create_service<std_srvs::srv::Trigger>(
-    node->get_node_base_interface()->get_fully_qualified_name() + std::string("/") + plugin_name +
-    "/savemap",
-    [&](
-      const std::shared_ptr<std_srvs::srv::Trigger::Request> request,
-      std::shared_ptr<std_srvs::srv::Trigger::Response> response)
-    {
-      (void)request;
+std_srvs::srv::Trigger::Response
+CostmapMapsManager::save_map()
+{
+  std_srvs::srv::Trigger::Response response;
 
-      SaveParameters params;
-      params.map_file_name = map_path_;
-      params.image_format = "pgm";
-      params.mode = MapMode::Trinary;
-      params.free_thresh = 0.25;
-      params.occupied_thresh = 0.65;
+  std::string why;
+  if (!valid_grid(base_grid_msg_, why)) {
+    response.success = false;
+    response.message = "There is no map to save to " + map_path_ + ": " + why;
+    return response;
+  }
 
-      if (!saveMapToFile(base_grid_msg_, params)) {
-        response->success = false;
-        response->message = "Failed to save map to: " + map_path_;
-      } else {
-        response->success = true;
-        response->message = "Map successfully saved to: " + map_path_;
-      }
-    });
+  SaveParameters params;
+  params.map_file_name = map_path_;
+  params.image_format = "pgm";
+  params.mode = MapMode::Trinary;
+  params.free_thresh = 0.25;
+  params.occupied_thresh = 0.65;
+
+  if (!saveMapToFile(base_grid_msg_, params)) {
+    response.success = false;
+    response.message = "Failed to save map to: " + map_path_;
+  } else {
+    response.success = true;
+    response.message = "Map successfully saved to: " + map_path_;
+  }
+  return response;
+}
+
+void
+CostmapMapsManager::serve_savemap()
+{
+  if (!savemap_srv_) {return;}
+  try {
+    savemap_srv_->serve(
+      [this](const std_srvs::srv::Trigger::Request &) {
+        try {
+          return save_map();
+        } catch (const std::exception & e) {
+          // Whoever asked is told, whatever happened
+          std_srvs::srv::Trigger::Response response;
+          response.success = false;
+          response.message = "Failed to save map to: " + map_path_ + ": " + e.what();
+          return response;
+        }
+      });
+  } catch (const std::exception & e) {
+    get_component().warn(
+      "[%s] a request to save the map was not answered: %s", get_plugin_name().c_str(),
+      e.what());
+  }
 }
 
 void
@@ -185,39 +314,34 @@ CostmapMapsManager::set_base_map(const Costmap2D & new_map)
 {
   map_base_ = new_map;
 
-  if (base_occ_pub_) {
-    const auto & tf_info = RTTFBuffer::getInstance()->get_tf_info();
-    map_base_.toOccupancyGridMsg(base_grid_msg_);
-    base_grid_msg_.header.frame_id = tf_info.map_frame;
-    base_grid_msg_.header.stamp = map_base_.getLastModifiedStamp();
-    base_occ_pub_->publish(base_grid_msg_);
-  }
+  map_base_.toOccupancyGridMsg(base_grid_msg_);
+  base_grid_msg_.header.frame_id = get_tf_info().map_frame;
+  publish_base_map();
 }
 
 
 void
-CostmapMapsManager::update(NavState & nav_state)
+CostmapMapsManager::update(crom::Cycle & cycle, NavState & nav_state)
 {
-  EASYNAV_TRACE_EVENT;
+  // The same instant for everything this update does
+  const std::int64_t now = cycle.now_ns();
+
+  take_incoming_map(now);
+  serve_savemap();
 
   // Sync internal base map with NavState, preferring the newest stamp.
-  // Note: Compare using nanoseconds to avoid rclcpp::Time clock-type mismatches.
   if (nav_state.has("map.base")) {
     const auto & external_base = nav_state.get<Costmap2D>("map.base");
 
-    const int64_t internal_ns = map_base_.getLastModifiedStamp().nanoseconds();
-    const int64_t external_ns = external_base.getLastModifiedStamp().nanoseconds();
+    const std::int64_t internal_ns = map_base_.getLastModifiedStamp();
+    const std::int64_t external_ns = external_base.getLastModifiedStamp();
 
     if (external_ns > internal_ns) {
       map_base_ = external_base;
 
-      if (base_occ_pub_) {
-        const auto & tf_info = RTTFBuffer::getInstance()->get_tf_info();
-        map_base_.toOccupancyGridMsg(base_grid_msg_);
-        base_grid_msg_.header.frame_id = tf_info.map_frame;
-        base_grid_msg_.header.stamp = map_base_.getLastModifiedStamp();
-        base_occ_pub_->publish(base_grid_msg_);
-      }
+      map_base_.toOccupancyGridMsg(base_grid_msg_);
+      base_grid_msg_.header.frame_id = get_tf_info().map_frame;
+      publish_base_map();
     } else if (internal_ns > external_ns) {
       nav_state.set("map.base", map_base_);
     }
@@ -234,23 +358,34 @@ CostmapMapsManager::update(NavState & nav_state)
   nav_state.set("map", dynamic_map_);
 
   if (!nav_state.has("map_time")) {
-    nav_state.set("map_time", get_node()->now());
+    nav_state.set("map_time", now);
   }
 
-  for (const auto & filter : costmap_filters_) {
-    filter->update(nav_state);
+  for (std::size_t i = 0; i < costmap_filters_.size(); ++i) {
+    const auto & filter = costmap_filters_[i];
+    try {
+      filter->update(cycle, get_tf(), nav_state);
+    } catch (const std::exception & e) {
+      // The filters that follow still run, and the map is still told
+      if (filter_failed_[i]()) {
+        get_component().error(
+          "[%s] filter [%s] failed: %s", get_plugin_name().c_str(),
+          filter->get_plugin_name().c_str(), e.what());
+      }
+    }
   }
 
   *dynamic_map_ = nav_state.get<Costmap2D>("map");
 
-  const auto & tf_info = RTTFBuffer::getInstance()->get_tf_info();
+  const std::int64_t map_stamp = nav_state.get<std::int64_t>("map_time");
 
-  rclcpp::Time map_stamp = nav_state.get<rclcpp::Time>("map_time");
-
-  dynamic_map_->toOccupancyGridMsg(dynamic_grid_msg_);
-  dynamic_grid_msg_.header.frame_id = tf_info.map_frame;
-  dynamic_grid_msg_.header.stamp = map_stamp;
-  dynamic_occ_pub_->publish(dynamic_grid_msg_);
+  // Converting the map is only worth it when somebody looks at it
+  if (dynamic_occ_pub_ && dynamic_occ_pub_->readers() > 0) {
+    dynamic_map_->toOccupancyGridMsg(dynamic_grid_msg_);
+    dynamic_grid_msg_.header.frame_id = get_tf_info().map_frame;
+    dynamic_grid_msg_.header.stamp = to_stamp(map_stamp);
+    publish_dynamic_map();
+  }
 }
 
 }  // namespace easynav

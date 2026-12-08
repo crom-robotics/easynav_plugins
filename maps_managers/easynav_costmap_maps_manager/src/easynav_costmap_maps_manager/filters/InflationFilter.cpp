@@ -39,9 +39,14 @@
  *********************************************************************/
 
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
-#include "easynav_common/Parameters.hpp"
 #include "easynav_common/RobotGeometry.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_common/types/NavState.hpp"
@@ -74,25 +79,23 @@ InflationFilter::InflationFilter()
 void
 InflationFilter::on_initialize()
 {
-  auto node = get_node();
-
-  inflation_radius_ = 0.3;
-  cost_scaling_factor_ = 3.0;
-
-  easynav::declare_parameter_if_absent(
-    *node, plugin_name_ + ".inflation_radius",
-    inflation_radius_);
-  easynav::declare_parameter_if_absent(
-    *node, plugin_name_ + ".cost_scaling_factor",
-    cost_scaling_factor_);
-  node->get_parameter(plugin_name_ + ".inflation_radius", inflation_radius_);
+  inflation_radius_ = parameter("inflation_radius", 0.3);
+  cost_scaling_factor_ = parameter("cost_scaling_factor", 3.0);
   // The robot's: "system_node.robot_geometry" (the filter's own is deprecated).
   inscribed_radius_ = easynav::get_robot_geometry(
-    *node, {"", plugin_name_ + ".inscribed_radius", ""}).inscribed_radius;
-  node->get_parameter(plugin_name_ + ".cost_scaling_factor", cost_scaling_factor_);
+    get_component(), {"", plugin_name_ + ".inscribed_radius", ""}).inscribed_radius;
 
-  RCLCPP_INFO(
-    node->get_logger(),
+  for (const auto & [name, value] : {std::pair{"inflation_radius", inflation_radius_},
+      {"cost_scaling_factor", cost_scaling_factor_}, {"inscribed_radius", inscribed_radius_}})
+  {
+    if (!std::isfinite(value) || value < 0.0) {
+      throw std::runtime_error(
+              "[" + plugin_name_ + "] Invalid " + name + "=" + std::to_string(value) +
+              " (must be finite and >= 0.0)");
+    }
+  }
+
+  get_component().info(
     "InflationFilter with inflation_radius = %lf  inscribed_radius = %lf  "
     "cost_scaling_factor = %lf",
     inflation_radius_, inscribed_radius_, cost_scaling_factor_);
@@ -101,44 +104,76 @@ InflationFilter::on_initialize()
   cached_distances_.clear();
   cached_costs_.clear();
   need_reinflation_ = false;
+  matchedSize_ = false;
+  has_base_inflated_ = false;
 }
 
 void
-InflationFilter::update(NavState & nav_state)
+InflationFilter::update(crom::Cycle & /*cycle*/, crom::Tf & /*tf*/, NavState & nav_state)
 {
+  if (!nav_state.has("map") || !nav_state.has("map.base")) {
+    if (no_map_()) {
+      get_component().warn("[%s] There is no map in NavState", plugin_name_.c_str());
+    }
+    return;
+  }
+
   auto dynamic_map_ptr = nav_state.get_ptr<Costmap2D>("map");
   Costmap2D & dynamic_map = *dynamic_map_ptr;
 
+  const int size_x = dynamic_map.getSizeInCellsX();
+  const int size_y = dynamic_map.getSizeInCellsY();
+  const double resolution = dynamic_map.getResolution();
+
+  // No map yet: nothing to inflate
+  if (size_x <= 0 || size_y <= 0 || !std::isfinite(resolution) || resolution <= 0.0) {
+    return;
+  }
+
   const auto & base_map = nav_state.get<Costmap2D>("map.base");
 
-  if (needs_recompute_base_(base_map)) {
+  // The base inflation is merged cell by cell: both maps must be the same grid
+  const bool same_grid = base_map.getSizeInCellsX() == dynamic_map.getSizeInCellsX() &&
+    base_map.getSizeInCellsY() == dynamic_map.getSizeInCellsY() &&
+    base_map.getResolution() == resolution;
+  if (!same_grid) {
+    if (not_same_grid_()) {
+      get_component().warn(
+        "[%s] 'map' (%d x %d) and 'map.base' (%u x %u) are not the same grid: "
+        "the base map is not inflated", plugin_name_.c_str(), size_x, size_y,
+        base_map.getSizeInCellsX(), base_map.getSizeInCellsY());
+    }
+  }
+
+  if (same_grid && needs_recompute_base_(base_map)) {
     recompute_base_inflation_(base_map);
   }
 
-  if (!matchedSize_) {
-    cell_inflation_radius_ = cellDistance(dynamic_map, inflation_radius_);
+  if (!matchedSize_ || resolution_ != resolution) {
     matchSize(dynamic_map);
     matchedSize_ = true;
   }
 
   int min_i = 0;
   int min_j = 0;
-  int size_x = dynamic_map.getSizeInCellsX();
-  int size_y = dynamic_map.getSizeInCellsY();
   int max_i = size_x;
   int max_j = size_y;
 
   if (nav_state.has("map.obstacle_bounds")) {
     const auto & bb = nav_state.get<ObstacleBounds>("map.obstacle_bounds");
 
-    unsigned int cmin_i, cmin_j, cmax_i, cmax_j;
-    if (dynamic_map.worldToMap(bb.min_x, bb.min_y, cmin_i, cmin_j) &&
-      dynamic_map.worldToMap(bb.max_x, bb.max_y, cmax_i, cmax_j))
+    // The cells of the bounds, kept inside the map: obstacles outside it were not marked
+    auto cell = [resolution](double world, double origin, int size) {
+        const double c = std::floor((world - origin) / resolution);
+        return static_cast<int>(std::clamp(c, 0.0, static_cast<double>(size - 1)));
+      };
+    if (std::isfinite(bb.min_x) && std::isfinite(bb.min_y) && std::isfinite(bb.max_x) &&
+      std::isfinite(bb.max_y) && bb.min_x <= bb.max_x && bb.min_y <= bb.max_y)
     {
-      min_i = static_cast<int>(cmin_i);
-      min_j = static_cast<int>(cmin_j);
-      max_i = static_cast<int>(cmax_i) + 1;
-      max_j = static_cast<int>(cmax_j) + 1;
+      min_i = cell(bb.min_x, dynamic_map.getOriginX(), size_x);
+      min_j = cell(bb.min_y, dynamic_map.getOriginY(), size_y);
+      max_i = cell(bb.max_x, dynamic_map.getOriginX(), size_x) + 1;
+      max_j = cell(bb.max_y, dynamic_map.getOriginY(), size_y) + 1;
 
       // Expand by the inflation radius in cells, so that all cells whose
       // cost may be affected by the new obstacles are included.
@@ -152,15 +187,37 @@ InflationFilter::update(NavState & nav_state)
 
   updateCosts(dynamic_map, min_i, min_j, max_i, max_j);
 
-  for (int i = 0; i < size_x; i++) {
-    for (int j = 0; j < size_y; j++) {
-      unsigned char cost = std::max(
-        dynamic_map.getCost(i, j), base_inflated_.getCost(i, j));
-      dynamic_map.setCost(i, j, cost);
+  if (same_grid && has_base_inflated_) {
+    for (int i = 0; i < size_x; i++) {
+      for (int j = 0; j < size_y; j++) {
+        unsigned char cost = std::max(
+          dynamic_map.getCost(i, j), base_inflated_.getCost(i, j));
+        dynamic_map.setCost(i, j, cost);
+      }
     }
   }
 
   nav_state.set("map", dynamic_map_ptr);
+}
+
+unsigned int
+InflationFilter::cellDistance(easynav::Costmap2D & costmap, double world_dist)
+{
+  const double resolution = costmap.getResolution();
+  if (!std::isfinite(resolution) || resolution <= 0.0) {
+    return 0;
+  }
+  const double cells = std::max(0.0, std::ceil(world_dist / resolution));
+  if (cells > kMaxCellInflationRadius) {
+    // The caches grow with the square of the radius
+    if (radius_limited_()) {
+      get_component().warn(
+        "[%s] inflation_radius %.2f m is %.0f cells of %.3f m: limited to %u cells",
+        plugin_name_.c_str(), world_dist, cells, resolution, kMaxCellInflationRadius);
+    }
+    return kMaxCellInflationRadius;
+  }
+  return static_cast<unsigned int>(cells);
 }
 
 void
@@ -455,7 +512,7 @@ InflationFilter::needs_recompute_base_(const Costmap2D & base_map) const
     return true;
   }
 
-  const int64_t stamp_ns = base_map.getLastModifiedStamp().nanoseconds();
+  const int64_t stamp_ns = base_map.getLastModifiedStamp();
 
   if (base_map.getSizeInCellsX() != base_sig_.size_x ||
     base_map.getSizeInCellsY() != base_sig_.size_y ||
@@ -485,7 +542,7 @@ InflationFilter::recompute_base_inflation_(const Costmap2D & base_map)
   base_sig_.resolution = base_map.getResolution();
   base_sig_.origin_x = base_map.getOriginX();
   base_sig_.origin_y = base_map.getOriginY();
-  base_sig_.stamp_ns = base_map.getLastModifiedStamp().nanoseconds();
+  base_sig_.stamp_ns = base_map.getLastModifiedStamp();
 
   has_base_inflated_ = true;
 }

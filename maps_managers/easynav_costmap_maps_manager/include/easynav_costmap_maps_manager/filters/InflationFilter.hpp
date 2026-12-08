@@ -42,9 +42,12 @@
 #ifndef EASYNAV_COSTMAP_MAPS_MANAGER__FILTERS__INFLATIONFILTER_HPP_
 #define EASYNAV_COSTMAP_MAPS_MANAGER__FILTERS__INFLATIONFILTER_HPP_
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#include "crom/crom.hpp"
 
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
@@ -79,8 +82,12 @@ class InflationFilter : public CostmapFilter
 public:
   InflationFilter();
 
-  virtual void on_initialize();
-  virtual void update(NavState & nav_state);
+  /// @throws std::runtime_error if a parameter is out of range.
+  void on_initialize() override;
+  void update(crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state) override;
+
+  /// Largest inflation radius, in cells: what the caches of distances are sized for.
+  static constexpr unsigned int kMaxCellInflationRadius = 1024;
 
   /**
    * @brief Update the bounds of the master costmap by this layer's update dimensions
@@ -191,10 +198,7 @@ protected:
   /**
    * @brief Compute cached dsitances
    */
-  unsigned int cellDistance(easynav::Costmap2D & costmap, double world_dist)
-  {
-    return costmap.cellDistance(world_dist);
-  }
+  unsigned int cellDistance(easynav::Costmap2D & costmap, double world_dist);
 
   /**
    * @brief  Given an index of a cell in the costmap, place it into a list pending for obstacle inflation
@@ -243,6 +247,11 @@ protected:
     double origin_y {0.0};
     int64_t stamp_ns {0};
   } base_sig_;
+
+  /// One warning per period of each thing that may be wrong in every cycle.
+  crom::Throttle no_map_ {std::chrono::seconds(1)};
+  crom::Throttle not_same_grid_ {std::chrono::seconds(1)};
+  crom::Throttle radius_limited_ {std::chrono::seconds(10)};
 
   bool needs_recompute_base_(const Costmap2D & base_map) const;
   void recompute_base_inflation_(const Costmap2D & base_map);

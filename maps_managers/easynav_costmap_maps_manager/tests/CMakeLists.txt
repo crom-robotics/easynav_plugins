@@ -11,3 +11,6 @@ target_compile_definitions(costmap_inflation_geometry_tests
 
 ament_add_gtest(costmap_obstacle_filter_tests costmap_obstacle_filter_tests.cpp)
 target_link_libraries(costmap_obstacle_filter_tests ${PROJECT_NAME})
+
+ament_add_gtest(costmap_map_io_tests costmap_map_io_tests.cpp)
+target_link_libraries(costmap_map_io_tests ${PROJECT_NAME})

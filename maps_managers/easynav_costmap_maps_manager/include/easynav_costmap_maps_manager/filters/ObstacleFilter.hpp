@@ -17,7 +17,10 @@
 #ifndef EASYNAV_COSTMAP_MAPS_MANAGER__FILTERS__OBSTACLEFILTER_HPP_
 #define EASYNAV_COSTMAP_MAPS_MANAGER__FILTERS__OBSTACLEFILTER_HPP_
 
+#include <chrono>
 #include <string>
+
+#include "crom/crom.hpp"
 
 #include "easynav_common/types/NavState.hpp"
 
@@ -26,13 +29,15 @@
 namespace easynav
 {
 
+/// @brief Marks in the dynamic map the cells where the sensors see something.
 class ObstacleFilter : public CostmapFilter
 {
 public:
   ObstacleFilter();
 
-  virtual void on_initialize();
-  virtual void update(NavState & nav_state);
+  /// @throws std::runtime_error if a parameter is not a number.
+  void on_initialize() override;
+  void update(crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state) override;
 
 protected:
   /// Points below this height (m, map frame) are ignored: floor hits ("<plugin>.min_height")
@@ -41,6 +46,10 @@ protected:
   /// Only points within this distance (m) of the robot, along x and along y of the map frame,
   /// update the map ("<plugin>.update_distance"); 0 or less: every point does.
   double update_distance_ {5.0};
+
+  /// One warning per second of each thing that may be missing in every cycle.
+  crom::Throttle no_perceptions_ {std::chrono::seconds(1)};
+  crom::Throttle no_map_ {std::chrono::seconds(1)};
 };
 
 }  // namespace easynav
