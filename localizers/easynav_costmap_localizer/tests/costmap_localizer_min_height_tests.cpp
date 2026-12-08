@@ -11,9 +11,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-
 /// \file
 /// \brief AMCLLocalizer "min_height": points below it are floor hits, not used to correct.
+/// And what the correction does when it has nothing to correct with.
 
 #include <memory>
 #include <string>
@@ -21,49 +21,31 @@
 
 #include "gtest/gtest.h"
 
-#include "rclcpp/rclcpp.hpp"
-
-#include "easynav_common/RTTFBuffer.hpp"
+#include "easynav_common/TFInfo.hpp"
 #include "easynav_common/testing/LogCapture.hpp"
 #include "easynav_common/types/NavState.hpp"
-#include "easynav_localizer/LocalizerNode.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
 #include "easynav_costmap_localizer/AMCLLocalizer.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 
-namespace
-{
+#include "localizer_test_utils.hpp"
 
-class TestAMCLLocalizer : public easynav::AMCLLocalizer
-{
-public:
-  using easynav::AMCLLocalizer::correct;
-  double min_height() const {return min_height_;}
-};
+using easynav::testing::LogCapture;
+using easynav::testing::Parameters;
 
-}  // namespace
-
-class CostmapAMCLMinHeightTest : public ::testing::Test
+class CostmapAMCLMinHeightTest : public localizer_testing::LocalizerTest
 {
 protected:
-  void SetUp() override
-  {
-    if (!rclcpp::ok()) {
-      rclcpp::init(0, nullptr);
-    }
-  }
-
   // Corrects once with points at the given heights (robot footprint frame, 1 m ahead) and
   // returns whether the localizer found no points to correct with. min_height < 0: default.
-  static bool no_points_to_correct(
+  bool no_points_to_correct(
     const std::vector<float> & heights, double min_height_param, double * min_height = nullptr)
   {
-    auto node = std::make_shared<easynav::LocalizerNode>();
+    Parameters parameters;
     if (min_height_param >= 0.0) {
-      node->declare_parameter("test_localizer.min_height", min_height_param);
+      parameters.set("test_localizer.min_height", min_height_param);
     }
-    auto localizer = std::make_shared<TestAMCLLocalizer>();
-    localizer->initialize(node, "test_localizer");
+    auto localizer = make(parameters, "test_localizer");
     if (min_height) {
       *min_height = localizer->min_height();
     }
@@ -73,15 +55,15 @@ protected:
     nav_state.set("map.base", map);
 
     easynav::PointPerception perception;
-    perception.frame_id = easynav::RTTFBuffer::getInstance()->get_tf_info().robot_footprint_frame;
-    perception.stamp = node->now();
+    perception.frame_id = easynav::get_tf_info().robot_footprint_frame;
+    perception.stamp = node_->now_ns();
     perception.valid = true;
     for (std::size_t i = 0; i < heights.size(); ++i) {
       perception.data.push_back(pcl::PointXYZ(1.0f, 0.2f * static_cast<float>(i), heights[i]));
     }
     nav_state.set("scan", perception);
 
-    easynav::testing::LogCapture log;
+    LogCapture log;
     localizer->correct(nav_state);
     return log.count({"No points to correct"}) > 0;
   }
@@ -107,4 +89,88 @@ TEST_F(CostmapAMCLMinHeightTest, PointsBelowMinHeightAreStillIgnored)
 {
   EXPECT_TRUE(no_points_to_correct({0.05f}, 0.07));
   EXPECT_TRUE(no_points_to_correct({0.2f}, 0.3));
+}
+
+TEST_F(CostmapAMCLMinHeightTest, WithoutPerceptionsNothingIsCorrectedAndItIsSaidOnce)
+{
+  auto localizer = make();
+  easynav::NavState nav_state;
+  nav_state.set("map.base", easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
+  LogCapture log;
+  for (int i = 0; i < 20; ++i) {
+    localizer->correct(nav_state);
+  }
+  EXPECT_EQ(log.count({"There are no points perceptions"}), 1u) << "not in every cycle";
+  EXPECT_FALSE(localizer->quality_.has_data());
+  for (const auto & p : localizer->particles_) {
+    EXPECT_EQ(p.possible_hits, 0);
+  }
+}
+
+TEST_F(CostmapAMCLMinHeightTest, WithoutMapNothingIsCorrected)
+{
+  auto localizer = make();
+  easynav::NavState nav_state;
+  nav_state.set("scan", wall_ahead());
+  LogCapture log;
+  for (int i = 0; i < 20; ++i) {
+    localizer->correct(nav_state);
+  }
+  EXPECT_EQ(log.count({"There is yet no a map.base map"}), 1u);
+  EXPECT_FALSE(localizer->quality_.has_data());
+}
+
+TEST_F(CostmapAMCLMinHeightTest, AnEmptyMapCorrectsNothing)
+{
+  auto localizer = make();
+  easynav::NavState nav_state;
+  nav_state.set("scan", wall_ahead());
+  nav_state.set("map.base", easynav::Costmap2D());
+  LogCapture log;
+  localizer->correct(nav_state);
+  EXPECT_EQ(log.count({"The map.base map is empty"}), 1u);
+  EXPECT_FALSE(localizer->quality_.has_data());
+  // Nor does a whole update with it, reseed included
+  update(nav_state, 3);
+  for (const auto & p : localizer->particles_) {
+    ASSERT_TRUE(p.pose.matrix().allFinite());
+    ASSERT_TRUE(std::isfinite(p.weight));
+  }
+}
+
+TEST_F(CostmapAMCLMinHeightTest, AnEmptyOrInvalidPerceptionGivesNoPoints)
+{
+  auto localizer = make();
+  easynav::NavState nav_state;
+  nav_state.set("map.base", easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
+  easynav::PointPerception perception;
+  perception.frame_id = easynav::get_tf_info().robot_footprint_frame;
+  perception.valid = true;
+  nav_state.set("scan", perception);
+  {
+    LogCapture log;
+    localizer->correct(nav_state);
+    EXPECT_EQ(log.count({"No points to correct"}), 1u);
+  }
+  EXPECT_FALSE(localizer->quality_.has_data());
+}
+
+TEST_F(CostmapAMCLMinHeightTest, PointsInAFrameNobodyToldAboutAreLeftOut)
+{
+  auto localizer = make();
+  easynav::NavState nav_state;
+  nav_state.set("map.base", easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
+  auto perception = wall_ahead();
+  perception.frame_id = "a_laser_without_transform";
+  nav_state.set("scan", perception);
+  localizer->correct(nav_state);
+  EXPECT_FALSE(localizer->quality_.has_data());
+
+  // Once its transform is known (to the cycles that correct), they are used: 0.5 m higher
+  ASSERT_TRUE(
+    localizer->get_tf().set_static(
+      easynav::get_tf_info().robot_footprint_frame, "a_laser_without_transform",
+      crom::Transform::from_translation(0.0, 0.0, 0.5)));
+  localizer->correct(nav_state);
+  EXPECT_TRUE(localizer->quality_.has_data());
 }

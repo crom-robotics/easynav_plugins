@@ -18,31 +18,34 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <exception>
 #include <numeric>
 #include <random>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
-#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
-#include "tf2/LinearMath/Vector3.hpp"
-#include "tf2/utils.hpp"
-
-#include "easynav_common/Parameters.hpp"
-#include "easynav_common/RTTFBuffer.hpp"
+#include "easynav_common/TFInfo.hpp"
+#include "easynav_common/Time.hpp"
+#include "easynav_common/Transforms.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
 
 #include "easynav_costmap_localizer/AMCLLocalizer.hpp"
-#include "easynav_localizer/LocalizerNode.hpp"
 
 namespace easynav
 {
 
-tf2::Vector3 computeMean(
+namespace
+{
+
+Eigen::Vector3d computeMean(
   const std::vector<Particle> & particles,
   std::size_t start, std::size_t count)
 {
-  tf2::Vector3 weighted_sum(0.0, 0.0, 0.0);
+  Eigen::Vector3d weighted_sum = Eigen::Vector3d::Zero();
   double total_weight = 0.0;
 
   if (start >= particles.size() || count == 0) {return weighted_sum;}
@@ -51,34 +54,33 @@ tf2::Vector3 computeMean(
 
   for (std::size_t i = start; i < end; ++i) {
     const Particle & p = particles[i];
-    const tf2::Vector3 & origin = p.pose.getOrigin();
-    weighted_sum += origin * p.weight;
+    weighted_sum += p.pose.translation() * p.weight;
     total_weight += p.weight;
   }
 
   if (total_weight > 0.0) {
     return weighted_sum / total_weight;
   } else {
-    return tf2::Vector3(0.0, 0.0, 0.0);
+    return Eigen::Vector3d::Zero();
   }
 }
 
-tf2::Matrix3x3
+Eigen::Matrix3d
 computeCovariance(
   const std::vector<Particle> & particles,
   std::size_t start, std::size_t count,
-  const tf2::Vector3 & mean)
+  const Eigen::Vector3d & mean)
 {
   double total_weight = 0.0;
   double cov[3][3] = {{0.0}};
 
-  if (start >= particles.size() || count == 0) {return tf2::Matrix3x3();}
+  if (start >= particles.size() || count == 0) {return Eigen::Matrix3d::Zero();}
 
   std::size_t end = std::min(start + count, particles.size());
 
   for (std::size_t i = start; i < end; ++i) {
     const Particle & p = particles[i];
-    tf2::Vector3 delta = p.pose.getOrigin() - mean;
+    const Eigen::Vector3d delta = p.pose.translation() - mean;
 
     double w = p.weight;
     total_weight += w;
@@ -98,25 +100,23 @@ computeCovariance(
     cov[1][1] /= total_weight;
     cov[1][2] /= total_weight;
     cov[2][2] /= total_weight;
-
-    // La matriz es simétrica
-    cov[1][0] = cov[0][1];
-    cov[2][0] = cov[0][2];
-    cov[2][1] = cov[1][2];
   }
+  // The matrix is symmetric
+  cov[1][0] = cov[0][1];
+  cov[2][0] = cov[0][2];
+  cov[2][1] = cov[1][2];
 
-  return tf2::Matrix3x3(
-    cov[0][0], cov[0][1], cov[0][2],
+  Eigen::Matrix3d out;
+  out << cov[0][0], cov[0][1], cov[0][2],
     cov[1][0], cov[1][1], cov[1][2],
-    cov[2][0], cov[2][1], cov[2][2]);
+    cov[2][0], cov[2][1], cov[2][2];
+  return out;
 }
 
 double
-extractYaw(const tf2::Transform & transform)
+extractYaw(const Eigen::Isometry3d & transform)
 {
-  double roll, pitch, yaw;
-  tf2::Matrix3x3(transform.getRotation()).getRPY(roll, pitch, yaw);
-  return yaw;
+  return get_rpy(transform.linear()).z();
 }
 
 double
@@ -154,35 +154,84 @@ computeYawVariance(
   double R = std::sqrt(mean_cos * mean_cos + mean_sin * mean_sin);
   double variance = -2.0 * std::log(R);
 
-  return variance;
+  // Rounding can leave R a hair over 1: a variance is never negative
+  return variance < 0.0 ? 0.0 : variance;
 }
 
-using std::placeholders::_1;
-using namespace std::chrono_literals;
+// Position + yaw dispersion (variances x, y, yaw), read by AmclConvergenceEvaluator.
+double covariance_trace(const nav_msgs::msg::Odometry & odom)
+{
+  return odom.pose.covariance[0] + odom.pose.covariance[7] + odom.pose.covariance[35];
+}
 
+// A pose in the plane with a heading, at a height.
+Eigen::Isometry3d planar_pose(double x, double y, double z, double yaw)
+{
+  Eigen::Isometry3d pose = isometry_from_xy_yaw(x, y, yaw);
+  pose.translation().z() = z;
+  return pose;
+}
+
+bool is_finite(const geometry_msgs::msg::Pose & pose)
+{
+  const auto & p = pose.position;
+  const auto & q = pose.orientation;
+  return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
+         std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) && std::isfinite(q.w);
+}
+
+// A rotation: finite and far enough from zero to be normalized.
+bool is_rotation(const geometry_msgs::msg::Quaternion & q)
+{
+  const double norm2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+  return std::isfinite(norm2) && norm2 > 1e-12;
+}
+
+bool is_finite(const geometry_msgs::msg::Twist & twist)
+{
+  return std::isfinite(twist.linear.x) && std::isfinite(twist.linear.y) &&
+         std::isfinite(twist.linear.z) && std::isfinite(twist.angular.x) &&
+         std::isfinite(twist.angular.y) && std::isfinite(twist.angular.z);
+}
+
+// Finite and more than zero: what a standard deviation must be.
+bool is_positive(double value) {return std::isfinite(value) && value > 0.0;}
+
+// Finite and not negative.
+bool is_not_negative(double value) {return std::isfinite(value) && value >= 0.0;}
+
+}  // namespace
+
+OdometryDelta
+odometry_delta(const Eigen::Isometry3d & from, const Eigen::Isometry3d & to)
+{
+  const Eigen::Matrix3d back = from.linear().transpose();
+  OdometryDelta delta;
+  delta.translation = back * (to.translation() - from.translation());
+  delta.yaw = get_rpy(back * to.linear()).z();
+  return delta;
+}
+
+Eigen::Isometry3d
+compose_map_to_odom(const Eigen::Isometry3d & map2robot, const Eigen::Isometry3d & odom2robot)
+{
+  return map2robot * odom2robot.inverse();
+}
+
+geometry_msgs::msg::Twist
+twist_between(const Eigen::Isometry3d & from, const Eigen::Isometry3d & to, double dt)
+{
+  const OdometryDelta delta = odometry_delta(from, to);
+  geometry_msgs::msg::Twist twist;
+  twist.linear.x = delta.translation.x() / dt;
+  twist.linear.y = delta.translation.y() / dt;
+  twist.angular.z = delta.yaw / dt;
+  return twist;
+}
 
 AMCLLocalizer::AMCLLocalizer()
 : rng_(std::random_device{}())
 {
-  NavState::register_printer<nav_msgs::msg::Odometry>(
-    [](const nav_msgs::msg::Odometry & odom) {
-      std::ostringstream ret;
-      double x = odom.pose.pose.position.x;
-      double y = odom.pose.pose.position.y;
-
-      tf2::Quaternion q(
-        odom.pose.pose.orientation.x,
-        odom.pose.pose.orientation.y,
-        odom.pose.pose.orientation.z,
-        odom.pose.pose.orientation.w);
-
-      double roll, pitch, yaw;
-      tf2::Matrix3x3(q).getRPY(roll, pitch, yaw);
-
-      ret << "{" << rclcpp::Time(odom.header.stamp).seconds() << " } Odometry with pose: (x: " <<
-        x << ", y: " << y << ", yaw: " << yaw << ")";
-      return ret.str();
-    });
 }
 
 AMCLLocalizer::~AMCLLocalizer()
@@ -192,198 +241,136 @@ AMCLLocalizer::~AMCLLocalizer()
 void
 AMCLLocalizer::on_initialize()
 {
-  auto node = get_node();
-  const auto & plugin_name = get_plugin_name();
+  const std::int64_t num_particles = parameter("num_particles", 100);
+  const double x_init = parameter("initial_pose.x", 0.0);
+  const double y_init = parameter("initial_pose.y", 0.0);
+  const double yaw_init = parameter("initial_pose.yaw", 0.0);
+  const double std_dev_xy = parameter("initial_pose.std_dev_xy", 0.5);
+  const double std_dev_yaw = parameter("initial_pose.std_dev_yaw", 0.5);
+  use_last_known_pose_ = parameter("initial_pose.use_last_known", true);
+  const double reseed_freq = parameter("reseed_freq", 1.0);
+  noise_translation_ = parameter("noise_translation", 0.01);
+  noise_rotation_ = parameter("noise_rotation", 0.01);
+  noise_translation_to_rotation_ = parameter("noise_translation_to_rotation", 0.01);
+  min_noise_xy_ = parameter("min_noise_xy", 0.05);
+  min_noise_yaw_ = parameter("min_noise_yaw", 0.05);
+  min_height_ = parameter("min_height", 0.1);
+  reset_refine_time_ = parameter("reset_refine_time", 3.0);
+  reset_refine_noise_ = parameter("reset_refine_noise", 0.25);
+  const double alpha_slow = parameter("recovery_alpha_slow", 0.001);
+  const double alpha_fast = parameter("recovery_alpha_fast", 0.1);
+  random_particles_max_fraction_ = parameter("random_particles_max_fraction", 0.0);
+  estimate_cluster_radius_ = parameter("estimate_cluster_radius", 1.0);
+  compute_odom_from_tf_ = parameter("compute_odom_from_tf", false);
 
-  int num_particles = 100;
-  double x_init = 0.0;
-  double y_init = 0.0;
-  double yaw_init = 0.0;
-  double std_dev_xy = 0.5;
-  double std_dev_yaw = 0.5;
-  double reseed_freq = 1.0;
-
-  easynav::declare_parameter_if_absent<int>(*node, plugin_name + ".num_particles", num_particles);
-  easynav::declare_parameter_if_absent<double>(*node, plugin_name + ".initial_pose.x", x_init);
-  easynav::declare_parameter_if_absent<double>(*node, plugin_name + ".initial_pose.y", y_init);
-  easynav::declare_parameter_if_absent<double>(*node, plugin_name + ".initial_pose.yaw", yaw_init);
-  easynav::declare_parameter_if_absent<double>(
-    *node, plugin_name + ".initial_pose.std_dev_xy",
-    std_dev_xy);
-  easynav::declare_parameter_if_absent<double>(
-    *node, plugin_name + ".initial_pose.std_dev_yaw",
-    std_dev_yaw);
-  easynav::declare_parameter_if_absent<double>(*node, plugin_name + ".reseed_freq", reseed_freq);
-  easynav::declare_parameter_if_absent<double>(
-    *node, plugin_name + ".noise_translation",
-    noise_translation_);
-  easynav::declare_parameter_if_absent<double>(
-    *node, plugin_name + ".noise_rotation",
-    noise_rotation_);
-  easynav::declare_parameter_if_absent<double>(
-    *node,
-    plugin_name + ".noise_translation_to_rotation", noise_translation_to_rotation_);
-  easynav::declare_parameter_if_absent<double>(*node, plugin_name + ".min_noise_xy", min_noise_xy_);
-  easynav::declare_parameter_if_absent<double>(
-    *node, plugin_name + ".min_noise_yaw",
-    min_noise_yaw_);
-  easynav::declare_parameter_if_absent<bool>(
-    *node, plugin_name + ".compute_odom_from_tf",
-    compute_odom_from_tf_);
-
-  node->get_parameter<int>(plugin_name + ".num_particles", num_particles);
-  node->get_parameter<double>(plugin_name + ".initial_pose.x", x_init);
-  node->get_parameter<double>(plugin_name + ".initial_pose.y", y_init);
-  node->get_parameter<double>(plugin_name + ".initial_pose.yaw", yaw_init);
-  node->get_parameter<double>(plugin_name + ".initial_pose.std_dev_xy", std_dev_xy);
-  node->get_parameter<double>(plugin_name + ".initial_pose.std_dev_yaw", std_dev_yaw);
-  easynav::declare_parameter_if_absent<bool>(
-    *node, plugin_name + ".initial_pose.use_last_known",
-    use_last_known_pose_);
-  node->get_parameter(plugin_name + ".initial_pose.use_last_known", use_last_known_pose_);
-  node->get_parameter<double>(plugin_name + ".noise_translation", noise_translation_);
-  node->get_parameter<double>(plugin_name + ".noise_rotation", noise_rotation_);
-  node->get_parameter<double>(
-    plugin_name + ".noise_translation_to_rotation",
-    noise_translation_to_rotation_);
-  node->get_parameter<double>(plugin_name + ".min_noise_xy", min_noise_xy_);
-  node->get_parameter<double>(plugin_name + ".min_noise_yaw", min_noise_yaw_);
-  easynav::declare_parameter_if_absent<double>(*node, plugin_name + ".min_height", min_height_);
-  node->get_parameter<double>(plugin_name + ".min_height", min_height_);
-  easynav::declare_parameter_if_absent<double>(
-    *node, plugin_name + ".reset_refine_time", reset_refine_time_);
-  easynav::declare_parameter_if_absent<double>(
-    *node, plugin_name + ".reset_refine_noise", reset_refine_noise_);
-  node->get_parameter<double>(plugin_name + ".reset_refine_time", reset_refine_time_);
-  node->get_parameter<double>(plugin_name + ".reset_refine_noise", reset_refine_noise_);
-  double alpha_slow = 0.001, alpha_fast = 0.1;
-  easynav::declare_parameter_if_absent<double>(
-    *node, plugin_name + ".recovery_alpha_slow", alpha_slow);
-  easynav::declare_parameter_if_absent<double>(
-    *node, plugin_name + ".recovery_alpha_fast", alpha_fast);
-  easynav::declare_parameter_if_absent<double>(
-    *node, plugin_name + ".random_particles_max_fraction", random_particles_max_fraction_);
-  node->get_parameter<double>(plugin_name + ".recovery_alpha_slow", alpha_slow);
-  node->get_parameter<double>(plugin_name + ".recovery_alpha_fast", alpha_fast);
-  node->get_parameter<double>(
-    plugin_name + ".random_particles_max_fraction", random_particles_max_fraction_);
-  easynav::declare_parameter_if_absent<double>(
-    *node, plugin_name + ".estimate_cluster_radius", estimate_cluster_radius_);
-  node->get_parameter<double>(plugin_name + ".estimate_cluster_radius", estimate_cluster_radius_);
-  random_particles_max_fraction_ = std::clamp(random_particles_max_fraction_, 0.0, 0.5);
-  quality_ = LocalizationQuality(alpha_slow, alpha_fast);
-  node->get_parameter<bool>(plugin_name + ".compute_odom_from_tf", compute_odom_from_tf_);
-
-  node->get_parameter<double>(plugin_name + ".reseed_freq", reseed_freq);
-  reseed_time_ = 1.0 / reseed_freq;
-
-  // Check if any of the standard deviations are non-positive
-  // This is undefined behavior in std::normal_distribution and may result in a runtime assertion
+  if (num_particles < 1 || num_particles > kMaxParticles) {
+    throw std::runtime_error(
+            "AMCLLocalizer: num_particles must be in [1, " + std::to_string(kMaxParticles) +
+            "]: " + std::to_string(num_particles));
+  }
+  if (!std::isfinite(x_init) || !std::isfinite(y_init) || !std::isfinite(yaw_init)) {
+    throw std::runtime_error("AMCLLocalizer: initial_pose must be finite");
+  }
+  // A deviation that is not positive is undefined behavior in std::normal_distribution
   if (
-    std_dev_xy <= 0.0 ||
-    std_dev_yaw <= 0.0 ||
-    noise_translation_ <= 0.0 ||
-    noise_rotation_ <= 0.0 ||
-    noise_translation_to_rotation_ <= 0.0 ||
-    min_noise_xy_ <= 0.0 ||
-    min_noise_yaw_ <= 0.0)
+    !is_positive(std_dev_xy) ||
+    !is_positive(std_dev_yaw) ||
+    !is_positive(noise_translation_) ||
+    !is_positive(noise_rotation_) ||
+    !is_positive(noise_translation_to_rotation_) ||
+    !is_positive(min_noise_xy_) ||
+    !is_positive(min_noise_yaw_))
   {
     throw std::runtime_error("AMCLLocalizer: standard deviations must be positive");
   }
-  if (!(reset_refine_time_ >= 0.0) || !(reset_refine_noise_ >= 0.0)) {
+  if (!is_not_negative(reset_refine_time_) || !is_not_negative(reset_refine_noise_)) {
     throw std::runtime_error("AMCLLocalizer: reset_refine_time and reset_refine_noise >= 0");
   }
+  if (!is_not_negative(reseed_freq)) {
+    throw std::runtime_error("AMCLLocalizer: reseed_freq must be >= 0 (0: never)");
+  }
+  if (!is_not_negative(estimate_cluster_radius_)) {
+    throw std::runtime_error("AMCLLocalizer: estimate_cluster_radius must be >= 0");
+  }
+  if (!std::isfinite(random_particles_max_fraction_)) {
+    throw std::runtime_error("AMCLLocalizer: random_particles_max_fraction must be finite");
+  }
+  if (std::isnan(min_height_)) {
+    throw std::runtime_error("AMCLLocalizer: min_height is not a number");
+  }
+  random_particles_max_fraction_ = std::clamp(random_particles_max_fraction_, 0.0, 0.5);
+  quality_ = LocalizationQuality(alpha_slow, alpha_fast);
+  // Zero: no reseed ever (as 1 / 0 always meant)
+  reseed_time_ = reseed_freq > 0.0 ? 1.0 / reseed_freq : std::numeric_limits<double>::infinity();
 
-  RCLCPP_INFO(node->get_logger(), "Initialized AMCL pose with %d particles", num_particles);
-  RCLCPP_INFO(
-    node->get_logger(), "at position (%lf, %lf, %lf) std_dev [%lf, %lf]",
+  get_component().info(
+    "Initialized AMCL pose with %d particles", static_cast<int>(num_particles));
+  get_component().info(
+    "at position (%lf, %lf, %lf) std_dev [%lf, %lf]",
     x_init, y_init, yaw_init, std_dev_xy, std_dev_yaw);
 
   std::normal_distribution<double> noise_x(x_init, std::max(std_dev_xy, 1e-12));
   std::normal_distribution<double> noise_y(y_init, std::max(std_dev_xy, 1e-12));
   std::normal_distribution<double> noise_yaw(yaw_init, std::max(std_dev_yaw, 1e-12));
 
-  particles_.resize(num_particles);
+  particles_.assign(static_cast<std::size_t>(num_particles), Particle());
   for (auto & p : particles_) {
-    tf2::Quaternion q;
-    q.setRPY(0.0, 0.0, noise_yaw(rng_));
-    p.pose.setRotation(q);
-    p.pose.setOrigin(tf2::Vector3(noise_x(rng_), noise_y(rng_), 0.0));
+    const double yaw = noise_yaw(rng_);
+    const double x = noise_x(rng_);
+    const double y = noise_y(rng_);
+    p.pose = planar_pose(x, y, 0.0, yaw);
 
     p.hits = 0;
     p.possible_hits = 0;
-    p.weight = 1.0 / num_particles;
+    p.weight = 1.0 / static_cast<double>(num_particles);
   }
 
-  tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*get_node());
+  // A plugin that is initialized again starts as a new one
+  initialized_odom_ = false;
+  odom_ = last_odom_ = Eigen::Isometry3d::Identity();
+  odom_twist_ = geometry_msgs::msg::Twist();
+  odom_tf_stamp_ = 0;
+  refining_ = false;
+  last_known_pose_.reset();
 
-  auto node_typed = std::dynamic_pointer_cast<LocalizerNode>(get_node());
-  auto rt_cbg = node_typed->get_real_time_cbg();
-  rclcpp::SubscriptionOptions options;
-  options.callback_group = rt_cbg;
+  tf_rt_.emplace(get_component().tf_broadcaster());
+  tf_.emplace(get_component().tf_broadcaster());
 
   if (!compute_odom_from_tf_) {
-    odom_sub_ = get_node()->create_subscription<nav_msgs::msg::Odometry>(
-      "odom", rclcpp::SensorDataQoS().reliable(),
-      std::bind(&AMCLLocalizer::odom_callback, this, _1), options);
+    odom_in_.emplace(get_component().connect<nav_msgs::msg::Odometry>("odom"));
+  } else {
+    odom_in_.reset();
   }
 
-  particles_pub_ = get_node()->create_publisher<geometry_msgs::msg::PoseArray>(
-    node->get_node_base_interface()->get_fully_qualified_name() + std::string("/") + plugin_name +
-    "/particles", 10);
-  estimate_pub_ = get_node()->create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(
-    node->get_node_base_interface()->get_fully_qualified_name() + std::string("/") + plugin_name +
-    "/pose", 10);
+  // Room for every particle: a pose is 56 bytes on the wire
+  const std::size_t particles_capacity = 1024 + 64 * particles_.size();
+  particles_pub_.emplace(
+    get_component().connect_out<geometry_msgs::msg::PoseArray>(
+      topic("particles"), crom::Options::with_capacity(particles_capacity)));
+  estimate_pub_.emplace(
+    get_component().connect_out<geometry_msgs::msg::PoseWithCovarianceStamped>(topic("pose")));
 
-  init_pose_sub_ = get_node()->create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
-    "initialpose", 10, std::bind(&AMCLLocalizer::init_pose_callback, this, std::placeholders::_1));
+  init_pose_in_.emplace(
+    get_component().connect<geometry_msgs::msg::PoseWithCovarianceStamped>("initialpose"));
+  // An initial pose given before this localizer existed is not for it: the topic keeps its
+  // last value, and a localizer made again must not go back to where the robot once was
+  try {
+    init_pose_in_->drain(
+      [](const geometry_msgs::msg::PoseWithCovarianceStamped &, const crom::SampleInfo &) {});
+  } catch (const std::exception &) {
+    // Whatever it was, it could not even be read
+  }
 
-  last_reseed_ = get_node()->now();
-  last_input_time_ = get_node()->now();
+  last_reseed_ = get_component().now_ns();
+  last_input_time_ = last_reseed_;
 }
-
-void printTransform(const tf2::Transform & tf)
-{
-  const tf2::Vector3 & origin = tf.getOrigin();
-  const tf2::Quaternion & rot = tf.getRotation();
-
-  std::cerr << "Translation: ["
-            << origin.x() << ", "
-            << origin.y() << ", "
-            << origin.z() << "]\t";
-
-  std::cerr << "Rotation (quaternion): ["
-            << rot.x() << ", "
-            << rot.y() << ", "
-            << rot.z() << ", "
-            << rot.w() << "]\n";
-}
-
-namespace
-{
-// Position + yaw dispersion (variances x, y, yaw), read by AmclConvergenceEvaluator.
-double covariance_trace(const nav_msgs::msg::Odometry & odom)
-{
-  return odom.pose.covariance[0] + odom.pose.covariance[7] + odom.pose.covariance[35];
-}
-
-/// Velocity (frame of \p from) that moves \p from to \p to in \p dt seconds.
-geometry_msgs::msg::Twist twist_between(
-  const tf2::Transform & from, const tf2::Transform & to, double dt)
-{
-  const tf2::Transform delta = from.inverseTimes(to);
-  geometry_msgs::msg::Twist twist;
-  twist.linear.x = delta.getOrigin().x() / dt;
-  twist.linear.y = delta.getOrigin().y() / dt;
-  twist.angular.z = tf2::getYaw(delta.getRotation()) / dt;
-  return twist;
-}
-}  // namespace
 
 void
-AMCLLocalizer::update_rt(NavState & nav_state)
+AMCLLocalizer::update_rt(crom::Cycle & cycle, NavState & nav_state)
 {
   std::lock_guard<std::mutex> lock(particles_mutex_);
+  apply_last_known_pose(cycle.now_ns(), *tf_rt_);
+  read_odometry();
   predict(nav_state);
 
   const auto odom = get_pose();
@@ -392,16 +379,21 @@ AMCLLocalizer::update_rt(NavState & nav_state)
 }
 
 void
-AMCLLocalizer::update(NavState & nav_state)
+AMCLLocalizer::update(crom::Cycle & cycle, NavState & nav_state)
 {
+  // The same instant for everything this update does
+  const std::int64_t now = cycle.now_ns();
+
   std::lock_guard<std::mutex> lock(particles_mutex_);
+  apply_last_known_pose(now, *tf_);
+  read_initial_poses(now);
   correct(nav_state);
 
-  if ((get_node()->now() - last_reseed_).seconds() > reseed_time_) {
+  if (to_seconds(now - last_reseed_) > reseed_time_) {
     const Costmap2D * map =
       nav_state.has("map.base") ? &nav_state.get<Costmap2D>("map.base") : nullptr;
-    reseed(map, map ? random_particles_to_inject() : 0);
-    last_reseed_ = get_node()->now();
+    reseed(now, map, map ? random_particles_to_inject() : 0);
+    last_reseed_ = now;
   }
 
   const auto odom = get_pose();
@@ -417,14 +409,42 @@ AMCLLocalizer::update(NavState & nav_state)
 }
 
 void
-AMCLLocalizer::odom_callback(nav_msgs::msg::Odometry::UniquePtr msg)
+AMCLLocalizer::read_odometry()
+{
+  if (compute_odom_from_tf_ || !odom_in_) {return;}
+
+  // Only the latest counts: an odometry message replaces the one before it
+  try {
+    if (!odom_in_->updated()) {return;}
+    if (const auto * msg = odom_in_->get()) {
+      on_odometry(*msg);
+    }
+  } catch (const crom::Error & e) {
+    if (rarely_bad_odom_()) {
+      get_component().warn("AMCLLocalizer: odometry message not read: %s", e.what());
+    }
+  }
+}
+
+void
+AMCLLocalizer::on_odometry(const nav_msgs::msg::Odometry & msg)
 {
   if (compute_odom_from_tf_) {return;}
-  std::lock_guard<std::mutex> lock(particles_mutex_);
 
-  tf2::fromMsg(msg->pose.pose, odom_);
-  odom_twist_ = msg->twist.twist;
-  last_input_time_ = msg->header.stamp;
+  if (!is_finite(msg.pose.pose) || !is_rotation(msg.pose.pose.orientation) ||
+    !is_finite(msg.twist.twist))
+  {
+    if (rarely_bad_odom_()) {
+      get_component().warn(
+        "AMCLLocalizer: odometry message with values that are not finite, or an orientation "
+        "that is no rotation. Ignoring message.");
+    }
+    return;
+  }
+
+  odom_ = to_eigen(msg.pose.pose);
+  odom_twist_ = msg.twist.twist;
+  last_input_time_ = to_ns(msg.header.stamp);
 
   if (!initialized_odom_) {
     last_odom_ = odom_;
@@ -438,52 +458,77 @@ AMCLLocalizer::on_last_known_pose(const geometry_msgs::msg::PoseWithCovarianceSt
   if (!use_last_known_pose_) {
     return;
   }
-  RCLCPP_INFO(
-    get_node()->get_logger(), "AMCLLocalizer: starting from the last known pose (%.3f, %.3f)",
+  get_component().info(
+    "AMCLLocalizer: starting from the last known pose (%.3f, %.3f)",
     pose.pose.pose.position.x, pose.pose.pose.position.y);
-  init_pose_callback(std::make_unique<geometry_msgs::msg::PoseWithCovarianceStamped>(pose));
+  // The update that called, right after this, starts from it: with its time and its outputs
+  std::lock_guard<std::mutex> lock(particles_mutex_);
+  last_known_pose_ = pose;
 }
 
 void
-AMCLLocalizer::init_pose_callback(
-  geometry_msgs::msg::PoseWithCovarianceStamped::UniquePtr msg)
+AMCLLocalizer::apply_last_known_pose(std::int64_t now_ns, crom::TfBroadcaster & tf)
 {
-  std::lock_guard<std::mutex> lock(particles_mutex_);
+  if (!last_known_pose_) {return;}
+  const auto pose = *last_known_pose_;
+  last_known_pose_.reset();
+  on_initial_pose(pose, now_ns, tf);
+}
+
+void
+AMCLLocalizer::read_initial_poses(std::int64_t now_ns)
+{
+  // An initial pose is an order: every one that arrived is attended, in the order they came,
+  // as when each one had its callback. The last one is where the particles end.
+  try {
+    init_pose_in_->drain(
+      [this, now_ns](
+        const geometry_msgs::msg::PoseWithCovarianceStamped & msg, const crom::SampleInfo &) {
+        on_initial_pose(msg, now_ns, *tf_);
+      });
+  } catch (const std::exception & e) {
+    get_component().warn("AMCLLocalizer: an initial pose could not be attended: %s", e.what());
+  }
+}
+
+bool
+AMCLLocalizer::on_initial_pose(
+  const geometry_msgs::msg::PoseWithCovarianceStamped & msg, std::int64_t now_ns,
+  crom::TfBroadcaster & tf)
+{
   if (particles_.empty()) {
-    return;
+    return false;
   }
 
-  auto logger = get_node()->get_logger();
-  const auto & tf_info = RTTFBuffer::getInstance()->get_tf_info();
+  const auto tf_info = get_tf_info();
   // Check expected frame
   const std::string expected_frame = tf_info.map_frame;
-  if (!msg->header.frame_id.empty() && msg->header.frame_id != expected_frame) {
-    RCLCPP_WARN(
-      logger,
+  if (!msg.header.frame_id.empty() && msg.header.frame_id != expected_frame) {
+    get_component().warn(
       "AMCLLocalizer::init_pose_callback: received initial pose in frame '%s' but expected '%s'. "
       "Ignoring message.",
-      msg->header.frame_id.c_str(), expected_frame.c_str());
-    return;
+      msg.header.frame_id.c_str(), expected_frame.c_str());
+    return false;
   }
 
   // Extract pose mean (x, y, yaw) expressed in map frame
-  const auto & pose = msg->pose.pose;
+  const auto & pose = msg.pose.pose;
+
+  // Extract 6x6 covariance (ROS order: x, y, z, roll, pitch, yaw)
+  const auto & cov = msg.pose.covariance;
+
+  if (!is_finite(pose) || !is_rotation(pose.orientation) || !std::isfinite(cov[0]) ||
+    !std::isfinite(cov[1]) || !std::isfinite(cov[7]) || !std::isfinite(cov[35]))
+  {
+    get_component().warn(
+      "AMCLLocalizer::init_pose_callback: received initial pose with values that are not "
+      "finite, or an orientation that is no rotation. Ignoring message.");
+    return false;
+  }
 
   const double mean_x = pose.position.x;
   const double mean_y = pose.position.y;
-
-  tf2::Quaternion q(
-    pose.orientation.x,
-    pose.orientation.y,
-    pose.orientation.z,
-    pose.orientation.w);
-
-  double roll, pitch, yaw;
-  tf2::Matrix3x3(q).getRPY(roll, pitch, yaw);
-  const double mean_yaw = yaw;
-
-  // Extract 6x6 covariance (ROS order: x, y, z, roll, pitch, yaw)
-  const auto & cov = msg->pose.covariance;
+  const double mean_yaw = extractYaw(to_eigen(pose));
 
   // Positional covariance terms
   double var_x = cov[0];    // C(0,0)
@@ -535,6 +580,16 @@ AMCLLocalizer::init_pose_callback(
   double yaw_stddev = std::sqrt(var_yaw);
   yaw_stddev = std::max(yaw_stddev, min_noise_yaw_);
 
+  // A covariance too large for a double leaves no deviation to draw with
+  if (!std::isfinite(l00) || !std::isfinite(l10) || !std::isfinite(l11) ||
+    !std::isfinite(yaw_stddev))
+  {
+    get_component().warn(
+      "AMCLLocalizer::init_pose_callback: received initial pose with a covariance out of "
+      "range. Ignoring message.");
+    return false;
+  }
+
   std::normal_distribution<double> standard_normal(0.0, 1.0);
   std::normal_distribution<double> yaw_noise(0.0, std::max(yaw_stddev, 1e-12));
 
@@ -554,11 +609,7 @@ AMCLLocalizer::init_pose_callback(
     // Sample yaw
     const double new_yaw = mean_yaw + yaw_noise(rng_);
 
-    tf2::Quaternion q_particle;
-    q_particle.setRPY(0.0, 0.0, new_yaw);
-
-    particles_[i].pose.setOrigin(tf2::Vector3(new_x, new_y, 0.0));
-    particles_[i].pose.setRotation(q_particle);
+    particles_[i].pose = planar_pose(new_x, new_y, 0.0, new_yaw);
 
     particles_[i].hits = 0;
     particles_[i].possible_hits = 0;
@@ -577,7 +628,7 @@ AMCLLocalizer::init_pose_callback(
   }
 
   // Prevent immediate reseed after initialization
-  last_reseed_ = get_node()->now();
+  last_reseed_ = now_ns;
   // Then the reseeds refine it (see reset_refine_time)
   refining_ = reset_refine_time_ > 0.0 && reset_refine_noise_ > 0.0;
   refine_start_ = last_reseed_;
@@ -587,52 +638,56 @@ AMCLLocalizer::init_pose_callback(
   quality_.reset();
 
   // Compute map->basefootprint estimate
-  tf2::Transform map2bf = getEstimatedPose();
+  const Eigen::Isometry3d map2bf = getEstimatedPose();
 
   // Publish TF if odom transform is already known
   if (initialized_odom_) {
-    tf2::Transform map2odom = map2bf * odom_.inverse();
-    publishTF(map2odom);
+    publishTF(tf, compose_map_to_odom(map2bf, odom_));
   }
 
   publishEstimatedPose(map2bf);
   publishParticles();
 
-  RCLCPP_INFO(
-    logger,
+  get_component().info(
     "AMCLLocalizer::init_pose_callback: reinitialized %zu particles around (%.3f, %.3f, %.3f)",
     N, mean_x, mean_y, mean_yaw);
+  return true;
 }
 
 
 void
 AMCLLocalizer::update_odom_from_tf()
 {
-  const auto & tf_info = RTTFBuffer::getInstance()->get_tf_info();
+  const auto tf_info = get_tf_info();
 
-  geometry_msgs::msg::TransformStamped tf_msg;
-  try {
-    tf_msg = RTTFBuffer::getInstance()->lookupTransform(
-      tf_info.odom_frame, tf_info.robot_footprint_frame, tf2::TimePointZero,
-      tf2::durationFromSec(0.0));
-  } catch (const tf2::TransformException & ex) {
-    RCLCPP_WARN(get_node()->get_logger(), "AMCLLocalizer::update: TF failed: %s", ex.what());
+  const auto found = get_rt_tf().latest(tf_info.odom_frame, tf_info.robot_footprint_frame);
+  if (!found) {
+    if (rarely_no_tf_()) {
+      get_component().warn("AMCLLocalizer::update: TF failed: %s", get_rt_tf().why().c_str());
+    }
     return;
   }
 
-  tf2::Transform tf_odom;
-  tf2::fromMsg(tf_msg.transform, tf_odom);
+  const Eigen::Isometry3d tf_odom = to_eigen(found->transform);
+  if (!tf_odom.matrix().allFinite()) {
+    if (rarely_no_tf_()) {
+      get_component().warn(
+        "AMCLLocalizer::update: TF %s -> %s is not finite", tf_info.odom_frame.c_str(),
+        tf_info.robot_footprint_frame.c_str());
+    }
+    return;
+  }
 
   // TF has no velocity: from the motion since the previous sample (the same one: kept).
-  const rclcpp::Time stamp(tf_msg.header.stamp, RCL_ROS_TIME);
+  const std::int64_t stamp = found->stamp_ns;
   if (initialized_odom_ && stamp > odom_tf_stamp_) {
-    odom_twist_ = twist_between(odom_, tf_odom, (stamp - odom_tf_stamp_).seconds());
+    odom_twist_ = twist_between(odom_, tf_odom, to_seconds(stamp - odom_tf_stamp_));
   }
   odom_tf_stamp_ = stamp;
 
   last_odom_ = odom_;
   odom_ = tf_odom;
-  last_input_time_ = tf_msg.header.stamp;
+  last_input_time_ = stamp;
 
   initialized_odom_ = true;
 }
@@ -652,14 +707,12 @@ AMCLLocalizer::predict([[maybe_unused]] NavState & nav_state)
     update_odom_from_tf();
   }
 
-  tf2::Transform delta = last_odom_.inverseTimes(odom_);
+  const OdometryDelta delta = odometry_delta(last_odom_, odom_);
 
-  tf2::Vector3 t = delta.getOrigin();
-  double dx = t.x(), dy = t.y(), dz = t.z();
+  double dx = delta.translation.x(), dy = delta.translation.y(), dz = delta.translation.z();
   double trans_len = std::sqrt(dx * dx + dy * dy + dz * dz);
 
-  double roll, pitch, yaw;
-  tf2::Matrix3x3(delta.getRotation()).getRPY(roll, pitch, yaw);
+  const double yaw = delta.yaw;
   double rot_len = std::abs(yaw);
 
 
@@ -674,26 +727,20 @@ AMCLLocalizer::predict([[maybe_unused]] NavState & nav_state)
     std::max(rot_len * noise_rotation_ + trans_len * noise_translation_to_rotation_, 1e-12));
 
   for (auto & p : particles_) {
-    tf2::Vector3 noisy_translation(
-      dx + noise_dx(rng_),
-      dy + noise_dy(rng_),
-      dz + noise_dz(rng_));
+    const double noisy_dx = dx + noise_dx(rng_);
+    const double noisy_dy = dy + noise_dy(rng_);
+    const double noisy_dz = dz + noise_dz(rng_);
 
     double noisy_yaw = yaw + noise_yaw(rng_);
-    tf2::Quaternion noisy_q;
-    noisy_q.setRPY(0.0, 0.0, noisy_yaw);
 
-    tf2::Transform noisy_delta(noisy_q, noisy_translation);
-
-    p.pose = p.pose * noisy_delta;
+    p.pose = p.pose * planar_pose(noisy_dx, noisy_dy, noisy_dz, noisy_yaw);
   }
 
   last_odom_ = odom_;
 
-  tf2::Transform map2bf = getEstimatedPose();
-  tf2::Transform map2odom = map2bf * odom_.inverse();
+  const Eigen::Isometry3d map2bf = getEstimatedPose();
 
-  publishTF(map2odom);
+  publishTF(*tf_rt_, compose_map_to_odom(map2bf, odom_));
   publishEstimatedPose(map2bf);
 }
 
@@ -702,29 +749,43 @@ AMCLLocalizer::correct(NavState & nav_state)
 {
   const auto & perceptions = nav_state.get_no_group<PointPerception>();
   if (perceptions.empty()) {
-    RCLCPP_WARN(get_node()->get_logger(), "There are no points perceptions");
+    if (rarely_no_perceptions_()) {
+      get_component().warn("There are no points perceptions");
+    }
     return;
   }
 
   if (!nav_state.has("map.base")) {
-    RCLCPP_WARN(get_node()->get_logger(), "There is yet no a map.base map");
+    if (rarely_no_map_()) {
+      get_component().warn("There is yet no a map.base map");
+    }
     return;
   }
 
   const auto & map_static = nav_state.get<Costmap2D>("map.base");
+  if (map_static.getSizeInCellsX() == 0 || map_static.getSizeInCellsY() == 0 ||
+    !is_positive(map_static.getResolution()))
+  {
+    if (rarely_no_map_()) {
+      get_component().warn("The map.base map is empty");
+    }
+    return;
+  }
 
-  const auto & tf_info = RTTFBuffer::getInstance()->get_tf_info();
+  const auto tf_info = get_tf_info();
 
   auto view = PointPerceptionsOpsView(perceptions);
   view.downsample(map_static.getResolution())
-  .fuse(tf_info.robot_footprint_frame, last_input_time_)
+  .fuse(get_tf(), tf_info.robot_footprint_frame, last_input_time_)
   .filter({NAN, NAN, min_height_}, {NAN, NAN, NAN})
   .collapse({NAN, NAN, 0.1})
   .downsample(map_static.getResolution());
   const auto & filtered = view.as_points();
 
   if (filtered.empty()) {
-    RCLCPP_WARN(get_node()->get_logger(), "No points to correct");
+    if (rarely_no_points_()) {
+      get_component().warn("No points to correct");
+    }
     return;
   }
 
@@ -735,7 +796,7 @@ AMCLLocalizer::correct(NavState & nav_state)
     int possible_hits = 0;
 
     for (const auto & pt : filtered) {
-      tf2::Vector3 pt_world = particle.pose * tf2::Vector3(pt.x, pt.y, pt.z);
+      const Eigen::Vector3d pt_world = particle.pose * Eigen::Vector3d(pt.x, pt.y, pt.z);
 
       // A point out of the map is a miss: otherwise a particle near the border, with few
       // points on the map, could match them all.
@@ -795,7 +856,7 @@ AMCLLocalizer::random_particles_to_inject() const
 }
 
 void
-AMCLLocalizer::reseed(const Costmap2D * map, std::size_t n_random)
+AMCLLocalizer::reseed(std::int64_t now_ns, const Costmap2D * map, std::size_t n_random)
 {
   if (particles_.empty()) {return;}
   if (particles_[0].possible_hits == 0) {return;}
@@ -815,10 +876,11 @@ AMCLLocalizer::reseed(const Costmap2D * map, std::size_t n_random)
   // that matches best without the robot moving.
   double sd_xy = min_noise_xy_, sd_yaw = min_noise_yaw_;
   if (refining_) {
-    const double left = 1.0 - (get_node()->now() - refine_start_).seconds() / reset_refine_time_;
+    const double left = 1.0 - to_seconds(now_ns - refine_start_) / reset_refine_time_;
     if (left > 0.0) {
-      sd_xy = std::max(sd_xy, left * refine_xy_);
-      sd_yaw = std::max(sd_yaw, left * refine_yaw_);
+      // Never more than at the start, whatever the clock says
+      sd_xy = std::max(sd_xy, std::min(left, 1.0) * refine_xy_);
+      sd_yaw = std::max(sd_yaw, std::min(left, 1.0) * refine_yaw_);
     } else {
       refining_ = false;
     }
@@ -827,7 +889,8 @@ AMCLLocalizer::reseed(const Costmap2D * map, std::size_t n_random)
   std::normal_distribution<double> yaw_noise(0.0, sd_yaw);
   std::normal_distribution<double> index_dist(0.0, std::max(0.05 * static_cast<double>(N), 1e-12));
 
-  for (std::size_t i = N_top; i < N; ++i) {
+  // With one particle there is no better half to copy from
+  for (std::size_t i = N_top; N_top > 0 && i < N; ++i) {
     int selected_idx;
     do {
       selected_idx = static_cast<int>(std::round(index_dist(rng_)));
@@ -835,19 +898,14 @@ AMCLLocalizer::reseed(const Costmap2D * map, std::size_t n_random)
 
     const auto & ref_particle = particles_[selected_idx];
 
-    tf2::Vector3 origin = ref_particle.pose.getOrigin();
+    const Eigen::Vector3d origin = ref_particle.pose.translation();
 
-    tf2::Vector3 new_origin(origin.x() + xy_noise(rng_), origin.y() + xy_noise(rng_), 0.0);
+    const double new_x = origin.x() + xy_noise(rng_);
+    const double new_y = origin.y() + xy_noise(rng_);
 
-    double roll, pitch, yaw;
-    tf2::Matrix3x3(ref_particle.pose.getRotation()).getRPY(roll, pitch, yaw);
-    double noisy_yaw = yaw + yaw_noise(rng_);
+    double noisy_yaw = extractYaw(ref_particle.pose) + yaw_noise(rng_);
 
-    tf2::Quaternion q;
-    q.setRPY(0.0, 0.0, noisy_yaw);
-
-    particles_[i].pose.setOrigin(new_origin);
-    particles_[i].pose.setRotation(q);
+    particles_[i].pose = planar_pose(new_x, new_y, 0.0, noisy_yaw);
     particles_[i].weight = ref_particle.weight;
   }
 
@@ -865,11 +923,8 @@ AMCLLocalizer::reseed(const Costmap2D * map, std::size_t n_random)
       if (cost >= easynav::INSCRIBED_INFLATED_OBSTACLE) {continue;}  // obstacle or unknown
       double wx, wy;
       map->mapToWorld(cx, cy, wx, wy);
-      tf2::Quaternion q;
-      q.setRPY(0.0, 0.0, any_yaw(rng_));
       auto & p = particles_[N - 1 - placed];
-      p.pose.setOrigin(tf2::Vector3(wx, wy, 0.0));
-      p.pose.setRotation(q);
+      p.pose = planar_pose(wx, wy, 0.0, any_yaw(rng_));
       p.weight = 0.0;  // no say in the estimate until the scans confirm it
       ++placed;
     }
@@ -885,59 +940,65 @@ AMCLLocalizer::reseed(const Costmap2D * map, std::size_t n_random)
     total_weight += p.weight;
   }
   for (auto & p : particles_) {
-    p.weight /= total_weight;
+    // No particle hit anything: none is better than another (0 / 0 made them all NaN)
+    p.weight = total_weight > 0.0 ? p.weight / total_weight : 1.0 / static_cast<double>(N);
   }
 }
 
 void
-AMCLLocalizer::publishTF(const tf2::Transform & map2bf)
+AMCLLocalizer::publishTF(crom::TfBroadcaster & tf, const Eigen::Isometry3d & map2odom)
 {
-  geometry_msgs::msg::TransformStamped tf_msg;
-  tf_msg.header.stamp = last_input_time_;
-  const auto & tf_info = RTTFBuffer::getInstance()->get_tf_info();
-  tf_msg.header.frame_id = tf_info.map_frame;
-  tf_msg.child_frame_id = tf_info.odom_frame;
-  tf_msg.transform = tf2::toMsg(map2bf);
-
-  RTTFBuffer::getInstance()->setTransform(tf_msg, "easynav", false);
-  tf_broadcaster_->sendTransform(tf_msg);
+  const auto tf_info = get_tf_info();
+  try {
+    if (!map2odom.matrix().allFinite()) {
+      throw std::runtime_error("it is not finite");
+    }
+    tf.send(tf_info.map_frame, tf_info.odom_frame, last_input_time_, to_transform(map2odom));
+  } catch (const std::exception & e) {
+    // The estimate is still kept: only the transform of this cycle is missed
+    if (rarely_not_published_()) {
+      get_component().warn(
+        "AMCLLocalizer: %s -> %s not told: %s", tf_info.map_frame.c_str(),
+        tf_info.odom_frame.c_str(), e.what());
+    }
+  }
 }
 
 void
 AMCLLocalizer::publishParticles()
 {
-  const auto & tf_info = RTTFBuffer::getInstance()->get_tf_info();
+  const auto tf_info = get_tf_info();
 
   geometry_msgs::msg::PoseArray array_msg;
-  array_msg.header.stamp = last_input_time_;
+  array_msg.header.stamp = to_stamp(last_input_time_);
   array_msg.header.frame_id = tf_info.map_frame;
   array_msg.poses.reserve(particles_.size());
   for (const auto & p : particles_) {
-    geometry_msgs::msg::Pose pose_msg;
-    pose_msg.position.x = p.pose.getOrigin().x();
-    pose_msg.position.y = p.pose.getOrigin().y();
-    pose_msg.position.z = p.pose.getOrigin().z();
-    pose_msg.orientation.x = p.pose.getRotation().x();
-    pose_msg.orientation.y = p.pose.getRotation().y();
-    pose_msg.orientation.z = p.pose.getRotation().z();
-    pose_msg.orientation.w = p.pose.getRotation().w();
-    array_msg.poses.push_back(pose_msg);
+    array_msg.poses.push_back(to_pose_msg(p.pose));
   }
 
-  particles_pub_->publish(array_msg);
+  try {
+    particles_pub_->set(array_msg);
+  } catch (const crom::Error & e) {
+    // The filter goes on: only who looks at the particles misses them
+    if (rarely_not_published_()) {
+      get_component().warn(
+        "AMCLLocalizer: %zu particles not published: %s", particles_.size(), e.what());
+    }
+  }
 }
 
-tf2::Transform
+Eigen::Isometry3d
 AMCLLocalizer::getEstimatedPose() const
 {
   if (particles_.empty()) {
-    return tf2::Transform::getIdentity();
+    return Eigen::Isometry3d::Identity();
   }
 
   // The densest place: the particle with the most weight within estimate_cluster_radius
   const double r2 = estimate_cluster_radius_ * estimate_cluster_radius_;
   auto near = [r2](const Particle & a, const Particle & b) {
-      return (a.pose.getOrigin() - b.pose.getOrigin()).length2() <= r2;
+      return (a.pose.translation() - b.pose.translation()).squaredNorm() <= r2;
     };
   // Candidates to center: the heaviest particles (linear cost in the number of particles)
   std::vector<std::size_t> order(particles_.size());
@@ -964,58 +1025,55 @@ AMCLLocalizer::getEstimatedPose() const
   }
 
   // Its weighted mean position, and the heading of its best particle
-  tf2::Vector3 sum(0.0, 0.0, 0.0);
+  Eigen::Vector3d sum = Eigen::Vector3d::Zero();
   double total = 0.0;
   std::size_t best = center;
   for (std::size_t i = 0; i < particles_.size(); ++i) {
     if (!near(particles_[center], particles_[i])) {continue;}
-    sum += particles_[i].pose.getOrigin() * particles_[i].weight;
+    sum += particles_[i].pose.translation() * particles_[i].weight;
     total += particles_[i].weight;
     if (particles_[i].weight > particles_[best].weight) {best = i;}
   }
-  const tf2::Vector3 mean = total > 0.0 ? sum / total : particles_[center].pose.getOrigin();
+  const Eigen::Vector3d mean =
+    total > 0.0 ? Eigen::Vector3d(sum / total) : particles_[center].pose.translation();
 
-  double roll, pitch, yaw;
-  tf2::Matrix3x3(particles_[best].pose.getRotation()).getRPY(roll, pitch, yaw);
-  tf2::Quaternion q;
-  q.setRPY(0.0, 0.0, yaw);
-
-  tf2::Transform est;
-  est.setOrigin(mean);
-  est.setRotation(q);
-  return est;
+  return planar_pose(mean.x(), mean.y(), mean.z(), extractYaw(particles_[best].pose));
 }
 
 void
-AMCLLocalizer::publishEstimatedPose(const tf2::Transform & est_pose)
+AMCLLocalizer::publishEstimatedPose(const Eigen::Isometry3d & est_pose)
 {
   if (particles_.empty()) {return;}
 
   const std::size_t N = particles_.size();
   const std::size_t N_top = N / 2;
 
-  tf2::Vector3 mean = est_pose.getOrigin();
-  tf2::Matrix3x3 cov = computeCovariance(particles_, 0, N_top, mean);
+  const Eigen::Vector3d mean = est_pose.translation();
+  const Eigen::Matrix3d cov = computeCovariance(particles_, 0, N_top, mean);
   double yaw_variance = computeYawVariance(particles_, 0, N_top);
 
-  const auto & tf_info = RTTFBuffer::getInstance()->get_tf_info();
+  const auto tf_info = get_tf_info();
   geometry_msgs::msg::PoseWithCovarianceStamped msg;
-  msg.header.stamp = last_input_time_;
+  msg.header.stamp = to_stamp(last_input_time_);
   msg.header.frame_id = tf_info.map_frame;
 
-  msg.pose.pose.position.x = mean.x();
-  msg.pose.pose.position.y = mean.y();
+  msg.pose.pose = to_pose_msg(est_pose);
   msg.pose.pose.position.z = 0.0;
-  msg.pose.pose.orientation = tf2::toMsg(est_pose.getRotation());
 
   for (int r = 0; r < 3; ++r) {
     for (int c = 0; c < 3; ++c) {
-      msg.pose.covariance[6 * r + c] = cov[r][c];
+      msg.pose.covariance[6 * r + c] = cov(r, c);
     }
   }
   msg.pose.covariance[6 * 5 + 5] = yaw_variance;
 
-  estimate_pub_->publish(msg);
+  try {
+    estimate_pub_->set(msg);
+  } catch (const crom::Error & e) {
+    if (rarely_not_published_()) {
+      get_component().warn("AMCLLocalizer: estimated pose not published: %s", e.what());
+    }
+  }
 }
 
 nav_msgs::msg::Odometry
@@ -1023,17 +1081,12 @@ AMCLLocalizer::get_pose()
 {
   nav_msgs::msg::Odometry odom_msg;
 
-  odom_msg.header.stamp = last_input_time_;
-  const auto & tf_info = RTTFBuffer::getInstance()->get_tf_info();
+  odom_msg.header.stamp = to_stamp(last_input_time_);
+  const auto tf_info = get_tf_info();
   odom_msg.header.frame_id = tf_info.map_frame;
   odom_msg.child_frame_id = tf_info.robot_footprint_frame;
 
-  tf2::Transform est_pose = getEstimatedPose();
-
-  odom_msg.pose.pose.position.x = est_pose.getOrigin().x();
-  odom_msg.pose.pose.position.y = est_pose.getOrigin().y();
-  odom_msg.pose.pose.position.z = est_pose.getOrigin().z();
-  odom_msg.pose.pose.orientation = tf2::toMsg(est_pose.getRotation());
+  odom_msg.pose.pose = to_pose_msg(getEstimatedPose());
 
   if (!particles_.empty()) {
     const std::size_t N = particles_.size();
@@ -1046,13 +1099,13 @@ AMCLLocalizer::get_pose()
         return a.weight > b.weight;
       });
 
-    tf2::Vector3 mean = computeMean(sorted_particles, 0, N_top);
-    tf2::Matrix3x3 cov = computeCovariance(sorted_particles, 0, N_top, mean);
+    const Eigen::Vector3d mean = computeMean(sorted_particles, 0, N_top);
+    const Eigen::Matrix3d cov = computeCovariance(sorted_particles, 0, N_top, mean);
     double yaw_var = computeYawVariance(sorted_particles, 0, N_top);
 
     for (int r = 0; r < 3; ++r) {
       for (int c = 0; c < 3; ++c) {
-        odom_msg.pose.covariance[6 * r + c] = cov[r][c];
+        odom_msg.pose.covariance[6 * r + c] = cov(r, c);
       }
     }
 

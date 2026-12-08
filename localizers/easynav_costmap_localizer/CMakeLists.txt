@@ -8,16 +8,12 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(easynav_common REQUIRED)
 find_package(easynav_costmap_common REQUIRED)
-find_package(easynav_localizer REQUIRED)
 find_package(easynav_core REQUIRED)
 find_package(easynav_sensors REQUIRED)
 find_package(pluginlib REQUIRED)
-find_package(rclcpp REQUIRED)
-find_package(tf2 REQUIRED)
-find_package(tf2_ros REQUIRED)
-find_package(tf2_geometry_msgs REQUIRED)
-find_package(geometry_msgs REQUIRED)
-find_package(nav_msgs REQUIRED)
+find_package(crom_cpp REQUIRED)
+find_package(crom_geometry_msgs REQUIRED)
+find_package(crom_nav_msgs REQUIRED)
 find_package(Eigen3 REQUIRED NO_MODULE)
 
 
@@ -31,17 +27,14 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 )
 target_link_libraries(${PROJECT_NAME} PUBLIC
   easynav_common::easynav_common
+  easynav_core::easynav_core
   easynav_costmap_common::easynav_costmap_common
-  easynav_localizer::easynav_localizer
   easynav_sensors::easynav_sensors
-  tf2::tf2
-  tf2_ros::tf2_ros
   pluginlib::pluginlib
-  rclcpp::rclcpp
+  crom_cpp::crom_cpp
+  crom::geometry_msgs
+  crom::nav_msgs
   Eigen3::Eigen
-  ${tf2_geometry_msgs_TARGETS}
-  ${geometry_msgs_TARGETS}
-  ${nav_msgs_TARGETS}
 )
 
 install(
@@ -81,16 +74,12 @@ pluginlib_export_plugin_description_file(easynav_core easynav_costmap_localizer_
 ament_export_dependencies(
   easynav_common
   easynav_costmap_common
-  easynav_localizer
   easynav_core
   easynav_sensors
-  tf2
-  tf2_ros
-  tf2_geometry_msgs
   pluginlib
-  rclcpp
-  geometry_msgs
-  nav_msgs
+  crom_cpp
+  crom_geometry_msgs
+  crom_nav_msgs
   Eigen3
 )
 ament_package()

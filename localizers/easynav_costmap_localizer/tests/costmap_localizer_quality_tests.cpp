@@ -16,22 +16,23 @@
 /// \brief LocalizationQuality, and the AMCL's scores and random particles on a map.
 
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gtest/gtest.h"
 
-#include "rclcpp/rclcpp.hpp"
-
-#include "easynav_common/RTTFBuffer.hpp"
+#include "easynav_common/TFInfo.hpp"
 #include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_localizer/AMCLLocalizer.hpp"
 #include "easynav_costmap_localizer/LocalizationQuality.hpp"
-#include "easynav_localizer/LocalizerNode.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
+
+#include "localizer_test_utils.hpp"
 
 namespace
 {
@@ -144,15 +145,8 @@ TEST(LocalizationQuality, NonFiniteScoresAreIgnoredAndResetForgets)
   EXPECT_DOUBLE_EQ(q.quality_ratio(), 1.0);
 }
 
-class TestAMCLLocalizer : public easynav::AMCLLocalizer
-{
-public:
-  using easynav::AMCLLocalizer::correct;
-  using easynav::AMCLLocalizer::particles_;
-  using easynav::AMCLLocalizer::quality_;
-  using easynav::AMCLLocalizer::random_particles_to_inject;
-  using easynav::AMCLLocalizer::reseed;
-};
+using easynav::testing::Parameters;
+using localizer_testing::TestAMCLLocalizer;
 
 /// 4 x 4 m, free, with a wall along x = 1 m.
 easynav::Costmap2D walled_map()
@@ -166,57 +160,34 @@ easynav::Costmap2D walled_map()
   return map;
 }
 
-class AMCLScoresTest : public ::testing::Test
+class AMCLScoresTest : public localizer_testing::LocalizerTest
 {
 protected:
-  void SetUp() override
+  std::shared_ptr<TestAMCLLocalizer> make_named(const std::string & name, int n = 100)
   {
-    if (!rclcpp::ok()) {
-      rclcpp::init(0, nullptr);
-    }
-  }
-
-  std::shared_ptr<TestAMCLLocalizer> make(const std::string & name, int n = 100)
-  {
-    node_ = std::make_shared<easynav::LocalizerNode>();
-    node_->declare_parameter(name + ".num_particles", n);
-    auto localizer = std::make_shared<TestAMCLLocalizer>();
-    localizer->initialize(node_, name);
-    return localizer;
+    return make(Parameters().set(name + ".num_particles", n), name);
   }
 
   /// The wall seen 1 m ahead, from the robot footprint.
   void see_the_wall(easynav::NavState & nav_state)
   {
-    easynav::PointPerception perception;
-    perception.frame_id =
-      easynav::RTTFBuffer::getInstance()->get_tf_info().robot_footprint_frame;
-    perception.stamp = node_->now();
-    perception.valid = true;
-    for (int i = -10; i <= 10; ++i) {
-      perception.data.push_back(pcl::PointXYZ(1.0f, 0.05f * static_cast<float>(i), 0.3f));
-    }
-    nav_state.set("scan", perception);
+    nav_state.set("scan", wall_ahead());
   }
 
   static void place_all(TestAMCLLocalizer & localizer, double x)
   {
     for (auto & p : localizer.particles_) {
-      p.pose.setIdentity();
-      p.pose.setOrigin(tf2::Vector3(x, 0.0, 0.0));
+      p.pose = easynav::isometry_from_xy_yaw(x, 0.0, 0.0);
     }
   }
-
-  std::shared_ptr<easynav::LocalizerNode> node_;
 };
 
 TEST_F(AMCLScoresTest, TheScoresTellARightPoseFromAWrongOne)
 {
-  node_ = std::make_shared<easynav::LocalizerNode>();
-  node_->declare_parameter("scores_localizer.num_particles", 100);
-  node_->declare_parameter("scores_localizer.random_particles_max_fraction", 0.25);
-  auto localizer = std::make_shared<TestAMCLLocalizer>();
-  localizer->initialize(node_, "scores_localizer");
+  auto localizer = make(
+    Parameters()
+    .set("scores_localizer.num_particles", 100)
+    .set("scores_localizer.random_particles_max_fraction", 0.25), "scores_localizer");
   easynav::NavState nav_state;
   nav_state.set("map.base", walled_map());
   see_the_wall(nav_state);
@@ -238,22 +209,21 @@ TEST_F(AMCLScoresTest, TheScoresTellARightPoseFromAWrongOne)
 
 TEST_F(AMCLScoresTest, AReseedPlacesTheWorstAtRandomFreePoses)
 {
-  auto localizer = make("inject_localizer", 100);
+  auto localizer = make_named("inject_localizer", 100);
   const auto map = walled_map();
   // Better half at x = 0, worse half at x = 0.5, told apart by their weights.
   for (std::size_t i = 0; i < localizer->particles_.size(); ++i) {
     auto & p = localizer->particles_[i];
-    p.pose.setIdentity();
-    p.pose.setOrigin(tf2::Vector3(i < 50 ? 0.0 : 0.5, 0.0, 0.0));
+    p.pose = easynav::isometry_from_xy_yaw(i < 50 ? 0.0 : 0.5, 0.0, 0.0);
     p.hits = i < 50 ? 30 : 1;
     p.possible_hits = 40;
     p.weight = i < 50 ? 0.019 : 0.001;
   }
-  localizer->reseed(&map, 20);
+  localizer->reseed(0, &map, 20);
 
   std::size_t far = 0;
   for (const auto & p : localizer->particles_) {
-    const auto o = p.pose.getOrigin();
+    const auto o = p.pose.translation();
     ASSERT_TRUE(std::isfinite(o.x()) && std::isfinite(o.y()));
     // Inside the map and never on the wall.
     EXPECT_GE(o.x(), -2.0);
@@ -277,39 +247,39 @@ TEST_F(AMCLScoresTest, AReseedPlacesTheWorstAtRandomFreePoses)
 
 TEST_F(AMCLScoresTest, NeverMoreRandomOnesThanTheWorseHalf)
 {
-  auto localizer = make("cap_localizer", 40);
+  auto localizer = make_named("cap_localizer", 40);
   const auto map = walled_map();
   for (auto & p : localizer->particles_) {
-    p.pose.setIdentity();
+    p.pose = Eigen::Isometry3d::Identity();
     p.hits = 1;
     p.possible_hits = 40;
   }
-  localizer->reseed(&map, 1000);
+  localizer->reseed(0, &map, 1000);
   std::size_t at_origin = 0;
   for (const auto & p : localizer->particles_) {
-    at_origin += p.pose.getOrigin().length() < 0.3;
+    at_origin += p.pose.translation().norm() < 0.3;
   }
   EXPECT_GE(at_origin, 20u) << "the better half is kept";
 }
 
 TEST_F(AMCLScoresTest, WithoutAMapOrADropNoneIsRandom)
 {
-  auto localizer = make("none_localizer", 50);
+  auto localizer = make_named("none_localizer", 50);
   for (auto & p : localizer->particles_) {
-    p.pose.setIdentity();
+    p.pose = Eigen::Isometry3d::Identity();
     p.hits = 10;
     p.possible_hits = 40;
   }
   EXPECT_EQ(localizer->random_particles_to_inject(), 0u) << "no scores yet";
-  localizer->reseed(nullptr, 10);
+  localizer->reseed(0, nullptr, 10);
   for (const auto & p : localizer->particles_) {
-    EXPECT_LT(p.pose.getOrigin().length(), 0.5);
+    EXPECT_LT(p.pose.translation().norm(), 0.5);
   }
 }
 
 TEST_F(AMCLScoresTest, NoRandomParticlesByDefault)
 {
-  auto localizer = make("default_localizer", 100);
+  auto localizer = make_named("default_localizer", 100);
   localizer->quality_.add(0.5, 0.8);
   for (int i = 0; i < 50; ++i) {
     localizer->quality_.add(0.0, 0.0);
@@ -320,39 +290,37 @@ TEST_F(AMCLScoresTest, NoRandomParticlesByDefault)
 
 TEST_F(AMCLScoresTest, FarParticlesDoNotDragTheEstimate)
 {
-  auto localizer = make("cluster_localizer", 100);
+  auto localizer = make_named("cluster_localizer", 100);
   // 90 particles around (1, 1), 10 heavier ones scattered 5-20 m away
   for (std::size_t i = 0; i < localizer->particles_.size(); ++i) {
     auto & p = localizer->particles_[i];
-    p.pose.setIdentity();
     if (i < 90) {
-      p.pose.setOrigin(tf2::Vector3(1.0 + 0.01 * (i % 5), 1.0 + 0.01 * (i % 7), 0.0));
+      p.pose = easynav::isometry_from_xy_yaw(1.0 + 0.01 * (i % 5), 1.0 + 0.01 * (i % 7), 0.0);
       p.weight = 0.009;
     } else {
-      p.pose.setOrigin(tf2::Vector3(5.0 + 1.5 * (i - 90), -3.0 * (i - 90), 0.0));
+      p.pose = easynav::isometry_from_xy_yaw(5.0 + 1.5 * (i - 90), -3.0 * (i - 90), 0.0);
       p.weight = 0.019;
     }
   }
-  const auto est = localizer->getEstimatedPose().getOrigin();
+  const Eigen::Vector3d est = localizer->getEstimatedPose().translation();
   EXPECT_NEAR(est.x(), 1.02, 0.05);
   EXPECT_NEAR(est.y(), 1.03, 0.05);
 }
 
 TEST_F(AMCLScoresTest, AManyParticlesPlaceWinsOverOneHeavyParticle)
 {
-  auto localizer = make("mode_localizer", 50);
+  auto localizer = make_named("mode_localizer", 50);
   for (std::size_t i = 0; i < localizer->particles_.size(); ++i) {
     auto & p = localizer->particles_[i];
-    p.pose.setIdentity();
-    p.pose.setOrigin(i == 0 ? tf2::Vector3(10.0, 0.0, 0.0) : tf2::Vector3(0.0, 0.0, 0.0));
+    p.pose = easynav::isometry_from_xy_yaw(i == 0 ? 10.0 : 0.0, 0.0, 0.0);
     p.weight = i == 0 ? 0.3 : 0.7 / 49.0;
   }
-  EXPECT_NEAR(localizer->getEstimatedPose().getOrigin().x(), 0.0, 1e-6);
+  EXPECT_NEAR(localizer->getEstimatedPose().translation().x(), 0.0, 1e-6);
 }
 
 TEST_F(AMCLScoresTest, PointsOutOfTheMapAreMisses)
 {
-  auto localizer = make("border_localizer", 10);
+  auto localizer = make_named("border_localizer", 10);
   easynav::NavState nav_state;
   nav_state.set("map.base", walled_map());
   see_the_wall(nav_state);
@@ -368,16 +336,116 @@ TEST_F(AMCLScoresTest, PointsOutOfTheMapAreMisses)
 
 TEST_F(AMCLScoresTest, TheShareOfRandomOnesIsCapped)
 {
-  node_ = std::make_shared<easynav::LocalizerNode>();
-  node_->declare_parameter("capped_localizer.num_particles", 100);
-  node_->declare_parameter("capped_localizer.random_particles_max_fraction", 0.1);
-  auto localizer = std::make_shared<TestAMCLLocalizer>();
-  localizer->initialize(node_, "capped_localizer");
+  auto localizer = make(
+    Parameters()
+    .set("capped_localizer.num_particles", 100)
+    .set("capped_localizer.random_particles_max_fraction", 0.1), "capped_localizer");
   localizer->quality_.add(0.5, 0.8);
   for (int i = 0; i < 50; ++i) {
     localizer->quality_.add(0.0, 0.0);
   }
   EXPECT_EQ(localizer->random_particles_to_inject(), 10u);
+}
+
+TEST_F(AMCLScoresTest, TheHeadingOfTheEstimateIsTheBestParticlesOne)
+{
+  // Headings are not averaged: across +-pi the mean of 3.1 and -3.1 would point backwards
+  auto localizer = make_named("heading_localizer", 10);
+  for (std::size_t i = 0; i < localizer->particles_.size(); ++i) {
+    auto & p = localizer->particles_[i];
+    p.pose = easynav::isometry_from_xy_yaw(1.0, 1.0, i % 2 == 0 ? 3.1 : -3.1);
+    p.weight = i == 3 ? 0.19 : 0.09;
+  }
+  const Eigen::Isometry3d est = localizer->getEstimatedPose();
+  EXPECT_NEAR(localizer_testing::yaw_of(est), -3.1, 1e-12);
+  EXPECT_NEAR(est.translation().x(), 1.0, 1e-12);
+  // The yaw variance of the pose is small: they are 0.083 rad apart, not 6.2
+  for (auto & p : localizer->particles_) {
+    p.weight = 0.1;
+  }
+  EXPECT_LT(localizer->get_pose().pose.covariance[35], 0.01);
+  EXPECT_GE(localizer->get_pose().pose.covariance[35], 0.0);
+}
+
+TEST_F(AMCLScoresTest, AZeroClusterRadiusGivesTheHeaviestParticle)
+{
+  auto localizer = make(
+    Parameters().set("r0.num_particles", 10).set("r0.estimate_cluster_radius", 0.0), "r0");
+  for (std::size_t i = 0; i < localizer->particles_.size(); ++i) {
+    auto & p = localizer->particles_[i];
+    p.pose = easynav::isometry_from_xy_yaw(static_cast<double>(i), 0.0, 0.1 * i);
+    p.weight = i == 6 ? 0.28 : 0.08;
+  }
+  const Eigen::Isometry3d est = localizer->getEstimatedPose();
+  EXPECT_DOUBLE_EQ(est.translation().x(), 6.0);
+  EXPECT_NEAR(localizer_testing::yaw_of(est), 0.6, 1e-12);
+}
+
+TEST_F(AMCLScoresTest, WeightsOfZeroStillGiveAFiniteEstimate)
+{
+  auto localizer = make_named("zero_localizer", 10);
+  for (auto & p : localizer->particles_) {
+    p.pose = easynav::isometry_from_xy_yaw(2.0, -1.0, 0.3);
+    p.weight = 0.0;
+  }
+  const Eigen::Isometry3d est = localizer->getEstimatedPose();
+  EXPECT_TRUE(est.matrix().allFinite());
+  EXPECT_DOUBLE_EQ(est.translation().x(), 2.0);
+  for (const double c : localizer->get_pose().pose.covariance) {
+    EXPECT_TRUE(std::isfinite(c));
+  }
+}
+
+TEST_F(AMCLScoresTest, TheCorrectionWeighsEachParticleByItsHits)
+{
+  auto localizer = make_named("weights_localizer", 4);
+  easynav::NavState nav_state;
+  nav_state.set("map.base", walled_map());
+  see_the_wall(nav_state);
+  auto & ps = localizer->particles_;
+  // On the pose, turned so that it misses, half a meter short, and out of the map
+  ps[0].pose = easynav::isometry_from_xy_yaw(0.0, 0.0, 0.0);
+  ps[1].pose = easynav::isometry_from_xy_yaw(0.0, 0.0, M_PI);
+  ps[2].pose = easynav::isometry_from_xy_yaw(-0.5, 0.0, 0.0);
+  ps[3].pose = easynav::isometry_from_xy_yaw(50.0, 50.0, 0.0);
+  localizer->correct(nav_state);
+  EXPECT_GT(ps[0].hits, 0);
+  EXPECT_EQ(ps[0].hits, ps[0].possible_hits);
+  for (int i = 1; i < 4; ++i) {
+    EXPECT_EQ(ps[i].hits, 0) << i;
+    EXPECT_EQ(ps[i].possible_hits, ps[0].possible_hits) << i;
+    EXPECT_DOUBLE_EQ(ps[i].weight, 0.0) << i;
+  }
+  EXPECT_DOUBLE_EQ(ps[0].weight, 1.0);
+  EXPECT_DOUBLE_EQ(localizer->quality_.match_score(), 1.0);
+  EXPECT_DOUBLE_EQ(localizer->quality_.fast(), 0.25);
+
+  // A particle half a turn round, across the wall, sees it too: the points are rotated
+  ps[1].pose = easynav::isometry_from_xy_yaw(2.02, 0.0, -M_PI);
+  for (auto & p : ps) {
+    p.hits = p.possible_hits = 0;
+  }
+  localizer->correct(nav_state);
+  EXPECT_EQ(ps[1].hits, ps[1].possible_hits);
+  EXPECT_DOUBLE_EQ(ps[0].weight, 0.5);
+  EXPECT_DOUBLE_EQ(ps[1].weight, 0.5);
+}
+
+TEST_F(AMCLScoresTest, TheUpdateTellsTheScoresInTheNavState)
+{
+  auto localizer = make(localizer_testing::exact("scores"), "scores");
+  easynav::NavState nav_state;
+  update(nav_state);
+  EXPECT_FALSE(nav_state.has("localizer.amcl.match_score")) << "no correction yet";
+  ASSERT_TRUE(nav_state.has("robot_pose"));
+  ASSERT_TRUE(nav_state.has("localizer.amcl.covariance_trace"));
+
+  nav_state.set("map.base", walled_map());
+  see_the_wall(nav_state);
+  update(nav_state);
+  ASSERT_TRUE(nav_state.has("localizer.amcl.match_score"));
+  EXPECT_DOUBLE_EQ(nav_state.get<double>("localizer.amcl.match_score"), 1.0);
+  EXPECT_DOUBLE_EQ(nav_state.get<double>("localizer.amcl.quality_ratio"), 1.0);
 }
 
 }  // namespace
