@@ -46,9 +46,9 @@ namespace easynav
  * @brief A plugin-based map manager using the Costmap2D data structure.
  *
  * It keeps a base map (from a file, or from "<node>/<plugin>/incoming_map"), published on
- * "/map" (latched), and in every cycle makes the costmap from it with its filters: on
- * "/global_costmap/costmap_raw" with its exact costs (what the planner reads), and on
- * "/global_costmap/costmap" as an occupancy grid, only while somebody looks.
+ * "map" (latched), and in every cycle makes the costmap from it with its filters: on
+ * "global_costmap/costmap_raw" with its exact costs (what the planner reads), and on
+ * "global_costmap/costmap" as an occupancy grid, only while somebody looks.
  * "<node>/<plugin>/savemap" saves the base map.
  */
 class CostmapMapsManager : public easynav::MapsManagerBase
@@ -154,13 +154,13 @@ private:
   /// Largest map that is published or received (bytes).
   std::size_t map_capacity_ {static_cast<std::size_t>(kDefaultMapCapacity)};
 
-  /// @brief The base map: "/map", latched.
+  /// @brief The base map: "map", latched.
   std::optional<crom::Out<nav_msgs::msg::OccupancyGrid>> base_occ_pub_;
 
-  /// @brief The costmap for people: "/global_costmap/costmap".
+  /// @brief The costmap for people: "global_costmap/costmap".
   std::optional<crom::Out<nav_msgs::msg::OccupancyGrid>> dynamic_occ_pub_;
 
-  /// @brief The costmap with its exact costs: "/global_costmap/costmap_raw".
+  /// @brief The costmap with its exact costs: "global_costmap/costmap_raw".
   std::optional<crom::Out<easynav_interfaces::msg::Costmap>> costmap_pub_;
 
   /**

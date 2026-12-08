@@ -245,11 +245,11 @@ MPCController::on_initialize()
   predicted_pub_.reset();
   reference_pub_.reset();
   obstacles_pub_.reset();
-  plan_.emplace(component.connect<nav_msgs::msg::Path>("/plan"));
-  robot_pose_.emplace(component.connect<nav_msgs::msg::Odometry>("/odometry/filtered"));
+  plan_.emplace(component.connect<nav_msgs::msg::Path>("plan"));
+  robot_pose_.emplace(component.connect<nav_msgs::msg::Odometry>("odometry/filtered"));
   perceptions_.emplace(component);
   navigation_state_.emplace(
-    component.connect<easynav_interfaces::msg::NavigationState>("/navigation_state"));
+    component.connect<easynav_interfaces::msg::NavigationState>("navigation_state"));
   predicted_pub_.emplace(
     component.connect_out<nav_msgs::msg::Path>(topic("predicted"), path_capacity));
   reference_pub_.emplace(

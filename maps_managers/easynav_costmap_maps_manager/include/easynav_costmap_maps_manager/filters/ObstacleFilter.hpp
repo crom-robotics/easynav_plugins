@@ -54,8 +54,8 @@ protected:
 
   /// One warning per second of each thing that may be missing in every cycle.
   crom::Throttle no_perceptions_ {std::chrono::seconds(1)};
-  std::optional<crom::In<nav_msgs::msg::Odometry>> robot_pose_;  ///< "/odometry/filtered".
-  std::optional<PointPerceptionsReader> perceptions_;  ///< "/perceptions/points".
+  std::optional<crom::In<nav_msgs::msg::Odometry>> robot_pose_;  ///< "odometry/filtered".
+  std::optional<PointPerceptionsReader> perceptions_;  ///< "perceptions/points".
 };
 
 }  // namespace easynav

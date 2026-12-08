@@ -81,7 +81,7 @@ geometry_msgs::msg::Twist twist_between(
  * footprint), moves the particles and tells map -> odom. The other update attends the initial
  * poses (topic "initialpose"), weighs the particles against "map.base" with the point
  * perceptions, reseeds them and publishes them ("<node>/<plugin>/particles"). The estimate is
- * published on "<node>/<plugin>/pose", and given as the robot's (on "/odometry/filtered").
+ * published on "<node>/<plugin>/pose", and given as the robot's (on "odometry/filtered").
  */
 class AMCLLocalizer : public LocalizerMethodBase
 {
@@ -236,14 +236,14 @@ protected:
   /// Initial poses: read in the update that is not real-time.
   std::optional<crom::In<geometry_msgs::msg::PoseWithCovarianceStamped>> init_pose_in_;
 
-  /// The map the particles are weighed against: "/map", latched.
+  /// The map the particles are weighed against: "map", latched.
   std::optional<crom::In<nav_msgs::msg::OccupancyGrid>> map_in_;
-  /// How sure it is, for whoever looks: "/diagnostics", from the update that is not real-time.
+  /// How sure it is, for whoever looks: "diagnostics", from the update that is not real-time.
   std::optional<crom::Out<diagnostic_msgs::msg::DiagnosticArray>> diagnostics_;
   void publish_diagnostics(std::int64_t now, const nav_msgs::msg::Odometry & odom);
-  /// What the sensors see, each in its frame: "/perceptions/points".
+  /// What the sensors see, each in its frame: "perceptions/points".
   std::optional<PointPerceptionsReader> perceptions_;
-  /// The last map from "/map" that made sense, as a costmap; none yet at first.
+  /// The last map from "map" that made sense, as a costmap; none yet at first.
   std::optional<Costmap2D> base_map_;
 
   /// @brief The base map, taken again when a new one arrived; nullptr while there is none.

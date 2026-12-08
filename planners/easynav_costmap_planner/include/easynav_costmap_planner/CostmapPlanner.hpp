@@ -76,10 +76,10 @@ protected:
   double heuristic_scale_ {1.0};  ///< Scaling factor applied to the heuristic term in A*.
   bool continuous_replan_ {true};    ///< Wheter replan path at freq time
   nav_msgs::msg::Path current_path_;  ///< Most recently computed path.
-  std::optional<crom::In<nav_msgs::msg::Goals>> goals_;  ///< Where to go: "/goals".
-  /// Where the robot is: "/odometry/filtered".
+  std::optional<crom::In<nav_msgs::msg::Goals>> goals_;  ///< Where to go: "goals".
+  /// Where the robot is: "odometry/filtered".
   std::optional<crom::In<nav_msgs::msg::Odometry>> robot_pose_;
-  /// The costmap, with its exact costs: "/global_costmap/costmap_raw".
+  /// The costmap, with its exact costs: "global_costmap/costmap_raw".
   std::optional<crom::In<easynav_interfaces::msg::Costmap>> costmap_in_;
   /// The last costmap that arrived, if it made sense; and the instant of what it shows.
   std::optional<Costmap2D> costmap_;

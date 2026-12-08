@@ -150,10 +150,10 @@ void CostmapPlanner::on_initialize()
   heuristic_scale_ = parameter("heuristic_scale", 1.0);
   continuous_replan_ = parameter("continuous_replan", true);
 
-  goals_.emplace(get_component().connect<nav_msgs::msg::Goals>("/goals"));
-  robot_pose_.emplace(get_component().connect<nav_msgs::msg::Odometry>("/odometry/filtered"));
+  goals_.emplace(get_component().connect<nav_msgs::msg::Goals>("goals"));
+  robot_pose_.emplace(get_component().connect<nav_msgs::msg::Odometry>("odometry/filtered"));
   costmap_in_.emplace(
-    get_component().connect<easynav_interfaces::msg::Costmap>("/global_costmap/costmap_raw"));
+    get_component().connect<easynav_interfaces::msg::Costmap>("global_costmap/costmap_raw"));
   costmap_.reset();
   costmap_time_ = 0;
 }

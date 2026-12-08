@@ -136,14 +136,14 @@ CostmapMapsManager::on_initialize()
   crom::Options base_options = crom::Options::with_capacity(map_capacity_);
   base_options.depth = 1;
   base_options.transient_local = true;
-  base_occ_pub_.emplace(component.connect_out<nav_msgs::msg::OccupancyGrid>("/map", base_options));
+  base_occ_pub_.emplace(component.connect_out<nav_msgs::msg::OccupancyGrid>("map", base_options));
 
   dynamic_occ_pub_.emplace(
     component.connect_out<nav_msgs::msg::OccupancyGrid>(
-      "/global_costmap/costmap", crom::Options::with_capacity(map_capacity_)));
+      "global_costmap/costmap", crom::Options::with_capacity(map_capacity_)));
   costmap_pub_.emplace(
     component.connect_out<easynav_interfaces::msg::Costmap>(
-      "/global_costmap/costmap_raw", crom::Options::with_capacity(map_capacity_)));
+      "global_costmap/costmap_raw", crom::Options::with_capacity(map_capacity_)));
 
   const auto tf_info = get_tf_info();
 

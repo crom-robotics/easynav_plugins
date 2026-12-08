@@ -43,7 +43,7 @@ ObstacleFilter::on_initialize()
 {
   min_height_ = parameter("min_height", min_height_);
   update_distance_ = parameter("update_distance", update_distance_);
-  robot_pose_.emplace(get_component().connect<nav_msgs::msg::Odometry>("/odometry/filtered"));
+  robot_pose_.emplace(get_component().connect<nav_msgs::msg::Odometry>("odometry/filtered"));
   perceptions_.emplace(get_component());
 
   for (const auto & [name, value] : {std::pair{"min_height", min_height_},

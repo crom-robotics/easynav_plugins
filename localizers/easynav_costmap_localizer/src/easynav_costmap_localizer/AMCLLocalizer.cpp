@@ -353,10 +353,10 @@ AMCLLocalizer::on_initialize()
   // The map, also when it was published before this localizer existed.
   crom::Options map_options;
   map_options.transient_local = true;
-  map_in_.emplace(get_component().connect<nav_msgs::msg::OccupancyGrid>("/map", map_options));
+  map_in_.emplace(get_component().connect<nav_msgs::msg::OccupancyGrid>("map", map_options));
   perceptions_.emplace(get_component());
   diagnostics_.emplace(
-    get_component().connect_out<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics"));
+    get_component().connect_out<diagnostic_msgs::msg::DiagnosticArray>("diagnostics"));
   base_map_.reset();
 
   init_pose_in_.emplace(
