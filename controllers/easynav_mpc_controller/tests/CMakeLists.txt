@@ -1,15 +1,8 @@
 find_package(easynav_controller REQUIRED)
 find_package(ament_cmake_gtest REQUIRED)
-find_package(rclcpp REQUIRED)
-find_package(rclcpp_lifecycle REQUIRED)
 
 ament_add_gtest(mpc_controller_reconfigure_tests mpc_controller_reconfigure_tests.cpp)
-
-target_link_libraries(mpc_controller_reconfigure_tests
-  ${PROJECT_NAME}
-  rclcpp::rclcpp
-  rclcpp_lifecycle::rclcpp_lifecycle
-)
+target_link_libraries(mpc_controller_reconfigure_tests ${PROJECT_NAME})
 
 ament_add_gtest(mpc_controller_robot_limits_tests mpc_controller_robot_limits_tests.cpp)
 target_link_libraries(mpc_controller_robot_limits_tests
@@ -24,6 +17,9 @@ target_compile_definitions(mpc_controller_legacy_params_file_tests
 
 ament_add_gtest(mpc_controller_params_tests mpc_controller_params_tests.cpp)
 target_link_libraries(mpc_controller_params_tests ${PROJECT_NAME})
+
+ament_add_gtest(mpc_controller_update_tests mpc_controller_update_tests.cpp)
+target_link_libraries(mpc_controller_update_tests ${PROJECT_NAME})
 
 ament_add_gtest(mpc_core_tests mpc_core_tests.cpp)
 target_link_libraries(mpc_core_tests ${PROJECT_NAME})

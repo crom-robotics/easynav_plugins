@@ -13,33 +13,41 @@
 // limitations under the License.
 
 /// \file
-/// \brief Regression test: a plugin must tolerate initialize() being
-/// called twice on the same node (as happens across a cleanup/reconfigure
-/// cycle) without throwing.
+/// \brief A plugin is initialized again on the same node at every cleanup and reconfigure.
 
-#include <vector>
+#include <memory>
 #include <string>
-#include "easynav_mpc_controller/MPCController.hpp"
-
-#include "rclcpp/rclcpp.hpp"
-#include "rclcpp_lifecycle/lifecycle_node.hpp"
 
 #include "gtest/gtest.h"
+
+#include "nav_msgs/msg/path.hpp"
+
+#include "easynav_common/testing/Domain.hpp"
+#include "easynav_mpc_controller/MPCController.hpp"
+
+using easynav::testing::Parameters;
+
+namespace
+{
+
+class TestMpc : public easynav::MPCController
+{
+public:
+  int horizon() const {return optimizer_.params().horizon_steps;}
+  std::string predicted_topic() const {return predicted_pub_->topic();}
+};
+
+}  // namespace
 
 class MPCControllerReconfigureTest : public ::testing::Test
 {
 protected:
-  void SetUp() override
-  {
-    if (!rclcpp::ok()) {
-      rclcpp::init(0, nullptr);
-    }
-  }
+  easynav::testing::Domain domain_;
 };
 
 TEST_F(MPCControllerReconfigureTest, InitializeTwiceOnSameNodeDoesNotThrow)
 {
-  auto node = rclcpp_lifecycle::LifecycleNode::make_shared("mpc_controller_reconfigure_test");
+  crom::Component node("mpc_controller_reconfigure_test", "/", Parameters().arguments());
 
   auto plugin1 = std::make_shared<easynav::MPCController>();
   ASSERT_NO_THROW(plugin1->initialize(node, "test_controller"));
@@ -48,35 +56,47 @@ TEST_F(MPCControllerReconfigureTest, InitializeTwiceOnSameNodeDoesNotThrow)
   ASSERT_NO_THROW(plugin2->initialize(node, "test_controller"));
 }
 
-TEST_F(MPCControllerReconfigureTest, InitializeWhenAnotherPluginLeftSomeOfItsParameters)
+TEST_F(MPCControllerReconfigureTest, InitializeAgainAfterTheFirstOneIsGone)
 {
-  // A plugin of another type under the same name may have left any subset of them declared.
-  std::vector<std::string> names;
-  std::vector<rclcpp::ParameterValue> values;
-  {
-    auto node = rclcpp_lifecycle::LifecycleNode::make_shared("mpc_controller_reconfigure_test");
-
+  crom::Component node("mpc_controller_reconfigure_test", "/", Parameters().arguments());
+  for (int round = 0; round < 3; ++round) {
     auto plugin = std::make_shared<easynav::MPCController>();
-    plugin->initialize(node, "test_controller");
-    for (const auto & n : node->list_parameters({"test_controller"}, 10).names) {
-      try {
-        values.push_back(node->get_parameter(n).get_parameter_value());
-        names.push_back(n);
-      } catch (const rclcpp::exceptions::ParameterUninitializedException &) {
-        // Declared by type only, without a value: nothing another plugin could have left.
-      }
-    }
+    ASSERT_NO_THROW(plugin->initialize(node, "test_controller")) << "round " << round;
   }
-  ASSERT_FALSE(names.empty());
+}
 
-  for (std::size_t i = 0; i < names.size(); ++i) {
-    auto node = rclcpp_lifecycle::LifecycleNode::make_shared("mpc_controller_reconfigure_test");
-
-    node->declare_parameter(names[i], values[i]);
-    auto plugin = std::make_shared<easynav::MPCController>();
-    ASSERT_NO_THROW(plugin->initialize(node, "test_controller")) << "left declared: " << names[i];
-    for (const auto & n : names) {
-      EXPECT_TRUE(node->has_parameter(n)) << "left declared: " << names[i] << ", missing: " << n;
-    }
+TEST_F(MPCControllerReconfigureTest, TheSamePluginInitializedAgainStartsOver)
+{
+  crom::Component node(
+    "mpc_controller_reconfigure_test", "/",
+    Parameters().set("test_controller.horizon_steps", 12).arguments());
+  TestMpc plugin;
+  for (int round = 0; round < 3; ++round) {
+    ASSERT_NO_THROW(plugin.initialize(node, "test_controller")) << "round " << round;
+    EXPECT_EQ(plugin.horizon(), 12);
+    EXPECT_EQ(plugin.last_result().variables, 0);
   }
+  // Its outputs are still there, and read
+  auto reader = node.connect<nav_msgs::msg::Path>(plugin.predicted_topic());
+  EXPECT_EQ(reader.writers(), 1u);
+}
+
+TEST_F(MPCControllerReconfigureTest, AParameterOfAnotherKindUnderItsNameIsRefused)
+{
+  // Whatever was left declared with another type is not silently taken for its own.
+  crom::Component node("mpc_controller_reconfigure_test", "/", Parameters().arguments());
+  (void)node.param("test_controller.dt", std::string("fast"));
+  easynav::MPCController plugin;
+  EXPECT_THROW(plugin.initialize(node, "test_controller"), crom::Error);
+}
+
+TEST_F(MPCControllerReconfigureTest, ParametersLeftByAnotherPluginOfTheSameKindAreItsOwn)
+{
+  // Another plugin under the same name left one of them declared, with another value.
+  crom::Component node("mpc_controller_reconfigure_test", "/", Parameters().arguments());
+  (void)node.param("test_controller.horizon_steps", 33);
+  (void)node.param("test_controller.dt", 0.05);
+  TestMpc plugin;
+  ASSERT_NO_THROW(plugin.initialize(node, "test_controller"));
+  EXPECT_EQ(plugin.horizon(), 33);
 }

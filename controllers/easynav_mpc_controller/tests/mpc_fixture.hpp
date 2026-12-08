@@ -1,0 +1,122 @@
+// Copyright 2026 Intelligent Robotics Lab
+//
+// This file is part of the project Easy Navigation (EasyNav in short)
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+/// \file
+/// \brief What the tests of the MPC controller share: a controller that shows its inside, an
+/// owner of the robot limits, and the inputs of a cycle.
+
+#ifndef CONTROLLERS__EASYNAV_MPC_CONTROLLER__TESTS__MPC_FIXTURE_HPP_
+#define CONTROLLERS__EASYNAV_MPC_CONTROLLER__TESTS__MPC_FIXTURE_HPP_
+
+#include <cmath>
+#include <set>
+#include <string>
+
+#include "crom/crom.hpp"
+#include "geometry_msgs/msg/twist_stamped.hpp"
+#include "nav_msgs/msg/odometry.hpp"
+#include "nav_msgs/msg/path.hpp"
+
+#include "easynav_common/TFInfo.hpp"
+#include "easynav_common/testing/Domain.hpp"
+#include "easynav_common/types/NavState.hpp"
+#include "easynav_core/RobotLimits.hpp"
+#include "easynav_mpc_controller/MPCController.hpp"
+
+namespace mpc_test
+{
+
+class TestMpc : public easynav::MPCController
+{
+public:
+  double xy_tolerance() const {return xy_goal_tolerance_;}
+  double yaw_tolerance() const {return yaw_goal_tolerance_;}
+  double min_height() const {return min_height_;}
+  int horizon() const {return optimizer_.params().horizon_steps;}
+  easynav::mpc::MotionModel model() const {return model_;}
+  const easynav::RobotLimits & limits() const {return limits_;}
+  double path_smoothing() const {return reference_.path_smoothing;}
+  std::size_t obstacles() const {return obstacles_.size();}
+  const crom::Out<nav_msgs::msg::Path> & predicted() const {return *predicted_pub_;}
+  const crom::Out<nav_msgs::msg::Path> & reference() const {return *reference_pub_;}
+  const crom::Out<sensor_msgs::msg::PointCloud2> & obstacles_out() const {return *obstacles_pub_;}
+
+  /// One update, in a real-time cycle of its component.
+  void update(easynav::NavState & nav_state)
+  {
+    easynav::testing::in_rt_cycles(
+      get_component(), [&](crom::Cycle & cycle) {
+        stamp_ = cycle.now_ns();
+        internal_update_rt(cycle, nav_state);
+      });
+  }
+
+  /// The time of the cycle of the last update() (ns).
+  std::int64_t stamp() const {return stamp_;}
+
+private:
+  std::int64_t stamp_ {0};
+};
+
+/// The owner of the robot limits: what the controller node is for its plugins.
+class LimitsOwner : public easynav::RobotLimitsProvider
+{
+public:
+  easynav::RobotLimits get_robot_limits() const override {return limits;}
+  bool is_robot_limit_configured(const std::string & field) const override
+  {
+    return configured.count(field) > 0;
+  }
+  void set_robot_limits(const easynav::RobotLimits & value) override {limits = value;}
+
+  easynav::RobotLimits limits;
+  std::set<std::string> configured;
+};
+
+/// A path along x from the origin, a pose every 0.1 m.
+inline nav_msgs::msg::Path straight_path(double length)
+{
+  nav_msgs::msg::Path path;
+  path.header.frame_id = easynav::get_tf_info().map_frame;
+  const int n = static_cast<int>(std::lround(length / 0.1));
+  for (int i = 0; i <= n; ++i) {
+    geometry_msgs::msg::PoseStamped pose;
+    pose.header.frame_id = path.header.frame_id;
+    pose.pose.position.x = 0.1 * i;
+    pose.pose.orientation.w = 1.0;
+    path.poses.push_back(pose);
+  }
+  return path;
+}
+
+inline nav_msgs::msg::Odometry robot_at(double x, double y, double yaw)
+{
+  nav_msgs::msg::Odometry odom;
+  odom.header.frame_id = easynav::get_tf_info().map_frame;
+  odom.pose.pose.position.x = x;
+  odom.pose.pose.position.y = y;
+  odom.pose.pose.orientation.z = std::sin(yaw / 2.0);
+  odom.pose.pose.orientation.w = std::cos(yaw / 2.0);
+  return odom;
+}
+
+inline geometry_msgs::msg::Twist command(const easynav::NavState & nav_state)
+{
+  return nav_state.get<geometry_msgs::msg::TwistStamped>("cmd_vel").twist;
+}
+
+}  // namespace mpc_test
+
+#endif  // CONTROLLERS__EASYNAV_MPC_CONTROLLER__TESTS__MPC_FIXTURE_HPP_

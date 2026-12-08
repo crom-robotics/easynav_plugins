@@ -30,20 +30,16 @@ using Eigen::Vector3d;
 namespace
 {
 
-std::vector<rclcpp::Parameter> limits(
-  double v, double w, double acc, double decel, std::vector<rclcpp::Parameter> extra = {})
+easynav::testing::Parameters limits(double v, double w, double acc, double decel)
 {
-  std::vector<rclcpp::Parameter> p {
-    {"robot_limits.max_linear_vel", v},
-    {"robot_limits.min_linear_vel", 0.0},
-    {"robot_limits.max_angular_vel", w},
-    {"robot_limits.max_linear_acc", acc},
-    {"robot_limits.max_linear_decel", decel},
-    {"robot_limits.max_angular_acc", 3.0},
-    {"robot_limits.max_angular_decel", 6.0},
-  };
-  p.insert(p.end(), extra.begin(), extra.end());
-  return p;
+  return easynav::testing::Parameters()
+         .set("robot_limits.max_linear_vel", v)
+         .set("robot_limits.min_linear_vel", 0.0)
+         .set("robot_limits.max_angular_vel", w)
+         .set("robot_limits.max_linear_acc", acc)
+         .set("robot_limits.max_linear_decel", decel)
+         .set("robot_limits.max_angular_acc", 3.0)
+         .set("robot_limits.max_angular_decel", 6.0);
 }
 
 // 33 ms: a 30 Hz control cycle
@@ -64,8 +60,9 @@ void print(const std::string & name, const mpc_sim::Result & r)
 class MpcScenarios : public ::testing::Test
 {
 protected:
-  static void SetUpTestSuite() {rclcpp::init(0, nullptr);}
-  static void TearDownTestSuite() {rclcpp::shutdown();}
+  void SetUp() override {easynav::set_tf_info(easynav::TFInfo());}
+
+  easynav::testing::Domain domain_;
 };
 
 TEST_F(MpcScenarios, DiffStraight)
@@ -126,7 +123,7 @@ TEST_F(MpcScenarios, DiffWithActuatorLag)
   mpc_sim::Scenario sc;
   sc.path = {{0, 0, 0}, {5, 0, 0}, {5, 5, 0}};
   sc.lag = 0.3;
-  sc.params = limits(1.0, 1.5, 0.8, 1.5, {{"mpc.time_constant", 0.3}});
+  sc.params = limits(1.0, 1.5, 0.8, 1.5).set("mpc.time_constant", 0.3);
   const auto r = mpc_sim::run(sc);
   print("diff lag", r);
   EXPECT_TRUE(r.reached);
@@ -138,10 +135,9 @@ TEST_F(MpcScenarios, OmniFollowsAPathToItsSide)
   mpc_sim::Scenario sc;
   sc.model = "omni";
   sc.path = {{0, 0, 0}, {0, 3, 0}, {3, 3, 0}};
-  sc.params = limits(
-    1.0, 1.5, 0.8, 1.5,
-    {{"robot_limits.max_lateral_vel", 0.8}, {"robot_limits.max_lateral_acc", 0.8},
-      {"robot_limits.max_lateral_decel", 1.5}});
+  sc.params = limits(1.0, 1.5, 0.8, 1.5)
+    .set("robot_limits.max_lateral_vel", 0.8).set("robot_limits.max_lateral_acc", 0.8)
+    .set("robot_limits.max_lateral_decel", 1.5);
   const auto r = mpc_sim::run(sc);
   print("omni", r);
   EXPECT_TRUE(r.reached);
@@ -164,9 +160,8 @@ TEST_F(MpcScenarios, AckermannCurveAtSpeedWithinItsSteering)
   sc.geometry = {3.83, 1.0, 1.5, {{3.69, 1.0}, {-0.93, 1.0}, {-0.93, -1.0}, {3.69, -1.0}}};
   sc.goal_tolerance = 1.0;
   sc.timeout = 60.0;
-  sc.params = limits(
-    6.0, 1.0, 2.0, 4.0,
-    {{"robot_limits.min_turning_radius", 4.5}, {"mpc.horizon_steps", 30}});
+  sc.params = limits(6.0, 1.0, 2.0, 4.0)
+    .set("robot_limits.min_turning_radius", 4.5).set("mpc.horizon_steps", 30);
   const auto r = mpc_sim::run(sc);
   print("ackermann curve", r);
   EXPECT_TRUE(r.reached);
@@ -186,9 +181,8 @@ TEST_F(MpcScenarios, AckermannSharpCornerStaysCloseWithinItsSteering)
   sc.geometry = {3.83, 1.0, 1.5, {{3.69, 1.0}, {-0.93, 1.0}, {-0.93, -1.0}, {3.69, -1.0}}};
   sc.goal_tolerance = 1.0;
   sc.timeout = 60.0;
-  sc.params = limits(
-    6.0, 1.0, 2.0, 4.0,
-    {{"robot_limits.min_turning_radius", 4.5}, {"mpc.horizon_steps", 30}});
+  sc.params = limits(6.0, 1.0, 2.0, 4.0)
+    .set("robot_limits.min_turning_radius", 4.5).set("mpc.horizon_steps", 30);
   const auto r = mpc_sim::run(sc);
   print("ackermann corner", r);
   EXPECT_TRUE(r.reached);
@@ -203,10 +197,9 @@ TEST_F(MpcScenarios, AerialClimbsAndTurns)
   sc.start = {0, 0, 2};
   sc.path = {{0, 0, 2}, {10, 0, 6}, {10, 10, 6}};
   sc.geometry = {0.5, 0.5, 0.3};
-  sc.params = limits(
-    3.0, 1.5, 1.5, 2.5,
-    {{"robot_limits.max_lateral_vel", 3.0}, {"robot_limits.max_vertical_vel", 1.0},
-      {"robot_limits.max_vertical_acc", 1.0}, {"robot_limits.max_vertical_decel", 1.5}});
+  sc.params = limits(3.0, 1.5, 1.5, 2.5)
+    .set("robot_limits.max_lateral_vel", 3.0).set("robot_limits.max_vertical_vel", 1.0)
+    .set("robot_limits.max_vertical_acc", 1.0).set("robot_limits.max_vertical_decel", 1.5);
   const auto r = mpc_sim::run(sc);
   print("aerial", r);
   EXPECT_TRUE(r.reached);
@@ -260,10 +253,9 @@ TEST_F(MpcScenarios, ItsOwnBodySeenByItsSensorsIsNotAnObstacle)
   air.path = {{0, 0, 5}, {6, 0, 7}};
   air.geometry = {0.5, 0.5, 0.3};
   air.body_points = {{0.45, 0.0, 0.05}, {0.0, -0.44, -0.05}};
-  air.params = limits(
-    2.0, 1.5, 1.5, 2.5,
-    {{"robot_limits.max_lateral_vel", 2.0}, {"robot_limits.max_vertical_vel", 1.0},
-      {"robot_limits.max_vertical_acc", 1.0}, {"robot_limits.max_vertical_decel", 1.5}});
+  air.params = limits(2.0, 1.5, 1.5, 2.5)
+    .set("robot_limits.max_lateral_vel", 2.0).set("robot_limits.max_vertical_vel", 1.0)
+    .set("robot_limits.max_vertical_acc", 1.0).set("robot_limits.max_vertical_decel", 1.5);
   const auto a = mpc_sim::run(air);
   print("own body (aerial)", a);
   EXPECT_TRUE(a.reached);

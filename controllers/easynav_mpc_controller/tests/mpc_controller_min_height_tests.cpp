@@ -1,5 +1,6 @@
 // Copyright 2026 Intelligent Robotics Lab
 //
+// This file is part of the project Easy Navigation (EasyNav in short)
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -13,139 +14,93 @@
 // limitations under the License.
 
 /// \file
-/// \brief MPCController "min_height": points below it are floor hits, not obstacles.
+/// \brief The obstacles the MPC takes into account, by their height: what it publishes on
+/// <node>/mpc/obstacles.
 
-#include <chrono>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <set>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "gtest/gtest.h"
 
-#include "nav_msgs/msg/odometry.hpp"
-#include "nav_msgs/msg/path.hpp"
-#include "rclcpp/rclcpp.hpp"
-#include "rclcpp_lifecycle/lifecycle_node.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
-#include "sensor_msgs/point_cloud2_iterator.hpp"
-#include "geometry_msgs/msg/transform_stamped.hpp"
 
-#include "easynav_common/RTTFBuffer.hpp"
-#include "easynav_common/types/NavState.hpp"
-#include "easynav_mpc_controller/MPCController.hpp"
+#include "easynav_common/testing/Domain.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
 
-using namespace std::chrono_literals;
+#include "mpc_fixture.hpp"
 
-namespace
-{
-
-class TestMpc : public easynav::MPCController
-{
-public:
-  double min_height() const {return min_height_;}
-};
-
-}  // namespace
+using easynav::testing::Parameters;
+using mpc_test::TestMpc;
 
 class MpcMinHeightTest : public ::testing::Test
 {
 protected:
-  void SetUp() override
-  {
-    if (!rclcpp::ok()) {
-      rclcpp::init(0, nullptr);
-    }
-  }
+  void SetUp() override {easynav::set_tf_info(easynav::TFInfo());}
 
   // Runs one MPC cycle with three obstacle points, at heights 0.05, 0.08 and 0.20 m and
   // x = -0.5, -1.0, -1.5 (inside the MPC's detection box), and returns the x of the points
   // published on <node>/mpc/obstacles (the obstacles the MPC takes into account).
-  static std::set<double> detected(double min_height_param, double * min_height = nullptr)
+  std::set<double> detected(double min_height_param, double * min_height = nullptr)
   {
-    static int count = 0;
-    const std::string suffix = std::to_string(count++);
-    auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("controller_node_" + suffix);
+    Parameters parameters;
     if (min_height_param >= 0.0) {
-      node->declare_parameter("mpc.min_height", min_height_param);
+      parameters.set("mpc.min_height", min_height_param);
     }
+    crom::Component node("controller_node", "/", parameters.arguments());
     TestMpc mpc;
     mpc.initialize(node, "mpc");
     if (min_height) {
       *min_height = mpc.min_height();
     }
-    node->configure();
-    node->activate();
 
-    // The robot at the map's origin: points are filtered by height in its frame
-    geometry_msgs::msg::TransformStamped tf;
-    tf.header.frame_id = easynav::RTTFBuffer::getInstance()->get_tf_info().map_frame;
-    tf.child_frame_id = easynav::RTTFBuffer::getInstance()->get_tf_info().robot_frame;
-    tf.transform.rotation.w = 1.0;
-    easynav::RTTFBuffer::getInstance()->setTransform(tf, "mpc_min_height_test", true);
+    crom::Component viewer("viewer", "/", Parameters().arguments());
+    auto cloud_in = viewer.connect<sensor_msgs::msg::PointCloud2>(
+      "/controller_node/mpc/obstacles");
+    EXPECT_EQ(mpc.obstacles_out().readers(), 1u);
 
-    const std::string topic = "/controller_node_" + suffix + "/mpc/obstacles";
-    std::set<double> xs;
-    bool received = false;
-    auto listener = rclcpp::Node::make_shared("detection_listener_" + suffix);
-    auto sub = listener->create_subscription<sensor_msgs::msg::PointCloud2>(
-      topic, 10, [&](sensor_msgs::msg::PointCloud2::SharedPtr cloud) {
-        if (cloud->width * cloud->height > 0) {
-          for (sensor_msgs::PointCloud2ConstIterator<float> it(*cloud, "x"); it != it.end(); ++it) {
-            xs.insert(std::round(*it * 10.0) / 10.0);
-          }
-        }
-        received = true;
-      });
-
+    const auto tf_info = easynav::get_tf_info();
     easynav::NavState nav_state;
-    const auto & map_frame = easynav::RTTFBuffer::getInstance()->get_tf_info().map_frame;
-    nav_msgs::msg::Path path;
-    path.header.frame_id = map_frame;
-    for (int i = 0; i <= 20; ++i) {
-      geometry_msgs::msg::PoseStamped pose;
-      pose.header.frame_id = map_frame;
-      pose.pose.position.x = 0.1 * i;
-      pose.pose.orientation.w = 1.0;
-      path.poses.push_back(pose);
-    }
-    nav_state.set("path", path);
-    nav_msgs::msg::Odometry robot_pose;
-    robot_pose.header.frame_id = map_frame;
-    robot_pose.pose.pose.orientation.w = 1.0;
-    nav_state.set("robot_pose", robot_pose);
+    nav_state.set("path", mpc_test::straight_path(2.0));
+    nav_state.set("robot_pose", mpc_test::robot_at(0.0, 0.0, 0.0));
 
     easynav::PointPerception perception;
-    perception.frame_id = map_frame;
-    perception.stamp = node->now();
+    perception.frame_id = tf_info.map_frame;
+    perception.stamp = node.now_ns();
     perception.valid = true;
     perception.data.push_back(pcl::PointXYZ(-0.5f, 0.0f, 0.05f));
     perception.data.push_back(pcl::PointXYZ(-1.0f, 0.0f, 0.08f));
     perception.data.push_back(pcl::PointXYZ(-1.5f, 0.0f, 0.20f));
     nav_state.set("scan", perception);
 
-    rclcpp::executors::SingleThreadedExecutor executor;
-    executor.add_node(listener);
-    // Discovery: wait until the listener is matched with the detection publisher
-    const auto deadline = std::chrono::steady_clock::now() + 5s;
-    while (listener->count_publishers(topic) == 0 &&
-      std::chrono::steady_clock::now() < deadline)
-    {
-      executor.spin_some();
-      std::this_thread::sleep_for(10ms);
+    // The robot at the map's origin: points are filtered by height in its frame
+    mpc.get_rt_tf().set_static(
+      tf_info.map_frame, tf_info.robot_frame, crom::Transform::from_translation(0.0, 0.0, 0.0));
+    mpc.update(nav_state);
+
+    std::set<double> xs;
+    const auto * cloud = cloud_in.get();
+    EXPECT_NE(cloud, nullptr) << "no obstacles message";
+    if (cloud == nullptr) {
+      return xs;
     }
-    mpc.update_rt(nav_state);
-    const auto spin_deadline = std::chrono::steady_clock::now() + 3s;
-    while (!received && std::chrono::steady_clock::now() < spin_deadline) {
-      executor.spin_some();
-      std::this_thread::sleep_for(10ms);
+    EXPECT_EQ(cloud->header.frame_id, tf_info.map_frame);
+    EXPECT_EQ(easynav::to_ns(cloud->header.stamp), mpc.stamp()) << "the time of its cycle";
+    EXPECT_EQ(cloud->data.size(), static_cast<std::size_t>(cloud->width) * cloud->point_step);
+    EXPECT_EQ(mpc.obstacles(), static_cast<std::size_t>(cloud->width) * cloud->height) <<
+      "what it publishes is what it avoids";
+    for (std::size_t i = 0; i < static_cast<std::size_t>(cloud->width) * cloud->height; ++i) {
+      float x = 0.0f;
+      std::memcpy(&x, cloud->data.data() + i * cloud->point_step, sizeof(float));
+      xs.insert(std::round(x * 10.0) / 10.0);
     }
-    EXPECT_TRUE(received) << "no " << topic << " message";
     return xs;
   }
+
+  easynav::testing::Domain domain_;
 };
 
 TEST_F(MpcMinHeightTest, DefaultIgnoresPointsBelowTenCentimeters)
@@ -165,4 +120,9 @@ TEST_F(MpcMinHeightTest, LowerMinHeightKeepsALowLaser)
 TEST_F(MpcMinHeightTest, HigherMinHeightIgnoresMore)
 {
   EXPECT_EQ(detected(0.3), (std::set<double>{}));
+}
+
+TEST_F(MpcMinHeightTest, ZeroKeepsEverythingAboveTheFloor)
+{
+  EXPECT_EQ(detected(0.0), (std::set<double>{-0.5, -1.0, -1.5}));
 }

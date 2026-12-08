@@ -11,15 +11,12 @@ find_package(easynav_core REQUIRED)
 find_package(easynav_system REQUIRED)
 find_package(easynav_sensors REQUIRED)
 find_package(pluginlib REQUIRED)
-find_package(rclcpp REQUIRED)
-find_package(tf2 REQUIRED)
-find_package(geometry_msgs REQUIRED)
-find_package(tf2_ros REQUIRED)
-find_package(nav_msgs REQUIRED)
-find_package(sensor_msgs REQUIRED)
-find_package(pcl_conversions REQUIRED)
+find_package(crom_cpp REQUIRED)
+find_package(crom_geometry_msgs REQUIRED)
+find_package(crom_nav_msgs REQUIRED)
+find_package(crom_sensor_msgs REQUIRED)
 find_package(Eigen3 REQUIRED NO_MODULE)
-find_package(PCL REQUIRED COMPONENTS common io)
+find_package(PCL REQUIRED COMPONENTS common)
 
 # OSQP: 0.6 (Humble, Jazzy, Kilted) or 1.0 (Lyrical, Rolling), both handled in QPSolver.cpp
 find_package(osqp_vendor REQUIRED)
@@ -41,25 +38,19 @@ add_library(${PROJECT_NAME} SHARED
 target_include_directories(${PROJECT_NAME} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include/${PROJECT_NAME}>
-  ${PCL_INCLUDE_DIRS}
 )
-# pcl_conversions exports a CMake target only since 2.8 (Kilted); older ones, variables
-target_include_directories(${PROJECT_NAME} SYSTEM PUBLIC ${pcl_conversions_INCLUDE_DIRS})
+target_include_directories(${PROJECT_NAME} SYSTEM PUBLIC ${PCL_INCLUDE_DIRS})
 target_link_libraries(${PROJECT_NAME} PUBLIC
   easynav_common::easynav_common
   easynav_core::easynav_core
   easynav_system::easynav_system
   easynav_sensors::easynav_sensors
-  rclcpp::rclcpp
-  tf2::tf2
-  tf2_ros::tf2_ros
   pluginlib::pluginlib
+  crom_cpp::crom_cpp
+  crom::geometry_msgs
+  crom::nav_msgs
+  crom::sensor_msgs
   Eigen3::Eigen
-  ${geometry_msgs_TARGETS}
-  ${nav_msgs_TARGETS}
-  ${sensor_msgs_TARGETS}
-  ${pcl_conversions_TARGETS}
-  ${pcl_conversions_LIBRARIES}
   ${PCL_LIBRARIES}
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE osqp::osqp)
@@ -102,13 +93,10 @@ ament_export_dependencies(
   easynav_system
   easynav_sensors
   pluginlib
-  rclcpp
-  tf2
-  tf2_ros
-  geometry_msgs
-  nav_msgs
-  sensor_msgs
-  pcl_conversions
+  crom_cpp
+  crom_geometry_msgs
+  crom_nav_msgs
+  crom_sensor_msgs
   Eigen3
   PCL
   osqp_vendor

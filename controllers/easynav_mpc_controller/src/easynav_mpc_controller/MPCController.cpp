@@ -19,15 +19,18 @@
 #include "easynav_mpc_controller/MPCController.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "nav_msgs/msg/odometry.hpp"
-#include "pcl_conversions/pcl_conversions.h"
 
-#include "easynav_common/Parameters.hpp"
-#include "easynav_common/RTTFBuffer.hpp"
+#include "easynav_common/TFInfo.hpp"
+#include "easynav_common/Time.hpp"
+#include "easynav_common/Transforms.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
 #include "easynav_system/GoalManager.hpp"
 
@@ -36,6 +39,14 @@ namespace easynav
 
 namespace
 {
+
+// This plugin's deprecated names of the robot limits.
+const LegacyRobotLimitNames kLegacyLimits {
+  "max_linear_velocity", "", "max_angular_velocity", "", "", "", ""};
+
+// Bytes of a pose of a published path, with room for a long frame name.
+constexpr std::size_t kPoseBytes = 192;
+constexpr std::int64_t kMaxObstaclesCapacity = 1024 * 1024 * 1024;
 
 const char * status_name(mpc::QPStatus status)
 {
@@ -47,9 +58,16 @@ const char * status_name(mpc::QPStatus status)
   }
 }
 
-double yaw_of(const geometry_msgs::msg::Quaternion & q)
+bool same_limits(const RobotLimits & a, const RobotLimits & b)
 {
-  return std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+  return a.max_linear_vel == b.max_linear_vel && a.min_linear_vel == b.min_linear_vel &&
+         a.max_angular_vel == b.max_angular_vel && a.max_linear_acc == b.max_linear_acc &&
+         a.max_linear_decel == b.max_linear_decel && a.max_angular_acc == b.max_angular_acc &&
+         a.max_angular_decel == b.max_angular_decel && a.max_lateral_vel == b.max_lateral_vel &&
+         a.max_lateral_acc == b.max_lateral_acc && a.max_lateral_decel == b.max_lateral_decel &&
+         a.max_vertical_vel == b.max_vertical_vel && a.max_vertical_acc == b.max_vertical_acc &&
+         a.max_vertical_decel == b.max_vertical_decel &&
+         a.min_turning_radius == b.min_turning_radius;
 }
 
 }  // namespace
@@ -57,16 +75,22 @@ double yaw_of(const geometry_msgs::msg::Quaternion & q)
 void
 MPCController::on_initialize()
 {
-  auto node = get_node();
   const auto & plugin_name = get_plugin_name();
-  const auto & overrides = node->get_node_parameters_interface()->get_parameter_overrides();
-  auto param = [&](const std::string & name, auto & value) {
-      using T = std::decay_t<decltype(value)>;
-      easynav::declare_parameter_if_absent<T>(*node, plugin_name + "." + name, value);
-      node->get_parameter<T>(plugin_name + "." + name, value);
+  auto & component = get_component();
+  auto param = [this](const std::string & name, auto & value) {
+      value = parameter(name, value);
+    };
+  auto int_param = [&](const std::string & name, int & value) {
+      const std::int64_t read = parameter(name, value);
+      if (read < std::numeric_limits<int>::min() || read > std::numeric_limits<int>::max()) {
+        throw std::runtime_error(
+                "[" + plugin_name + "] " + name + " = " + std::to_string(read) +
+                " is out of range");
+      }
+      value = static_cast<int>(read);
     };
   auto given = [&](const std::string & name) {
-      return overrides.count(plugin_name + "." + name) > 0;
+      return component.param_given(plugin_name + "." + name);
     };
 
   std::string motion_model = "diff";
@@ -78,9 +102,18 @@ MPCController::on_initialize()
   }
   layout_ = mpc::ModelLayout(model_);
 
+  // From the defaults again: a plugin may be initialized more than once
+  speed_limits_ = mpc::SpeedLimits();
+  latency_ = 0.0;
+  rotate_to_heading_angle_ = 0.785;
+  xy_goal_tolerance_ = yaw_goal_tolerance_ = 0.2;
+  goal_align_gain_ = 1.0;
+  min_height_ = 0.1;
+  use_odometry_velocity_ = false;
+
   mpc::MPCParams p;
   p.model = model_;
-  param("horizon_steps", p.horizon_steps);
+  int_param("horizon_steps", p.horizon_steps);
   param("dt", p.dt);
   param("time_constant", p.time_constant);
   param("weight_xy", p.weight_xy);
@@ -93,9 +126,9 @@ MPCController::on_initialize()
   param("weight_linear_rate", p.weight_linear_rate);
   param("weight_angular_rate", p.weight_angular_rate);
   param("obstacle_range", p.obstacle_range);
-  param("obstacles_per_step", p.obstacles_per_step);
+  int_param("obstacles_per_step", p.obstacles_per_step);
   param("safety_margin", p.safety_margin);
-  param("max_iterations", p.qp.max_iterations);
+  int_param("max_iterations", p.qp.max_iterations);
   param("tolerance", p.qp.eps_abs);
   p.qp.eps_rel = p.qp.eps_abs;
   param("latency", latency_);
@@ -107,8 +140,10 @@ MPCController::on_initialize()
   param("approach_speed", speed_limits_.approach_speed);
   double curvature_window = 1.0;
   param("curvature_window", curvature_window);
-  double path_smoothing = -1.0;  // auto: from the turning radius
-  param("path_smoothing", path_smoothing);
+  path_smoothing_param_ = -1.0;  // auto: from the turning radius
+  param("path_smoothing", path_smoothing_param_);
+  std::int64_t obstacles_capacity = kObstaclesCapacity;
+  param("obstacles_capacity", obstacles_capacity);
 
   // Deprecated goal tolerances: still read if the new ones are not given
   if (given("fallback_goal_pos_tol") && !given("xy_goal_tolerance")) {
@@ -121,16 +156,16 @@ MPCController::on_initialize()
   param("yaw_goal_tolerance", yaw_goal_tolerance_);
   for (const char * old : {"fallback_goal_pos_tol", "fallback_goal_yaw_tol"}) {
     if (given(old)) {
-      RCLCPP_WARN(
-        node->get_logger(), "[%s] '%s' is deprecated: use %s", plugin_name.c_str(), old,
+      component.warn(
+        "[%s] '%s' is deprecated: use %s", plugin_name.c_str(), old,
         std::string(old).find("pos") != std::string::npos ? "xy_goal_tolerance" :
         "yaw_goal_tolerance");
     }
   }
   for (const char * removed : {"safety_radius", "use_collision_checker", "verbose"}) {
     if (given(removed)) {
-      RCLCPP_WARN(
-        node->get_logger(), "[%s] '%s' has no effect any more: remove it (obstacles are "
+      component.warn(
+        "[%s] '%s' has no effect any more: remove it (obstacles are "
         "constraints, with robot_geometry and safety_margin)", plugin_name.c_str(), removed);
     }
   }
@@ -147,6 +182,31 @@ MPCController::on_initialize()
             "near_weight in (0, 1], "
             "curvature_window > 0, max_lateral_acc > 0, approach_speed >= 0");
   }
+  // Neither NaN nor infinity is a value of any of them
+  for (const auto & [name, value] : std::vector<std::pair<const char *, double>>{
+      {"dt", p.dt}, {"time_constant", p.time_constant}, {"weight_xy", p.weight_xy},
+      {"weight_z", p.weight_z}, {"weight_yaw", p.weight_yaw},
+      {"terminal_factor", p.terminal_factor}, {"weight_linear_vel", p.weight_linear_vel},
+      {"weight_angular_vel", p.weight_angular_vel}, {"weight_linear_rate", p.weight_linear_rate},
+      {"weight_angular_rate", p.weight_angular_rate}, {"obstacle_range", p.obstacle_range},
+      {"safety_margin", p.safety_margin}, {"tolerance", p.qp.eps_abs}, {"latency", latency_},
+      {"rotate_to_heading_angle", rotate_to_heading_angle_},
+      {"goal_align_gain", goal_align_gain_}, {"min_height", min_height_},
+      {"max_lateral_acc", speed_limits_.max_lateral_acc},
+      {"approach_speed", speed_limits_.approach_speed}, {"curvature_window", curvature_window},
+      {"path_smoothing", path_smoothing_param_}, {"xy_goal_tolerance", xy_goal_tolerance_},
+      {"yaw_goal_tolerance", yaw_goal_tolerance_}})
+  {
+    if (!std::isfinite(value)) {
+      throw std::runtime_error(
+              "[" + plugin_name + "] invalid parameters: " + name + " is not finite");
+    }
+  }
+  if (obstacles_capacity < 1024 || obstacles_capacity > kMaxObstaclesCapacity) {
+    throw std::runtime_error(
+            "[" + plugin_name + "] invalid parameters: obstacles_capacity = " +
+            std::to_string(obstacles_capacity) + " (bytes, 1024 to 1 GiB)");
+  }
 
   const auto geometry = get_robot_geometry();
   shape_.radius = geometry.radius;
@@ -161,33 +221,39 @@ MPCController::on_initialize()
   reference_.curvature_window = curvature_window;
 
   // Velocity and acceleration limits: the robot's (controller_node "robot_limits.*").
-  apply_limits(
-    get_robot_limits({"max_linear_velocity", "", "max_angular_velocity", "", "", "", ""}));
-  reference_.path_smoothing = path_smoothing >= 0.0 ? path_smoothing :
-    (layout_.holonomic() ? 0.0 : 1.45 * limits_.min_turning_radius);
-  if (model_ == mpc::MotionModel::Ackermann && limits_.min_turning_radius <= 0.0) {
-    RCLCPP_WARN(
-      node->get_logger(), "[%s] motion_model 'ackermann' without "
-      "robot_limits.min_turning_radius: nothing keeps the curvature within the steering",
-      plugin_name.c_str());
+  legacy_limits_given_ = given("max_linear_velocity") || given("max_angular_velocity");
+  const auto limits = get_robot_limits(kLegacyLimits);
+  const auto invalid = invalid_robot_limits(limits);
+  if (!invalid.empty()) {
+    throw std::runtime_error("[" + plugin_name + "] invalid robot limits: " + invalid);
   }
-  if (model_ == mpc::MotionModel::Aerial && limits_.max_vertical_vel <= 0.0) {
-    RCLCPP_WARN(
-      node->get_logger(), "[%s] motion_model 'aerial' with robot_limits.max_vertical_vel 0: "
-      "it will not change height", plugin_name.c_str());
-  }
+  apply_limits(limits);
+  apply_path_smoothing();
+  limits_checked_ = false;
 
   velocity_ = Eigen::VectorXd::Zero(layout_.nv);
   last_cmd_ = Eigen::VectorXd::Zero(layout_.nv);
   last_update_.reset();
   aligning_ = rotating_ = false;
+  last_result_ = mpc::MPCResult();
+  obstacles_ = mpc::Obstacles();
+  tf_info_ = get_tf_info();
 
-  const std::string prefix =
-    node->get_node_base_interface()->get_fully_qualified_name() + std::string("/") + plugin_name;
-  predicted_pub_ = node->create_publisher<nav_msgs::msg::Path>(prefix + "/predicted", 10);
-  reference_pub_ = node->create_publisher<nav_msgs::msg::Path>(prefix + "/reference", 10);
-  obstacles_pub_ = node->create_publisher<sensor_msgs::msg::PointCloud2>(
-    prefix + "/obstacles", 10);
+  // The poses of the horizon and those of its reference: one more than its steps
+  const auto path_capacity = crom::Options::with_capacity(
+    1024 + (static_cast<std::size_t>(p.horizon_steps) + 2) * kPoseBytes);
+  // The outputs there were go first: a topic has one of each
+  predicted_pub_.reset();
+  reference_pub_.reset();
+  obstacles_pub_.reset();
+  predicted_pub_.emplace(
+    component.connect_out<nav_msgs::msg::Path>(topic("predicted"), path_capacity));
+  reference_pub_.emplace(
+    component.connect_out<nav_msgs::msg::Path>(topic("reference"), path_capacity));
+  obstacles_pub_.emplace(
+    component.connect_out<sensor_msgs::msg::PointCloud2>(
+      topic("obstacles"),
+      crom::Options::with_capacity(static_cast<std::size_t>(obstacles_capacity))));
 }
 
 void
@@ -216,15 +282,51 @@ MPCController::apply_limits(const RobotLimits & limits)
   speed_limits_.max_angular_vel = limits.max_angular_vel;
 }
 
+void
+MPCController::apply_path_smoothing()
+{
+  reference_.path_smoothing = path_smoothing_param_ >= 0.0 ? path_smoothing_param_ :
+    (layout_.holonomic() ? 0.0 : 1.45 * limits_.min_turning_radius);
+}
+
+void
+MPCController::check_limits_once()
+{
+  // The node may give its limits only after on_initialize(): they are all taken now
+  const auto limits = legacy_limits_given_ ? get_robot_limits(kLegacyLimits) : get_robot_limits();
+  const auto invalid = invalid_robot_limits(limits);
+  if (!invalid.empty()) {
+    // Not checked: the robot stays stopped until they are valid
+    throw std::runtime_error("[" + get_plugin_name() + "] invalid robot limits: " + invalid);
+  }
+  limits_checked_ = true;
+  if (!same_limits(limits, limits_)) {
+    apply_limits(limits);
+    apply_path_smoothing();
+  }
+  owner_limits_ = get_robot_limits();
+  if (model_ == mpc::MotionModel::Ackermann && limits_.min_turning_radius <= 0.0) {
+    get_component().warn(
+      "[%s] motion_model 'ackermann' without "
+      "robot_limits.min_turning_radius: nothing keeps the curvature within the steering",
+      get_plugin_name().c_str());
+  }
+  if (model_ == mpc::MotionModel::Aerial && limits_.max_vertical_vel <= 0.0) {
+    get_component().warn(
+      "[%s] motion_model 'aerial' with robot_limits.max_vertical_vel 0: "
+      "it will not change height", get_plugin_name().c_str());
+  }
+}
+
 std::vector<Eigen::Vector3d>
-MPCController::obstacle_points(const NavState & nav_state, const Eigen::VectorXd & pose)
+MPCController::obstacle_points(
+  const NavState & nav_state, const Eigen::VectorXd & pose, std::int64_t now)
 {
   std::vector<Eigen::Vector3d> out;
   const auto & perceptions = nav_state.get_no_group<PointPerception>();
   if (perceptions.empty()) {
     return out;
   }
-  const auto & tf_info = RTTFBuffer::getInstance()->get_tf_info();
   const auto & params = optimizer_.params();
   // As far as the reference looks: the horizon at full speed and the stop after it
   const double vmax = speed_limits_.max_vel;
@@ -234,16 +336,19 @@ MPCController::obstacle_points(const NavState & nav_state, const Eigen::VectorXd
   // Ground robots: what is between the floor and their top; aerial ones: everything around
   const double z_lo = layout_.aerial() ? -range : min_height_;
   const double z_hi = layout_.aerial() ? range : robot_height_;
+  auto & tf = get_rt_tf();
   const auto & points = PointPerceptionsOpsView(perceptions)
     .downsample(0.1)
-    .fuse(tf_info.robot_frame)
+    .fuse(tf, tf_info_.robot_frame)
     .filter({-range, -range, z_lo}, {range, range, z_hi}, false)
-    .fuse(tf_info.map_frame)
+    .fuse(tf, tf_info_.map_frame)
     .downsample(0.2)
     .as_points();
   constexpr double kSelfMargin = 0.1;  // sensor noise around the robot's own body (m)
   const Eigen::Vector3d position(pose(0), pose(1), layout_.aerial() ? pose(2) : 0.0);
   const double c = std::cos(pose(layout_.yaw)), s = std::sin(pose(layout_.yaw));
+  // Only built if somebody looks
+  const bool publish = obstacles_pub_->readers() > 0;
   pcl::PointCloud<pcl::PointXYZ> kept;
   out.reserve(points.size());
   for (const auto & pt : points) {
@@ -258,27 +363,34 @@ MPCController::obstacle_points(const NavState & nav_state, const Eigen::VectorXd
       continue;
     }
     out.emplace_back(pt.x, pt.y, pt.z);
-    kept.push_back(pt);
-  }
-  if (obstacles_pub_->get_subscription_count() > 0) {
-    sensor_msgs::msg::PointCloud2 cloud;
-    if (!kept.empty()) {
-      pcl::toROSMsg(kept, cloud);
-    } else {
-      cloud.height = 1;  // toROSMsg() indexes the data of an empty cloud
+    if (publish) {
+      kept.push_back(pt);
     }
-    cloud.header.frame_id = tf_info.map_frame;
-    cloud.header.stamp = get_node()->now();
-    obstacles_pub_->publish(cloud);
+  }
+  if (publish) {
+    try {
+      auto cloud = points_to_rosmsg(kept);
+      cloud.header.frame_id = tf_info_.map_frame;
+      cloud.header.stamp = to_stamp(now);
+      obstacles_pub_->set(cloud);
+    } catch (const crom::Error & e) {
+      // They are still avoided: only who looks at them misses them
+      static crom::Throttle rarely(std::chrono::seconds(1));
+      if (rarely()) {
+        get_component().warn(
+          "[%s] %zu obstacle points not published (obstacles_capacity): %s",
+          get_plugin_name().c_str(), kept.size(), e.what());
+      }
+    }
   }
   return out;
 }
 
 void
-MPCController::publish_command(NavState & nav_state, const Eigen::VectorXd & v)
+MPCController::publish_command(NavState & nav_state, const Eigen::VectorXd & v, std::int64_t now)
 {
-  cmd_vel_.header.frame_id = RTTFBuffer::getInstance()->get_tf_info().robot_frame;
-  cmd_vel_.header.stamp = get_node()->now();
+  cmd_vel_.header.frame_id = tf_info_.robot_frame;
+  cmd_vel_.header.stamp = to_stamp(now);
   cmd_vel_.twist = geometry_msgs::msg::Twist();
   cmd_vel_.twist.linear.x = v(0);
   if (layout_.vy >= 0) {cmd_vel_.twist.linear.y = v(layout_.vy);}
@@ -289,11 +401,11 @@ MPCController::publish_command(NavState & nav_state, const Eigen::VectorXd & v)
 }
 
 void
-MPCController::stop(NavState & nav_state)
+MPCController::stop(NavState & nav_state, std::int64_t now)
 {
   optimizer_.reset();
   aligning_ = rotating_ = false;
-  publish_command(nav_state, Eigen::VectorXd::Zero(layout_.nv));
+  publish_command(nav_state, Eigen::VectorXd::Zero(layout_.nv), now);
 }
 
 Eigen::VectorXd
@@ -311,12 +423,13 @@ MPCController::braking(double dt) const
 void
 MPCController::publish_paths(
   const std::vector<Eigen::VectorXd> & predicted, const std::vector<Eigen::VectorXd> & reference,
-  const std::string & frame)
+  const std::string & frame, std::int64_t now)
 {
   auto to_path = [&](const std::vector<Eigen::VectorXd> & poses) {
       nav_msgs::msg::Path path;
       path.header.frame_id = frame;
-      path.header.stamp = get_node()->now();
+      path.header.stamp = to_stamp(now);
+      path.poses.reserve(poses.size());
       for (const auto & p : poses) {
         geometry_msgs::msg::PoseStamped ps;
         ps.header = path.header;
@@ -329,29 +442,47 @@ MPCController::publish_paths(
       }
       return path;
     };
-  if (predicted_pub_->get_subscription_count() > 0) {
-    predicted_pub_->publish(to_path(predicted));
-  }
-  if (reference_pub_->get_subscription_count() > 0) {
-    reference_pub_->publish(to_path(reference));
-  }
+  auto publish = [&](crom::Out<nav_msgs::msg::Path> & out, const char * name,
+    const std::vector<Eigen::VectorXd> & poses) {
+      if (out.readers() == 0) {
+        return;
+      }
+      try {
+        out.set(to_path(poses));
+      } catch (const crom::Error & e) {
+        // The robot is still commanded: only who looks at the path misses it
+        static crom::Throttle rarely(std::chrono::seconds(1));
+        if (rarely()) {
+          get_component().warn(
+            "[%s] %s path of %zu poses not published: %s", get_plugin_name().c_str(), name,
+            poses.size(), e.what());
+        }
+      }
+    };
+  publish(*predicted_pub_, "predicted", predicted);
+  publish(*reference_pub_, "reference", reference);
 }
 
 void
-MPCController::update_rt(NavState & nav_state)
+MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
 {
-  const auto now = get_node()->now();
+  // The same instant for everything this update does
+  const std::int64_t now = cycle.now_ns();
   const auto & params = optimizer_.params();
   double elapsed = params.dt;
-  if (last_update_ && last_update_->get_clock_type() == now.get_clock_type()) {
-    elapsed = std::clamp((now - *last_update_).seconds(), 0.0, 0.5);
+  if (last_update_) {
+    elapsed = std::clamp(to_seconds(now - *last_update_), 0.0, 0.5);
   }
   last_update_ = now;
+  tf_info_ = get_tf_info();
+  if (!limits_checked_) {
+    check_limits_once();
+  }
 
   if (nav_state.has("navigation_state") &&
     nav_state.get_safe<GoalManager::State>("navigation_state") == GoalManager::State::IDLE)
   {
-    stop(nav_state);
+    stop(nav_state, now);
     return;
   }
   if (!nav_state.has("path") || !nav_state.has("robot_pose")) {
@@ -360,22 +491,22 @@ MPCController::update_rt(NavState & nav_state)
   const auto & path = nav_state.get_safe<nav_msgs::msg::Path>("path");
   if (path.poses.empty()) {
     reference_.reset();
-    stop(nav_state);
+    stop(nav_state, now);
     return;
   }
 
-  // Limits may change at runtime (e.g. a safely limited speed).
-  if (auto * provider = dynamic_cast<RobotLimitsProvider *>(get_node().get())) {
-    const auto limits = provider->get_robot_limits();
-    if (limits.max_linear_vel != limits_.max_linear_vel ||
-      limits.min_linear_vel != limits_.min_linear_vel ||
-      limits.max_lateral_vel != limits_.max_lateral_vel ||
-      limits.max_vertical_vel != limits_.max_vertical_vel ||
-      limits.max_angular_vel != limits_.max_angular_vel)
-    {
-      apply_limits(limits);
-    }
+  // Limits may change at runtime (e.g. a safely limited speed): what their owner says now
+  // against what it said last, so the deprecated ones of a plugin without owner stay.
+  const auto limits = get_robot_limits();
+  if (limits.max_linear_vel != owner_limits_.max_linear_vel ||
+    limits.min_linear_vel != owner_limits_.min_linear_vel ||
+    limits.max_lateral_vel != owner_limits_.max_lateral_vel ||
+    limits.max_vertical_vel != owner_limits_.max_vertical_vel ||
+    limits.max_angular_vel != owner_limits_.max_angular_vel)
+  {
+    apply_limits(limits);
   }
+  owner_limits_ = limits;
 
   // The robot's state: pose, and velocity (the commands, lagging as the model says, or the
   // odometry's)
@@ -385,9 +516,9 @@ MPCController::update_rt(NavState & nav_state)
   pose(0) = pp.position.x;
   pose(1) = pp.position.y;
   if (layout_.aerial()) {pose(2) = pp.position.z;}
-  pose(layout_.yaw) = yaw_of(pp.orientation);
+  pose(layout_.yaw) = get_yaw(pp.orientation);
   if (!pose.allFinite()) {
-    stop(nav_state);
+    stop(nav_state, now);
     return;
   }
   if (use_odometry_velocity_) {
@@ -422,7 +553,7 @@ MPCController::update_rt(NavState & nav_state)
   const auto & q = goal.orientation;
   const bool goal_has_yaw = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w > 0.5;
   if (goal_dist <= xy_tol || (aligning_ && goal_dist <= 2.0 * xy_tol)) {
-    const double yaw_error = goal_has_yaw ? mpc::angle_diff(yaw_of(q), pose(layout_.yaw)) : 0;
+    const double yaw_error = goal_has_yaw ? mpc::angle_diff(get_yaw(q), pose(layout_.yaw)) : 0;
     optimizer_.reset();
     rotating_ = false;
     if (layout_.turns_in_place() && std::abs(yaw_error) > yaw_tol) {
@@ -430,10 +561,10 @@ MPCController::update_rt(NavState & nav_state)
       Eigen::VectorXd v = Eigen::VectorXd::Zero(layout_.nv);
       v(layout_.wz) = std::clamp(
         goal_align_gain_ * yaw_error, -limits_.max_angular_vel, limits_.max_angular_vel);
-      publish_command(nav_state, v);
+      publish_command(nav_state, v, now);
     } else {
       aligning_ = false;
-      publish_command(nav_state, Eigen::VectorXd::Zero(layout_.nv));
+      publish_command(nav_state, Eigen::VectorXd::Zero(layout_.nv), now);
     }
     return;
   }
@@ -442,11 +573,11 @@ MPCController::update_rt(NavState & nav_state)
 
   reference_.set_path(path);
   if (reference_.empty()) {
-    stop(nav_state);
+    stop(nav_state, now);
     return;
   }
 
-  obstacles_.set(obstacle_points(nav_state, pose), layout_.aerial());
+  obstacles_.set(obstacle_points(nav_state, pose, now), layout_.aerial());
   const double speed = layout_.aerial() ?
     std::hypot(velocity_(0), velocity_(layout_.vz)) : std::abs(velocity_(0));
   const Eigen::Vector3d position(pose(0), pose(1), layout_.aerial() ? pose(2) : 0.0);
@@ -466,7 +597,7 @@ MPCController::update_rt(NavState & nav_state)
       Eigen::VectorXd v = Eigen::VectorXd::Zero(layout_.nv);
       v(layout_.wz) = std::clamp(
         goal_align_gain_ * heading_error, -limits_.max_angular_vel, limits_.max_angular_vel);
-      publish_command(nav_state, v);
+      publish_command(nav_state, v, now);
       return;
     }
   }
@@ -481,30 +612,29 @@ MPCController::update_rt(NavState & nav_state)
   input.shape = &shape_;
   last_result_ = optimizer_.compute(input);
 
-  const auto & logger = get_node()->get_logger();
-  auto & clock = *get_node()->get_clock();
   if (last_result_.status == mpc::QPStatus::Solved ||
     last_result_.status == mpc::QPStatus::Inaccurate)
   {
-    publish_command(nav_state, last_result_.cmd);
+    publish_command(nav_state, last_result_.cmd, now);
   } else {
-    RCLCPP_WARN_THROTTLE(
-      logger, clock, 1000, "[%s] QP %s: braking", get_plugin_name().c_str(),
-      status_name(last_result_.status));
-    publish_command(nav_state, braking(elapsed));
+    static crom::Throttle rarely(std::chrono::seconds(1));
+    if (rarely()) {
+      get_component().warn(
+        "[%s] QP %s: braking", get_plugin_name().c_str(), status_name(last_result_.status));
+    }
+    publish_command(nav_state, braking(elapsed), now);
   }
   if (last_result_.solve_ms > 1000.0 * params.dt) {
-    RCLCPP_WARN_THROTTLE(
-      logger, clock, 5000, "[%s] the QP took %.1f ms (%d variables, %d constraints)",
-      get_plugin_name().c_str(), last_result_.solve_ms, last_result_.variables,
-      last_result_.constraints);
+    static crom::Throttle rarely(std::chrono::seconds(5));
+    if (rarely()) {
+      get_component().warn(
+        "[%s] the QP took %.1f ms (%d variables, %d constraints)", get_plugin_name().c_str(),
+        last_result_.solve_ms, last_result_.variables, last_result_.constraints);
+    }
   }
 
-  if (predicted_pub_->get_subscription_count() > 0 ||
-    reference_pub_->get_subscription_count() > 0)
-  {
-    publish_paths(
-      last_result_.predicted, ref.poses, RTTFBuffer::getInstance()->get_tf_info().map_frame);
+  if (predicted_pub_->readers() > 0 || reference_pub_->readers() > 0) {
+    publish_paths(last_result_.predicted, ref.poses, tf_info_.map_frame, now);
   }
 }
 

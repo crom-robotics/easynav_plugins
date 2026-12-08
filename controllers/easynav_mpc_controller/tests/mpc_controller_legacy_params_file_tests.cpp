@@ -13,43 +13,35 @@
 // limitations under the License.
 
 /// \file
-/// \brief A real parameter file from before robot_limits (easynav_indoor_testcase,
-/// bonxai.amcl.params.urjc_alt_imu.yaml) keeps working: no limits of its own, and those of inactive
-/// controllers are ignored.
+/// \brief A parameters file from before the robot limits still configures the controller node.
 
-#include <memory>
 #include <string>
+#include <vector>
 
 #include "gtest/gtest.h"
 
-#include "lifecycle_msgs/msg/state.hpp"
-#include "lifecycle_msgs/msg/transition.hpp"
-#include "rclcpp/rclcpp.hpp"
+#include "nav_msgs/msg/odometry.hpp"
+#include "nav_msgs/msg/path.hpp"
 
+#include "easynav_common/TFInfo.hpp"
+#include "easynav_common/testing/Domain.hpp"
+#include "easynav_common/testing/LogCapture.hpp"
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_controller/ControllerNode.hpp"
 
-class MpcLegacyParamsFileTest : public ::testing::Test
+namespace
 {
-protected:
-  void SetUp() override
-  {
-    if (!rclcpp::ok()) {
-      rclcpp::init(0, nullptr);
-    }
-  }
-};
 
-TEST_F(MpcLegacyParamsFileTest, LegacyParamsFileStillConfiguresTheLimits)
+const std::vector<std::string> & file_arguments()
 {
-  auto node = std::make_shared<easynav::ControllerNode>(
-    rclcpp::NodeOptions().arguments(
-      {"--ros-args", "--params-file",
-        std::string(TEST_DATA_DIR) + "/legacy_bonxai.amcl.params.urjc_alt_imu.yaml"}));
-  ASSERT_EQ(
-    node->trigger_transition(lifecycle_msgs::msg::Transition::TRANSITION_CONFIGURE).id(),
-    lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+  static const std::vector<std::string> arguments {
+    "test", "--ros-args", "--params-file",
+    std::string(TEST_DATA_DIR) + "/legacy_bonxai.amcl.params.urjc_alt_imu.yaml"};
+  return arguments;
+}
 
-  const auto limits = node->get_robot_limits();
+void expect_defaults(const easynav::RobotLimits & limits)
+{
   const easynav::RobotLimits defaults;
   EXPECT_DOUBLE_EQ(limits.max_linear_vel, defaults.max_linear_vel) << "max_linear_vel";
   EXPECT_DOUBLE_EQ(limits.min_linear_vel, defaults.min_linear_vel) << "min_linear_vel";
@@ -58,4 +50,72 @@ TEST_F(MpcLegacyParamsFileTest, LegacyParamsFileStillConfiguresTheLimits)
   EXPECT_DOUBLE_EQ(limits.max_linear_decel, defaults.max_linear_decel) << "max_linear_decel";
   EXPECT_DOUBLE_EQ(limits.max_angular_acc, defaults.max_angular_acc) << "max_angular_acc";
   EXPECT_DOUBLE_EQ(limits.max_angular_decel, defaults.max_angular_decel) << "max_angular_decel";
+}
+
+}  // namespace
+
+class MpcLegacyParamsFileTest : public ::testing::Test
+{
+protected:
+  void SetUp() override {easynav::set_tf_info(easynav::TFInfo());}
+
+  easynav::testing::Domain domain_;
+};
+
+TEST_F(MpcLegacyParamsFileTest, TheFileIsRead)
+{
+  easynav::ControllerNode node(file_arguments());
+  // What the file says of the controller node, and nothing of the other nodes in it
+  EXPECT_DOUBLE_EQ(node.get_rt_frequency(), 30.0);
+  EXPECT_TRUE(node.component().param_given("controller_types"));
+  EXPECT_TRUE(node.component().param_given("mpc.plugin"));
+  EXPECT_FALSE(node.component().param_given("robot_limits.max_linear_vel"));
+}
+
+TEST_F(MpcLegacyParamsFileTest, LegacyParamsFileStillConfiguresTheLimits)
+{
+  easynav::ControllerNode node(file_arguments());
+  ASSERT_TRUE(node.configure());
+  EXPECT_EQ(node.get_state(), easynav::NodeBase::State::INACTIVE);
+  EXPECT_EQ(node.get_loaded_controller(), "mpc");
+  expect_defaults(node.get_robot_limits());
+}
+
+TEST_F(MpcLegacyParamsFileTest, TheControllerItLoadsCommandsTheRobotWithinThoseLimits)
+{
+  easynav::ControllerNode node(file_arguments());
+  ASSERT_TRUE(node.configure());
+  ASSERT_TRUE(node.activate());
+
+  const auto map_frame = easynav::get_tf_info().map_frame;
+  easynav::NavState nav_state;
+  nav_msgs::msg::Path path;
+  path.header.frame_id = map_frame;
+  for (int i = 0; i <= 60; ++i) {
+    geometry_msgs::msg::PoseStamped pose;
+    pose.header.frame_id = map_frame;
+    pose.pose.position.x = 0.1 * i;
+    pose.pose.orientation.w = 1.0;
+    path.poses.push_back(pose);
+  }
+  nav_state.set("path", path);
+  nav_msgs::msg::Odometry robot_pose;
+  robot_pose.header.frame_id = map_frame;
+  robot_pose.pose.pose.orientation.w = 1.0;
+  nav_state.set("robot_pose", robot_pose);
+
+  easynav::testing::LogCapture log;
+  double fastest = 0.0;
+  easynav::testing::in_rt_cycles(
+    node.component(), [&](crom::Cycle & cycle) {
+      node.cycle_rt(cycle, nav_state);
+      ASSERT_TRUE(nav_state.has("cmd_vel"));
+      const auto cmd = nav_state.get<geometry_msgs::msg::TwistStamped>("cmd_vel");
+      fastest = std::max(fastest, cmd.twist.linear.x);
+    }, 50);
+  EXPECT_GT(fastest, 0.0) << "it moves along the path";
+  EXPECT_LE(fastest, easynav::RobotLimits().max_linear_vel + 1e-6);
+  expect_defaults(node.get_robot_limits());
+  EXPECT_EQ(log.count({}, "ERROR"), 0u);
+  EXPECT_EQ(log.count({"deprecated"}), 0u) << "the file has no deprecated limit of the MPC";
 }

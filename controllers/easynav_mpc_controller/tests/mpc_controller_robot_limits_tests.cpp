@@ -13,62 +13,272 @@
 // limitations under the License.
 
 /// \file
-/// \brief The deprecated limit parameters of this controller still work, and "robot_limits.*"
-/// in controller_node takes precedence over them.
+/// \brief The robot limits of the MPC controller: the node's, its deprecated ones, and those
+/// that change while it runs.
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "gtest/gtest.h"
 
-#include "rclcpp/rclcpp.hpp"
-
+#include "easynav_common/testing/Domain.hpp"
+#include "easynav_common/testing/LogCapture.hpp"
 #include "easynav_controller/ControllerNode.hpp"
-#include "easynav_mpc_controller/MPCController.hpp"
+
+#include "mpc_fixture.hpp"
+
+using easynav::testing::LogCapture;
+using easynav::testing::Parameters;
+using mpc_test::TestMpc;
 
 class MpcRobotLimitsTest : public ::testing::Test
 {
 protected:
-  void SetUp() override
+  void SetUp() override {easynav::set_tf_info(easynav::TFInfo());}
+
+  // Limits the node enforces once the controller is initialized with those parameters.
+  static easynav::RobotLimits limits_with(const Parameters & parameters)
   {
-    if (!rclcpp::ok()) {
-      rclcpp::init(0, nullptr);
-    }
+    easynav::ControllerNode node(parameters.arguments());
+    easynav::MPCController controller;
+    controller.set_robot_limits_provider(&node);
+    controller.initialize(node.component(), "ctrl");
+    return node.get_robot_limits();
   }
 
-  // Limits the node enforces once the controller is initialized with \p overrides.
-  static easynav::RobotLimits limits_with(std::vector<rclcpp::Parameter> overrides)
+  // The parameters of a node that loads the MPC as "mpc", as EasyNav does.
+  static Parameters with_mpc()
   {
-    auto node = std::make_shared<easynav::ControllerNode>(
-      rclcpp::NodeOptions().parameter_overrides(overrides));
-    auto controller = std::make_shared<easynav::MPCController>();
-    controller->initialize(node, "ctrl");
-    return node->get_robot_limits();
+    return Parameters().set("controller_types", std::vector<std::string>{"mpc"})
+           .set("mpc.plugin", "easynav_mpc_controller/MPCController");
   }
+
+  // A straight path ahead of a robot at the origin.
+  static void navigating(easynav::NavState & nav_state)
+  {
+    nav_state.set("path", mpc_test::straight_path(6.0));
+    nav_state.set("robot_pose", mpc_test::robot_at(0.0, 0.0, 0.0));
+  }
+
+  easynav::testing::Domain domain_;
 };
 
 TEST_F(MpcRobotLimitsTest, DeprecatedParametersStillApply)
 {
+  LogCapture log;
   const auto limits = limits_with(
-  {
-    {"ctrl.max_linear_velocity", 0.7},
-    {"ctrl.max_angular_velocity", 1.3}});
+    Parameters().set("ctrl.max_linear_velocity", 0.7).set("ctrl.max_angular_velocity", 1.3));
   EXPECT_DOUBLE_EQ(limits.max_linear_vel, 0.7) << "max_linear_velocity";
   EXPECT_DOUBLE_EQ(limits.max_angular_vel, 1.3) << "max_angular_velocity";
+  EXPECT_DOUBLE_EQ(limits.max_lateral_vel, 0.7) << "the lateral one follows the linear";
+  EXPECT_EQ(log.count({"ctrl.max_linear_velocity", "deprecated"}), 1u);
+  EXPECT_EQ(log.count({"ctrl.max_angular_velocity", "deprecated"}), 1u);
 }
 
 TEST_F(MpcRobotLimitsTest, RobotLimitsTakePrecedence)
 {
+  LogCapture log;
   const auto limits = limits_with(
-  {
-    {"robot_limits.max_linear_vel", 0.25},
-    {"ctrl.max_linear_velocity", 0.7}});
+    Parameters().set("robot_limits.max_linear_vel", 0.25).set("ctrl.max_linear_velocity", 0.7));
   EXPECT_DOUBLE_EQ(limits.max_linear_vel, 0.25);
+  EXPECT_EQ(log.count({"ctrl.max_linear_velocity", "deprecated and ignored"}), 1u);
 }
 
 TEST_F(MpcRobotLimitsTest, WithoutDeprecatedParametersTheRobotLimitsApply)
 {
-  const auto limits = limits_with({{"robot_limits.max_linear_vel", 0.25}});
+  LogCapture log;
+  const auto limits = limits_with(Parameters().set("robot_limits.max_linear_vel", 0.25));
   EXPECT_DOUBLE_EQ(limits.max_linear_vel, 0.25);
   EXPECT_DOUBLE_EQ(limits.max_linear_decel, easynav::RobotLimits{}.max_linear_decel);
+  EXPECT_EQ(log.count({"deprecated"}), 0u);
+}
+
+TEST_F(MpcRobotLimitsTest, WithoutAnOwnerTheDefaultsAndItsDeprecatedOnesApply)
+{
+  crom::Component node(
+    "controller_node", "/", Parameters().set("mpc.max_linear_velocity", 0.7).arguments());
+  TestMpc mpc;
+  mpc.initialize(node, "mpc");
+  EXPECT_DOUBLE_EQ(mpc.limits().max_linear_vel, 0.7);
+  EXPECT_DOUBLE_EQ(mpc.limits().max_angular_vel, easynav::RobotLimits{}.max_angular_vel);
+
+  // And they still do after it runs
+  easynav::NavState nav_state;
+  navigating(nav_state);
+  mpc.update(nav_state);
+  EXPECT_DOUBLE_EQ(mpc.limits().max_linear_vel, 0.7);
+}
+
+TEST_F(MpcRobotLimitsTest, InvalidLimitsOfTheOwnerFailToInitialize)
+{
+  crom::Component node("controller_node", "/", Parameters().arguments());
+  for (const double decel : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()}) {
+    mpc_test::LimitsOwner owner;
+    owner.limits.max_linear_decel = decel;
+    TestMpc mpc;
+    mpc.set_robot_limits_provider(&owner);
+    EXPECT_THROW(mpc.initialize(node, "mpc"), std::runtime_error) << decel;
+  }
+}
+
+TEST_F(MpcRobotLimitsTest, AnOwnerKnownAfterInitializingGivesItsLimitsInTheFirstCycle)
+{
+  // The controller node tells its plugins who owns the limits once they are initialized
+  crom::Component node(
+    "controller_node", "/",
+    Parameters().set("mpc.motion_model", "ackermann").set("mpc.max_angular_velocity", 0.8)
+    .arguments());
+  mpc_test::LimitsOwner owner;
+  owner.limits.max_linear_vel = 2.0;
+  owner.limits.max_linear_acc = 3.0;
+  owner.limits.min_turning_radius = 4.0;
+  owner.configured = {"max_linear_vel", "max_linear_acc", "min_turning_radius"};
+
+  TestMpc mpc;
+  mpc.initialize(node, "mpc");
+  EXPECT_DOUBLE_EQ(mpc.limits().min_turning_radius, 0.0) << "nobody to ask yet";
+  mpc.set_robot_limits_provider(&owner);
+
+  LogCapture log;
+  easynav::NavState nav_state;  // nothing to follow yet: the limits are taken all the same
+  mpc.update(nav_state);
+  EXPECT_DOUBLE_EQ(mpc.limits().max_linear_vel, 2.0);
+  EXPECT_DOUBLE_EQ(mpc.limits().max_linear_acc, 3.0);
+  EXPECT_DOUBLE_EQ(mpc.limits().min_turning_radius, 4.0);
+  EXPECT_DOUBLE_EQ(mpc.path_smoothing(), 1.45 * 4.0) << "what depends on them follows";
+  EXPECT_DOUBLE_EQ(mpc.limits().max_angular_vel, 0.8) << "its deprecated one still applies";
+  EXPECT_DOUBLE_EQ(owner.limits.max_angular_vel, 0.8) << "and its owner enforces it too";
+  EXPECT_EQ(log.count({"min_turning_radius"}), 0u) << "the car has its turning radius";
+
+  // Once: later cycles say nothing more
+  LogCapture later;
+  mpc.update(nav_state);
+  mpc.update(nav_state);
+  EXPECT_EQ(later.count({}, ""), 0u);
+}
+
+TEST_F(MpcRobotLimitsTest, InvalidLimitsOfAnOwnerKnownLaterStopTheRobot)
+{
+  crom::Component node("controller_node", "/", Parameters().arguments());
+  mpc_test::LimitsOwner owner;
+  owner.limits.max_linear_acc = -1.0;
+  TestMpc mpc;
+  mpc.initialize(node, "mpc");
+  mpc.set_robot_limits_provider(&owner);
+  easynav::NavState nav_state;
+  navigating(nav_state);
+  LogCapture log;
+  mpc.update(nav_state);
+  EXPECT_EQ(log.count({"invalid robot limits", "max_linear_acc"}, "ERROR"), 1u);
+  const auto cmd = mpc_test::command(nav_state);
+  EXPECT_DOUBLE_EQ(cmd.linear.x, 0.0);
+  EXPECT_DOUBLE_EQ(cmd.angular.z, 0.0);
+}
+
+TEST_F(MpcRobotLimitsTest, WarnsOfACarWithoutTurningRadiusAndOfADroneThatCannotClimb)
+{
+  for (const auto & [model, what] : std::vector<std::pair<std::string, std::string>>{
+    {"ackermann", "min_turning_radius"}, {"aerial", "max_vertical_vel"}})
+  {
+    crom::Component node(
+      "controller_node", "/", Parameters().set("mpc.motion_model", model).arguments());
+    mpc_test::LimitsOwner owner;
+    TestMpc mpc;
+    mpc.set_robot_limits_provider(&owner);
+    mpc.initialize(node, "mpc");
+    LogCapture log;
+    easynav::NavState nav_state;
+    mpc.update(nav_state);
+    mpc.update(nav_state);
+    EXPECT_EQ(log.count({model, what}), 1u) << model << ": once, when it starts to run";
+  }
+}
+
+TEST_F(MpcRobotLimitsTest, LimitsThatChangeWhileItRunsApplyInTheNextCycle)
+{
+  crom::Component node("controller_node", "/", Parameters().arguments());
+  mpc_test::LimitsOwner owner;
+  owner.limits.max_linear_vel = 1.0;
+  owner.limits.max_linear_acc = 50.0;  // so the speed limit is what binds
+  owner.limits.max_linear_decel = 50.0;
+  owner.configured = {"max_linear_vel", "max_linear_acc", "max_linear_decel"};
+  TestMpc mpc;
+  mpc.set_robot_limits_provider(&owner);
+  mpc.initialize(node, "mpc");
+
+  easynav::NavState nav_state;
+  navigating(nav_state);
+  double fast = 0.0;
+  for (int i = 0; i < 30; ++i) {
+    mpc.update(nav_state);
+    fast = std::max(fast, mpc_test::command(nav_state).linear.x);
+  }
+  EXPECT_GT(fast, 0.5);
+  EXPECT_LE(fast, 1.0 + 1e-6);
+
+  // A safely limited speed
+  owner.limits.max_linear_vel = 0.2;
+  for (int i = 0; i < 30; ++i) {
+    mpc.update(nav_state);
+    EXPECT_LE(mpc_test::command(nav_state).linear.x, 0.2 + 1e-3) << "cycle " << i;
+  }
+  EXPECT_DOUBLE_EQ(mpc.limits().max_linear_vel, 0.2);
+
+  // And back
+  owner.limits.max_linear_vel = 1.0;
+  fast = 0.0;
+  for (int i = 0; i < 30; ++i) {
+    mpc.update(nav_state);
+    fast = std::max(fast, mpc_test::command(nav_state).linear.x);
+  }
+  EXPECT_GT(fast, 0.5);
+}
+
+TEST_F(MpcRobotLimitsTest, LoadedByTheControllerNodeItTakesTheLimitsOfTheNode)
+{
+  easynav::ControllerNode node(
+    with_mpc().set("mpc.motion_model", "ackermann").set("robot_limits.max_linear_vel", 0.3)
+    .set("robot_limits.min_linear_vel", 0.0).set("robot_limits.min_turning_radius", 2.0)
+    .arguments());
+  ASSERT_TRUE(node.configure());
+  ASSERT_TRUE(node.activate());
+  EXPECT_EQ(node.get_loaded_controller(), "mpc");
+
+  easynav::NavState nav_state;
+  navigating(nav_state);
+  LogCapture log;
+  double fastest = 0.0;
+  easynav::testing::in_rt_cycles(
+    node.component(), [&](crom::Cycle & cycle) {
+      node.cycle_rt(cycle, nav_state);
+      ASSERT_TRUE(nav_state.has("cmd_vel"));
+      const auto cmd = mpc_test::command(nav_state);
+      fastest = std::max(fastest, cmd.linear.x);
+      EXPECT_LE(std::abs(cmd.angular.z), std::abs(cmd.linear.x) / 2.0 + 1e-6);
+    }, 60);
+  EXPECT_GT(fastest, 0.1);
+  EXPECT_LE(fastest, 0.3 + 1e-6);
+  EXPECT_EQ(log.count({"min_turning_radius"}), 0u) << "the node has the car's turning radius";
+  EXPECT_EQ(log.count({}, "ERROR"), 0u);
+}
+
+TEST_F(MpcRobotLimitsTest, LoadedByTheControllerNodeItsDeprecatedLimitsReachTheNode)
+{
+  easynav::ControllerNode node(
+    with_mpc().set("mpc.max_linear_velocity", 0.7).set("mpc.max_angular_velocity", 1.3)
+    .set("robot_limits.max_angular_vel", 0.9).arguments());
+  ASSERT_TRUE(node.configure());
+  ASSERT_TRUE(node.activate());
+  easynav::NavState nav_state;
+  navigating(nav_state);
+  easynav::testing::in_rt_cycles(
+    node.component(), [&](crom::Cycle & cycle) {node.cycle_rt(cycle, nav_state);}, 3);
+  const auto limits = node.get_robot_limits();
+  EXPECT_DOUBLE_EQ(limits.max_linear_vel, 0.7) << "the deprecated one, as nothing else is given";
+  EXPECT_DOUBLE_EQ(limits.max_angular_vel, 0.9) << "robot_limits takes precedence";
 }
