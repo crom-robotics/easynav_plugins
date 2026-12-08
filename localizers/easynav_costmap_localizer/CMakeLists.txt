@@ -17,6 +17,11 @@ find_package(crom_nav_msgs REQUIRED)
 find_package(Eigen3 REQUIRED NO_MODULE)
 
 
+# Unoptimized, the particle filter does not fit in a real-time cycle
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
 add_library(${PROJECT_NAME} SHARED
   src/easynav_costmap_localizer/AMCLLocalizer.cpp
   src/easynav_costmap_localizer/LocalizationQuality.cpp
