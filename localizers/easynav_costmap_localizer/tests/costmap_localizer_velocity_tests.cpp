@@ -54,8 +54,6 @@ protected:
         tf_info.odom_frame, tf_info.robot_footprint_frame, easynav::from_seconds(t),
         crom::Transform::from_xy_yaw(x, y, yaw)));
   }
-
-  easynav::NavState nav_state_;
 };
 
 }  // namespace
@@ -104,10 +102,10 @@ TEST_F(AMCLLocalizerVelocityTest, TheOdometryIsReadInTheRealTimeUpdate)
   pub.set(odom);
   // Nothing happens when it arrives, nor in the update that is not real-time
   EXPECT_FALSE(localizer->initialized_odom_);
-  update(nav_state_);
+  update();
   EXPECT_FALSE(localizer->initialized_odom_);
 
-  update_rt(nav_state_);
+  update_rt();
   EXPECT_TRUE(localizer->initialized_odom_);
   const auto pose = last_pose();
   EXPECT_DOUBLE_EQ(pose.twist.twist.linear.x, 0.3);
@@ -123,7 +121,7 @@ TEST_F(AMCLLocalizerVelocityTest, OfSeveralOdometryMessagesTheLatestCounts)
   auto pub = robot.connect_out<nav_msgs::msg::Odometry>("odom");
 
   pub.set(odometry_at(0.0, 0.0, 0.0, 1'000'000'000));
-  update_rt(nav_state_);
+  update_rt();
 
   // Three between two updates: the motion is the one up to the last
   for (int k = 1; k <= 3; ++k) {
@@ -131,13 +129,13 @@ TEST_F(AMCLLocalizerVelocityTest, OfSeveralOdometryMessagesTheLatestCounts)
     odom.twist.twist.linear.x = 0.1 * k;
     pub.set(odom);
   }
-  update_rt(nav_state_);
+  update_rt();
   EXPECT_NEAR(localizer->getEstimatedPose().translation().x(), 0.3, 1e-9);
   EXPECT_NEAR(localizer->get_pose().twist.twist.linear.x, 0.3, 1e-12);
   EXPECT_EQ(localizer->last_input_time_, 1'000'000'003);
 
   // Without news, the robot does not move again
-  update_rt(nav_state_, 5);
+  update_rt(5);
   EXPECT_NEAR(localizer->getEstimatedPose().translation().x(), 0.3, 1e-9);
 }
 
@@ -168,7 +166,7 @@ TEST_F(AMCLLocalizerVelocityTest, AnOdometryThatMakesNoSenseIsRefused)
           break;
       }
       localizer->on_odometry(odom);
-      localizer->predict(nav_state_);
+      localizer->predict();
     }
   }
   // The one before stays, the particles did not move, and it is said (not sixteen times)
@@ -254,13 +252,13 @@ TEST_F(AMCLLocalizerVelocityTest, WithoutTheTransformItWaitsAndSaysSoOnce)
 {
   auto localizer = make_from(true);
   LogCapture log;
-  update_rt(nav_state_, 20);
+  update_rt(20);
   EXPECT_FALSE(localizer->initialized_odom_);
   EXPECT_EQ(log.count({"AMCLLocalizer::update: TF failed"}), 1u) << "not in every cycle";
   // The pose is still told, where it started
   ASSERT_TRUE(last_pose_.has_value());
 
   set_odom_tf(1.0, 0.5, 0.0, 0.0);
-  update_rt(nav_state_);
+  update_rt();
   EXPECT_TRUE(localizer->initialized_odom_);
 }

@@ -27,7 +27,6 @@
 #include "easynav_interfaces/msg/costmap.hpp"
 
 #include "easynav_common/testing/Domain.hpp"
-#include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_maps_manager/CostmapMapsManager.hpp"
 
 using easynav::testing::Parameters;
@@ -71,9 +70,8 @@ TEST_F(CostmapMapsManagerReconfigureTest, InitializeAgainAfterTheFirstOneIsGone)
     ASSERT_NO_THROW(plugin->initialize(node, "test_maps_manager")) << "round " << round;
 
     // And it works: its topics and its service are its own again.
-    easynav::NavState nav_state;
     easynav::testing::in_cycles(
-      node, [&](crom::Cycle & cycle) {plugin->internal_update(cycle, nav_state);});
+      node, [&](crom::Cycle & cycle) {plugin->internal_update(cycle);});
     EXPECT_TRUE(costmap.updated()) << "round " << round;
     (void)costmap.get();
   }

@@ -37,17 +37,8 @@
 
 namespace easynav
 {
-
 CostmapMapsManager::CostmapMapsManager()
 {
-  NavState::register_printer<Costmap2D>(
-    [](const Costmap2D & map) {
-      std::ostringstream oss;
-      oss << "Costmap2D of (" << map.getSizeInCellsX() << " x " << map.getSizeInCellsY()
-          << ") with resolution " << map.getResolution();
-      return oss.str();
-    });
-
   costmap_filters_loader_ = std::make_unique<pluginlib::ClassLoader<CostmapFilter>>(
     "easynav_costmap_maps_manager", "easynav::CostmapFilter");
 }
@@ -101,7 +92,6 @@ CostmapMapsManager::on_initialize()
 
   // Made again from scratch if the plugin is initialized again
   costmap_filters_.clear();
-  filter_failed_.clear();
   std::set<std::string> filter_names;
   for (const auto & costmap_filter : costmap_filters) {
     if (costmap_filter.empty() || !filter_names.insert(costmap_filter).second) {
@@ -127,8 +117,7 @@ CostmapMapsManager::on_initialize()
                 plugin + " . Error: " + ex.what());
       }
 
-      costmap_filters_.push_back(instance);
-      filter_failed_.emplace_back(std::chrono::seconds(1));
+      costmap_filters_.emplace_back(instance, plugin_name + "." + costmap_filter);
 
       component.info("Loaded CostmapFilter %s [%s]", costmap_filter.c_str(), plugin.c_str());
     } catch (pluginlib::PluginlibException & ex) {
@@ -348,7 +337,7 @@ CostmapMapsManager::set_base_map(const Costmap2D & new_map)
 
 
 void
-CostmapMapsManager::update(crom::Cycle & cycle, NavState & nav_state)
+CostmapMapsManager::update(crom::Cycle & cycle)
 {
   // The same instant for everything this update does
   const std::int64_t now = cycle.now_ns();
@@ -360,13 +349,13 @@ CostmapMapsManager::update(crom::Cycle & cycle, NavState & nav_state)
   dynamic_map_ = map_base_;
   CostmapLayers layers{map_base_, dynamic_map_};
 
-  for (std::size_t i = 0; i < costmap_filters_.size(); ++i) {
-    const auto & filter = costmap_filters_[i];
+  for (auto & [filter, failed, span] : costmap_filters_) {
     try {
-      filter->update(cycle, get_tf(), nav_state, layers);
+      auto traced = cycle.span(span);
+      filter->update(cycle, get_tf(), layers);
     } catch (const std::exception & e) {
       // The filters that follow still run, and the map is still told
-      if (filter_failed_[i]()) {
+      if (failed()) {
         get_component().error(
           "[%s] filter [%s] failed: %s", get_plugin_name().c_str(),
           filter->get_plugin_name().c_str(), e.what());
@@ -386,7 +375,6 @@ CostmapMapsManager::update(crom::Cycle & cycle, NavState & nav_state)
     publish_dynamic_map();
   }
 }
-
 }  // namespace easynav
 
 #include <pluginlib/class_list_macros.hpp>

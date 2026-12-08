@@ -375,12 +375,12 @@ AMCLLocalizer::on_initialize()
 }
 
 void
-AMCLLocalizer::update_rt(crom::Cycle & cycle, NavState & nav_state)
+AMCLLocalizer::update_rt(crom::Cycle & cycle)
 {
   std::lock_guard<std::mutex> lock(particles_mutex_);
   apply_last_known_pose(cycle.now_ns(), *tf_rt_);
   read_odometry();
-  predict(nav_state);
+  predict();
 
   const auto odom = get_pose();
   set_pose(odom);
@@ -436,7 +436,7 @@ AMCLLocalizer::base_map()
 }
 
 void
-AMCLLocalizer::update(crom::Cycle & cycle, NavState & nav_state)
+AMCLLocalizer::update(crom::Cycle & cycle)
 {
   // The same instant for everything this update does
   const std::int64_t now = cycle.now_ns();
@@ -444,7 +444,7 @@ AMCLLocalizer::update(crom::Cycle & cycle, NavState & nav_state)
   std::lock_guard<std::mutex> lock(particles_mutex_);
   apply_last_known_pose(now, *tf_);
   read_initial_poses(now);
-  correct(nav_state);
+  correct();
 
   if (to_seconds(now - last_reseed_) > reseed_time_) {
     const Costmap2D * map = base_map();
@@ -744,7 +744,7 @@ AMCLLocalizer::update_odom_from_tf()
 }
 
 void
-AMCLLocalizer::predict([[maybe_unused]] NavState & nav_state)
+AMCLLocalizer::predict()
 {
   if (!initialized_odom_) {
     if (compute_odom_from_tf_) {
@@ -796,7 +796,7 @@ AMCLLocalizer::predict([[maybe_unused]] NavState & nav_state)
 }
 
 void
-AMCLLocalizer::correct([[maybe_unused]] NavState & nav_state)
+AMCLLocalizer::correct()
 {
   if (!perceptions_) {
     throw std::runtime_error("AMCLLocalizer: not initialized");

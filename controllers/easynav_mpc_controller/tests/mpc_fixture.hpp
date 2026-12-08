@@ -33,7 +33,6 @@
 
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/testing/Domain.hpp"
-#include "easynav_common/types/NavState.hpp"
 #include "easynav_core/RobotLimits.hpp"
 #include "easynav_mpc_controller/MPCController.hpp"
 
@@ -56,12 +55,12 @@ public:
   const crom::Out<sensor_msgs::msg::PointCloud2> & obstacles_out() const {return *obstacles_pub_;}
 
   /// One update, in a real-time cycle of its component.
-  void update(easynav::NavState & nav_state)
+  void update()
   {
     easynav::testing::in_rt_cycles(
       get_component(), [&](crom::Cycle & cycle) {
         stamp_ = cycle.now_ns();
-        given_ = internal_update_rt(cycle, nav_state);
+        given_ = internal_update_rt(cycle);
         if (given_) {last_given_ = given_;}
       });
   }

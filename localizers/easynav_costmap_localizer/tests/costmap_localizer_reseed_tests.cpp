@@ -32,7 +32,6 @@
 
 #include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_common/TFInfo.hpp"
-#include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_localizer/AMCLLocalizer.hpp"
@@ -75,7 +74,6 @@ TEST_F(CostmapAMCLReseedTest, PredictAndReseedOnTwoThreadsKeepEveryParticleOnThe
     .set(name + ".reseed_freq", 1e6), name);
 
   // A wall ahead that the points hit, so that correct() scores and reseed() runs.
-  easynav::NavState corrections;
   easynav::Costmap2D map(400, 100, 0.05, -2.0, -2.5);
   for (unsigned int y = 0; y < 100; ++y) {
     for (unsigned int x = 300; x < 305; ++x) {
@@ -108,14 +106,13 @@ TEST_F(CostmapAMCLReseedTest, PredictAndReseedOnTwoThreadsKeepEveryParticleOnThe
       schedule.handle_signals(false);
       node_->run(
         schedule, crom::Inputs(), [&](crom::Cycle & cycle) {
-          (void)localizer->internal_update(cycle, corrections);
+          (void)localizer->internal_update(cycle);
           ++corrected;
           if (done.load()) {cycle.stop();}
         });
     });
 
   // The real-time cycles: each one gets a new odometry message first.
-  easynav::NavState predictions;
   int k = 0;
   easynav::testing::in_rt_cycles(
     *node_, [&](crom::Cycle & cycle) {
@@ -124,7 +121,7 @@ TEST_F(CostmapAMCLReseedTest, PredictAndReseedOnTwoThreadsKeepEveryParticleOnThe
       odom.pose.pose.position.x = k * kStep;
       odom.pose.pose.orientation.w = 1.0;
       odom_pub.set(odom);
-      (void)localizer->internal_update_rt(cycle, predictions);
+      (void)localizer->internal_update_rt(cycle);
       ++k;
     }, kSteps + 1);
   done.store(true);
@@ -415,12 +412,11 @@ TEST_F(CostmapAMCLReseedTest, AFewParticlesAreReseededWithoutEnd)
     }
     EXPECT_NEAR(total, 1.0, 1e-12) << n;
     // And the rest of it works with so few
-    easynav::NavState nav_state;
     map_server_.tell(easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
     sensors_.tell("scan", wall_ahead());
     localizer->on_odometry(localizer_testing::odometry_at(0.0, 0.0, 0.0));
-    update_rt(nav_state, 2);
-    update(nav_state, 2);
+    update_rt(2);
+    update(2);
     for (const double c : last_pose().pose.covariance) {
       EXPECT_TRUE(std::isfinite(c)) << n;
     }
@@ -429,7 +425,6 @@ TEST_F(CostmapAMCLReseedTest, AFewParticlesAreReseededWithoutEnd)
 
 TEST_F(CostmapAMCLReseedTest, TheUpdateReseedsWhenItsTimeComesAndNotBefore)
 {
-  easynav::NavState nav_state;
   easynav::Costmap2D map(80, 80, 0.05, -2.0, -2.0);
   unsigned int cx, cy;
   ASSERT_TRUE(map.worldToMap(1.0, 0.0, cx, cy));
@@ -441,10 +436,10 @@ TEST_F(CostmapAMCLReseedTest, TheUpdateReseedsWhenItsTimeComesAndNotBefore)
   // Never: the hits pile up
   make(localizer_testing::exact("test").set("test.reseed_freq", 0.0));
   sensors_.tell("scan", wall_ahead());
-  update(nav_state);
+  update();
   const int points = localizer_->particles_[0].possible_hits;
   ASSERT_GT(points, 0);
-  update(nav_state, 4);
+  update(4);
   for (const auto & p : localizer_->particles_) {
     EXPECT_EQ(p.possible_hits, 5 * points);
   }
@@ -452,7 +447,7 @@ TEST_F(CostmapAMCLReseedTest, TheUpdateReseedsWhenItsTimeComesAndNotBefore)
   // In every update: they start again each time
   make(localizer_testing::exact("test").set("test.reseed_freq", 1e9));
   sensors_.tell("scan", wall_ahead());
-  update(nav_state, 5);
+  update(5);
   for (const auto & p : localizer_->particles_) {
     EXPECT_EQ(p.possible_hits, 0);
   }

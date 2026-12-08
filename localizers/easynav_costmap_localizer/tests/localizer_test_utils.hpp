@@ -38,7 +38,6 @@
 #include "easynav_common/Transforms.hpp"
 #include "easynav_common/testing/Domain.hpp"
 #include "easynav_sensors/testing/Sensors.hpp"
-#include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_localizer/AMCLLocalizer.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
 
@@ -235,20 +234,20 @@ protected:
   }
 
   /// Real-time updates, in real-time cycles of the component, as its node runs them.
-  void update_rt(easynav::NavState & nav_state, std::uint64_t cycles = 1)
+  void update_rt(std::uint64_t cycles = 1)
   {
     easynav::testing::in_rt_cycles(
       *node_, [&](crom::Cycle & cycle) {
-        if (auto pose = localizer_->internal_update_rt(cycle, nav_state)) {last_pose_ = pose;}
+        if (auto pose = localizer_->internal_update_rt(cycle)) {last_pose_ = pose;}
       }, cycles);
   }
 
   /// The other updates, in main cycles of the component, as its node runs them.
-  void update(easynav::NavState & nav_state, std::uint64_t cycles = 1)
+  void update(std::uint64_t cycles = 1)
   {
     easynav::testing::in_cycles(
       *node_, [&](crom::Cycle & cycle) {
-        if (auto pose = localizer_->internal_update(cycle, nav_state)) {last_pose_ = pose;}
+        if (auto pose = localizer_->internal_update(cycle)) {last_pose_ = pose;}
       }, cycles);
   }
 

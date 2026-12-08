@@ -400,7 +400,7 @@ protected:
     odom.header.frame_id = "odom";
     odom.pose.pose = pose;
     odom_pub_->set(odom);
-    update_rt(nav_state_);
+    update_rt();
   }
 
   void move_to(double x, double y, double yaw)
@@ -423,7 +423,6 @@ protected:
     }
   }
 
-  easynav::NavState nav_state_;
   std::unique_ptr<crom::Component> asker_;
   std::unique_ptr<crom::Tf> asker_tf_;
   std::unique_ptr<crom::Component> robot_;
@@ -450,7 +449,7 @@ TEST_F(AMCLPredictionTest, WithoutOdometryNoTransformIsToldAndThePoseIsStill)
   auto viewer = other("viewer");
   auto poses = viewer.connect<geometry_msgs::msg::PoseWithCovarianceStamped>(
     "localizer_node/test/pose");
-  update_rt(nav_state_, 5);
+  update_rt(5);
   EXPECT_FALSE(map_to_odom());
   EXPECT_FALSE(poses.get()) << "nor is the estimate published yet";
   const auto pose = last_pose();
@@ -644,7 +643,7 @@ TEST_F(AMCLPredictionTest, TheEstimateAndTheParticlesArePublished)
   }
 
   EXPECT_FALSE(particles.get()) << "the particles are for the other update";
-  update(nav_state_);
+  update();
   const auto * cloud = particles.get();
   ASSERT_TRUE(cloud);
   EXPECT_EQ(cloud->header.frame_id, "map");
@@ -668,7 +667,7 @@ TEST_F(AMCLPredictionTest, TheMostParticlesItAcceptsFitInItsOutput)
   auto particles = viewer.connect<geometry_msgs::msg::PoseArray>(
     "localizer_node/test/particles", crom::Options::with_capacity(8 * 1024 * 1024));
   LogCapture log;
-  update(nav_state_);
+  update();
   const auto * cloud = particles.get();
   ASSERT_TRUE(cloud);
   EXPECT_EQ(cloud->poses.size(), 100000u);
@@ -721,7 +720,7 @@ TEST_F(AMCLPredictionTest, AnInitialPoseTellsTheTransformFromTheOtherUpdate)
 
   // Before the odometry is known: the particles move, but there is no transform to tell
   initial.set(localizer_testing::initial_pose_at(4.0, 4.0, 1.0));
-  update(nav_state_);
+  update();
   EXPECT_FALSE(map_to_odom());
   ASSERT_TRUE(poses.get());
   EXPECT_NEAR(poses.get()->pose.pose.position.x, 4.0, 1e-9);
@@ -736,7 +735,7 @@ TEST_F(AMCLPredictionTest, AnInitialPoseTellsTheTransformFromTheOtherUpdate)
 
   // With the odometry known, the update that attends it tells the new transform at once
   initial.set(localizer_testing::initial_pose_at(-2.0, 3.0, -3.1));
-  update(nav_state_);
+  update();
   told = map_to_odom();
   ASSERT_TRUE(told);
   expect_same(
@@ -765,12 +764,12 @@ TEST_F(AMCLPredictionTest, TheOdometryFromTFPredictsTheSame)
     };
   const std::int64_t t0 = node_->now_ns();
   tell(t0, 5.0, 5.0, 0.0);
-  update_rt(nav_state_);
+  update_rt();
   expect_every_particle_at(easynav::isometry_from_xy_yaw(2.0, 1.0, M_PI / 2.0));
   EXPECT_FALSE(map_to_odom()) << "the first sample only starts it";
 
   tell(t0 + 100'000'000, 5.5, 5.0, 0.2);
-  update_rt(nav_state_);
+  update_rt();
   expect_every_particle_at(easynav::isometry_from_xy_yaw(2.0, 1.5, M_PI / 2.0 + 0.2));
   const auto told = map_to_odom();
   ASSERT_TRUE(told) << asker_tf_->why();
@@ -785,7 +784,7 @@ TEST_F(AMCLPredictionTest, TheOdometryFromTFPredictsTheSame)
   EXPECT_NEAR(twist.angular.z, 2.0, 1e-6);
 
   // The same sample again: nothing moves
-  update_rt(nav_state_, 3);
+  update_rt(3);
   expect_every_particle_at(easynav::isometry_from_xy_yaw(2.0, 1.5, M_PI / 2.0 + 0.2));
 }
 

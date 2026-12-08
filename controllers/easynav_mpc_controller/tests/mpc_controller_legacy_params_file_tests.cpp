@@ -26,7 +26,6 @@
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/testing/Domain.hpp"
 #include "easynav_common/testing/LogCapture.hpp"
-#include "easynav_common/types/NavState.hpp"
 #include "easynav_controller/ControllerNode.hpp"
 
 namespace
@@ -88,7 +87,6 @@ TEST_F(MpcLegacyParamsFileTest, TheControllerItLoadsCommandsTheRobotWithinThoseL
   ASSERT_TRUE(node.activate());
 
   const auto map_frame = easynav::get_tf_info().map_frame;
-  easynav::NavState nav_state;
   nav_msgs::msg::Path path;
   path.header.frame_id = map_frame;
   for (int i = 0; i <= 60; ++i) {
@@ -114,7 +112,7 @@ TEST_F(MpcLegacyParamsFileTest, TheControllerItLoadsCommandsTheRobotWithinThoseL
   double fastest = 0.0;
   easynav::testing::in_rt_cycles(
     node.component(), [&](crom::Cycle & cycle) {
-      const auto cmd = node.cycle_rt(cycle, nav_state);
+      const auto cmd = node.cycle_rt(cycle);
       ASSERT_TRUE(cmd.has_value()) << "a new command in every cycle";
       fastest = std::max(fastest, cmd->twist.linear.x);
     }, 50);

@@ -105,17 +105,15 @@ public:
    * @brief Real-time update: odometry, prediction and map -> odom.
    *
    * @param cycle The cycle it runs in.
-   * @param nav_state The current navigation state (read/write).
    */
-  void update_rt(crom::Cycle & cycle, NavState & nav_state) override;
+  void update_rt(crom::Cycle & cycle) override;
 
   /**
    * @brief The update that is not real-time: initial poses, correction, reseed, particles.
    *
    * @param cycle The cycle it runs in: its time is the time of the whole update.
-   * @param nav_state The current navigation state (read/write).
    */
-  void update(crom::Cycle & cycle, NavState & nav_state) override;
+  void update(crom::Cycle & cycle) override;
 
   /**
    * @brief Gets the current estimated pose as a transform.
@@ -155,16 +153,14 @@ protected:
   /**
    * @brief Applies the motion model to update particle poses, and tells map -> odom.
    *
-   * @param nav_state The current navigation state.
    */
-  void predict(NavState & nav_state);
+  void predict();
 
   /**
    * @brief Applies the sensor model to update particle weights.
    *
-   * @param nav_state The current navigation state.
    */
-  void correct(NavState & nav_state);
+  void correct();
 
   /**
    * @brief Replaces the worse half of the particles with copies of the better half.

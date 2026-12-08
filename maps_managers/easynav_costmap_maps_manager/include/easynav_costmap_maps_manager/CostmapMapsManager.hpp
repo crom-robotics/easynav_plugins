@@ -25,6 +25,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "crom/crom.hpp"
@@ -84,9 +85,8 @@ public:
    * dynamic map.
    *
    * @param cycle The cycle it runs in: its time is the time of the whole update.
-   * @param nav_state Current state of the navigation system.
    */
-  void update(crom::Cycle & cycle, NavState & nav_state) override;
+  void update(crom::Cycle & cycle) override;
 
   /**
    * @brief Replaces the current static map.
@@ -109,8 +109,19 @@ protected:
   std::string map_path_;
 
   /// The filters, in their order, and a warning per second for each one that fails.
-  std::vector<std::shared_ptr<CostmapFilter>> costmap_filters_;
-  std::deque<crom::Throttle> filter_failed_;
+  /// A filter, with what goes with it: how often its failures are told, and the name it
+  /// is traced with ("<plugin>.<filter>").
+  struct Filter
+  {
+    Filter(std::shared_ptr<CostmapFilter> filter, const std::string & name)
+    : filter(std::move(filter)), failed(std::chrono::seconds(1)), span(name) {}
+
+    std::shared_ptr<CostmapFilter> filter;
+    crom::Throttle failed;
+    crom::SpanName span;
+  };
+  // In the order they run; a deque: none of them moves.
+  std::deque<Filter> costmap_filters_;
 
 private:
   /// @brief Publishes the base map: whoever arrives later still gets it.

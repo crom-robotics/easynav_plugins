@@ -185,7 +185,7 @@ struct InflationBench
       node, [&](crom::Cycle & cycle) {
         easynav::CostmapLayers layers{base, map};
         layers.obstacle_bounds = bounds;
-        filter.update(cycle, tf, nav_state, layers);
+        filter.update(cycle, tf, layers);
       });
   }
 
@@ -197,7 +197,6 @@ struct InflationBench
   crom::Component node;
   crom::Tf tf;
   TestInflationFilter filter;
-  easynav::NavState nav_state;
   easynav::Costmap2D base;
   easynav::Costmap2D map;
   std::optional<easynav::ObstacleBounds> bounds;  // Unknown: the whole map.

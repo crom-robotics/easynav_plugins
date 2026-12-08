@@ -49,7 +49,6 @@
 
 #include "easynav_common/RobotGeometry.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
-#include "easynav_common/types/NavState.hpp"
 
 #include "easynav_costmap_common/cost_values.hpp"
 
@@ -110,7 +109,7 @@ InflationFilter::on_initialize()
 
 void
 InflationFilter::update(
-  crom::Cycle & /*cycle*/, crom::Tf & /*tf*/, NavState & /*nav_state*/, CostmapLayers & layers)
+  crom::Cycle & /*cycle*/, crom::Tf & /*tf*/, CostmapLayers & layers)
 {
   Costmap2D & dynamic_map = layers.map;
 

@@ -28,7 +28,6 @@
 
 #include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_common/TFInfo.hpp"
-#include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_localizer/AMCLLocalizer.hpp"
@@ -179,7 +178,7 @@ protected:
   }
 
   /// The wall seen 1 m ahead, from the robot footprint.
-  void see_the_wall(easynav::NavState & nav_state)
+  void see_the_wall()
   {
     sensors_.tell("scan", wall_ahead());
   }
@@ -198,19 +197,18 @@ TEST_F(AMCLScoresTest, TheScoresTellARightPoseFromAWrongOne)
     Parameters()
     .set("scores_localizer.num_particles", 100)
     .set("scores_localizer.random_particles_max_fraction", 0.25), "scores_localizer");
-  easynav::NavState nav_state;
   map_server_.tell(walled_map());
-  see_the_wall(nav_state);
+  see_the_wall();
 
   place_all(*localizer, 0.0);  // where the robot is: the wall 1 m ahead
-  localizer->correct(nav_state);
+  localizer->correct();
   ASSERT_TRUE(localizer->quality_.has_data());
   EXPECT_GT(localizer->quality_.match_score(), 0.8);
 
   // All of them 0.5 m off, still a compact cloud: the scan misses the wall.
   place_all(*localizer, -0.5);
   for (int i = 0; i < 40; ++i) {
-    localizer->correct(nav_state);
+    localizer->correct();
   }
   EXPECT_LT(localizer->quality_.match_score(), 0.1);
   EXPECT_LT(localizer->quality_.quality_ratio(), 0.5) << "a drop from the first level";
@@ -331,12 +329,11 @@ TEST_F(AMCLScoresTest, AManyParticlesPlaceWinsOverOneHeavyParticle)
 TEST_F(AMCLScoresTest, PointsOutOfTheMapAreMisses)
 {
   auto localizer = make_named("border_localizer", 10);
-  easynav::NavState nav_state;
   map_server_.tell(walled_map());
-  see_the_wall(nav_state);
+  see_the_wall();
   // 0.9 m beyond the map's +x border (2 m): every point is out of the map
   place_all(*localizer, 2.0);
-  localizer->correct(nav_state);
+  localizer->correct();
   for (const auto & p : localizer->particles_) {
     EXPECT_GT(p.possible_hits, 0);
     EXPECT_EQ(p.hits, 0);
@@ -409,16 +406,15 @@ TEST_F(AMCLScoresTest, WeightsOfZeroStillGiveAFiniteEstimate)
 TEST_F(AMCLScoresTest, TheCorrectionWeighsEachParticleByItsHits)
 {
   auto localizer = make_named("weights_localizer", 4);
-  easynav::NavState nav_state;
   map_server_.tell(walled_map());
-  see_the_wall(nav_state);
+  see_the_wall();
   auto & ps = localizer->particles_;
   // On the pose, turned so that it misses, half a meter short, and out of the map
   ps[0].pose = easynav::isometry_from_xy_yaw(0.0, 0.0, 0.0);
   ps[1].pose = easynav::isometry_from_xy_yaw(0.0, 0.0, M_PI);
   ps[2].pose = easynav::isometry_from_xy_yaw(-0.5, 0.0, 0.0);
   ps[3].pose = easynav::isometry_from_xy_yaw(50.0, 50.0, 0.0);
-  localizer->correct(nav_state);
+  localizer->correct();
   EXPECT_GT(ps[0].hits, 0);
   EXPECT_EQ(ps[0].hits, ps[0].possible_hits);
   for (int i = 1; i < 4; ++i) {
@@ -435,7 +431,7 @@ TEST_F(AMCLScoresTest, TheCorrectionWeighsEachParticleByItsHits)
   for (auto & p : ps) {
     p.hits = p.possible_hits = 0;
   }
-  localizer->correct(nav_state);
+  localizer->correct();
   EXPECT_EQ(ps[1].hits, ps[1].possible_hits);
   EXPECT_DOUBLE_EQ(ps[0].weight, 0.5);
   EXPECT_DOUBLE_EQ(ps[1].weight, 0.5);
@@ -445,10 +441,9 @@ TEST_F(AMCLScoresTest, TheUpdateTellsTheScoresOnDiagnostics)
 {
   localizer_testing::Diagnostics diagnostics;
   auto localizer = make(localizer_testing::exact("scores"), "scores");
-  easynav::NavState nav_state;
-  update_rt(nav_state);
+  update_rt();
   EXPECT_FALSE(diagnostics.status()) << "only the update that corrects tells";
-  update(nav_state);
+  update();
   ASSERT_TRUE(last_pose_.has_value());
   ASSERT_TRUE(diagnostics.status());
   EXPECT_EQ(diagnostics.status()->level, diagnostic_msgs::msg::DiagnosticStatus::OK);
@@ -458,8 +453,8 @@ TEST_F(AMCLScoresTest, TheUpdateTellsTheScoresOnDiagnostics)
   EXPECT_FALSE(diagnostics.value("match_score")) << "no correction yet";
 
   map_server_.tell(walled_map());
-  see_the_wall(nav_state);
-  update(nav_state);
+  see_the_wall();
+  update();
   EXPECT_EQ(diagnostics.status()->message, "Localized");
   ASSERT_TRUE(diagnostics.value("match_score"));
   EXPECT_NEAR(*diagnostics.value("match_score"), 1.0, 1e-6);

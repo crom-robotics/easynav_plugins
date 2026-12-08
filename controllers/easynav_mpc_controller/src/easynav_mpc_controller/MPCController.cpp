@@ -323,11 +323,9 @@ MPCController::check_limits_once()
 }
 
 std::vector<Eigen::Vector3d>
-MPCController::obstacle_points(
-  const NavState & nav_state, const Eigen::VectorXd & pose, std::int64_t now)
+MPCController::obstacle_points(const Eigen::VectorXd & pose, std::int64_t now)
 {
   std::vector<Eigen::Vector3d> out;
-  (void)nav_state;
   if (!perceptions_) {
     return out;  // Not initialized: no perceptions to avoid yet.
   }
@@ -395,7 +393,7 @@ MPCController::obstacle_points(
 }
 
 void
-MPCController::publish_command(NavState & nav_state, const Eigen::VectorXd & v, std::int64_t now)
+MPCController::publish_command(const Eigen::VectorXd & v, std::int64_t now)
 {
   cmd_vel_.header.frame_id = tf_info_.robot_frame;
   cmd_vel_.header.stamp = to_stamp(now);
@@ -409,11 +407,11 @@ MPCController::publish_command(NavState & nav_state, const Eigen::VectorXd & v, 
 }
 
 void
-MPCController::stop(NavState & nav_state, std::int64_t now)
+MPCController::stop(std::int64_t now)
 {
   optimizer_.reset();
   aligning_ = rotating_ = false;
-  publish_command(nav_state, Eigen::VectorXd::Zero(layout_.nv), now);
+  publish_command(Eigen::VectorXd::Zero(layout_.nv), now);
 }
 
 Eigen::VectorXd
@@ -472,7 +470,7 @@ MPCController::publish_paths(
 }
 
 void
-MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
+MPCController::update_rt(crom::Cycle & cycle)
 {
   // The same instant for everything this update does
   const std::int64_t now = cycle.now_ns();
@@ -492,7 +490,7 @@ MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
   if (navigation != nullptr &&
     navigation->state == easynav_interfaces::msg::NavigationState::IDLE)
   {
-    stop(nav_state, now);
+    stop(now);
     return;
   }
   const nav_msgs::msg::Path * plan = plan_->get();
@@ -503,7 +501,7 @@ MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
   const auto & path = *plan;
   if (path.poses.empty()) {
     reference_.reset();
-    stop(nav_state, now);
+    stop(now);
     return;
   }
 
@@ -530,7 +528,7 @@ MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
   if (layout_.aerial()) {pose(2) = pp.position.z;}
   pose(layout_.yaw) = get_yaw(pp.orientation);
   if (!pose.allFinite()) {
-    stop(nav_state, now);
+    stop(now);
     return;
   }
   if (use_odometry_velocity_) {
@@ -572,10 +570,10 @@ MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
       Eigen::VectorXd v = Eigen::VectorXd::Zero(layout_.nv);
       v(layout_.wz) = std::clamp(
         goal_align_gain_ * yaw_error, -limits_.max_angular_vel, limits_.max_angular_vel);
-      publish_command(nav_state, v, now);
+      publish_command(v, now);
     } else {
       aligning_ = false;
-      publish_command(nav_state, Eigen::VectorXd::Zero(layout_.nv), now);
+      publish_command(Eigen::VectorXd::Zero(layout_.nv), now);
     }
     return;
   }
@@ -584,11 +582,11 @@ MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
 
   reference_.set_path(path);
   if (reference_.empty()) {
-    stop(nav_state, now);
+    stop(now);
     return;
   }
 
-  obstacles_.set(obstacle_points(nav_state, pose, now), layout_.aerial());
+  obstacles_.set(obstacle_points(pose, now), layout_.aerial());
   const double speed = layout_.aerial() ?
     std::hypot(velocity_(0), velocity_(layout_.vz)) : std::abs(velocity_(0));
   const Eigen::Vector3d position(pose(0), pose(1), layout_.aerial() ? pose(2) : 0.0);
@@ -608,7 +606,7 @@ MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
       Eigen::VectorXd v = Eigen::VectorXd::Zero(layout_.nv);
       v(layout_.wz) = std::clamp(
         goal_align_gain_ * heading_error, -limits_.max_angular_vel, limits_.max_angular_vel);
-      publish_command(nav_state, v, now);
+      publish_command(v, now);
       return;
     }
   }
@@ -626,14 +624,14 @@ MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
   if (last_result_.status == mpc::QPStatus::Solved ||
     last_result_.status == mpc::QPStatus::Inaccurate)
   {
-    publish_command(nav_state, last_result_.cmd, now);
+    publish_command(last_result_.cmd, now);
   } else {
     static crom::Throttle rarely(std::chrono::seconds(1));
     if (rarely()) {
       get_component().warn(
         "[%s] QP %s: braking", get_plugin_name().c_str(), status_name(last_result_.status));
     }
-    publish_command(nav_state, braking(elapsed), now);
+    publish_command(braking(elapsed), now);
   }
   if (last_result_.solve_ms > 1000.0 * params.dt) {
     static crom::Throttle rarely(std::chrono::seconds(5));

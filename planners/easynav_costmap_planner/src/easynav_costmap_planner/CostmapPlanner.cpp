@@ -36,7 +36,6 @@
 
 namespace easynav
 {
-
 struct GridNode
 {
   int x, y;
@@ -142,14 +141,6 @@ static void smooth_path(
 
 CostmapPlanner::CostmapPlanner()
 {
-  NavState::register_printer<nav_msgs::msg::Path>(
-    [](const nav_msgs::msg::Path & path) {
-      std::ostringstream ret;
-      ret << "{ " << to_seconds(to_ns(path.header.stamp)) << " } Path with " <<
-        path.poses.size() << " poses and length "
-          << compute_path_length(path) << " m.";
-      return ret.str();
-    });
 }
 
 void CostmapPlanner::on_initialize()
@@ -192,7 +183,7 @@ const Costmap2D * CostmapPlanner::costmap()
   return costmap_ ? &*costmap_ : nullptr;
 }
 
-void CostmapPlanner::update(crom::Cycle & cycle, NavState & /*nav_state*/)
+void CostmapPlanner::update(crom::Cycle & cycle)
 {
   const nav_msgs::msg::Goals * goals_in = goals_->get();
   const nav_msgs::msg::Odometry * robot_pose_in = robot_pose_->get();
@@ -415,7 +406,6 @@ std::vector<geometry_msgs::msg::Pose> CostmapPlanner::a_star_path(
   if (path.empty()) {path.push_back(goal);}
   return path;
 }
-
 }  // namespace easynav
 
 #include <pluginlib/class_list_macros.hpp>

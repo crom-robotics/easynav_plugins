@@ -24,7 +24,6 @@
 
 #include "crom/crom.hpp"
 
-#include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 
 namespace easynav
@@ -85,11 +84,10 @@ public:
    * @brief The work of the filter.
    * @param cycle The cycle it runs in: its time is the time of the whole update.
    * @param tf The transforms as that cycle sees them.
-   * @param nav_state Where the perceptions still are.
    * @param layers The maps of this update.
    */
   virtual void update(
-    crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state, CostmapLayers & layers) = 0;
+    crom::Cycle & cycle, crom::Tf & tf, CostmapLayers & layers) = 0;
 
   const std::string & get_plugin_name() const;
 

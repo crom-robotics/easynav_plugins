@@ -59,7 +59,7 @@ protected:
   }
 
   // A straight path ahead of a robot at the origin.
-  void navigating(easynav::NavState & nav_state)
+  void navigating()
   {
     plan_.set(mpc_test::straight_path(6.0));
     pose_.set(mpc_test::robot_at(0.0, 0.0, 0.0));
@@ -110,9 +110,8 @@ TEST_F(MpcRobotLimitsTest, WithoutAnOwnerTheDefaultsAndItsDeprecatedOnesApply)
   EXPECT_DOUBLE_EQ(mpc.limits().max_angular_vel, easynav::RobotLimits{}.max_angular_vel);
 
   // And they still do after it runs
-  easynav::NavState nav_state;
-  navigating(nav_state);
-  mpc.update(nav_state);
+  navigating();
+  mpc.update();
   EXPECT_DOUBLE_EQ(mpc.limits().max_linear_vel, 0.7);
 }
 
@@ -147,8 +146,7 @@ TEST_F(MpcRobotLimitsTest, AnOwnerKnownAfterInitializingGivesItsLimitsInTheFirst
   mpc.set_robot_limits_provider(&owner);
 
   LogCapture log;
-  easynav::NavState nav_state;  // nothing to follow yet: the limits are taken all the same
-  mpc.update(nav_state);
+  mpc.update();
   EXPECT_DOUBLE_EQ(mpc.limits().max_linear_vel, 2.0);
   EXPECT_DOUBLE_EQ(mpc.limits().max_linear_acc, 3.0);
   EXPECT_DOUBLE_EQ(mpc.limits().min_turning_radius, 4.0);
@@ -159,8 +157,8 @@ TEST_F(MpcRobotLimitsTest, AnOwnerKnownAfterInitializingGivesItsLimitsInTheFirst
 
   // Once: later cycles say nothing more
   LogCapture later;
-  mpc.update(nav_state);
-  mpc.update(nav_state);
+  mpc.update();
+  mpc.update();
   EXPECT_EQ(later.count({}, ""), 0u);
 }
 
@@ -172,10 +170,9 @@ TEST_F(MpcRobotLimitsTest, InvalidLimitsOfAnOwnerKnownLaterStopTheRobot)
   TestMpc mpc;
   mpc.initialize(node, "mpc");
   mpc.set_robot_limits_provider(&owner);
-  easynav::NavState nav_state;
-  navigating(nav_state);
+  navigating();
   LogCapture log;
-  mpc.update(nav_state);
+  mpc.update();
   EXPECT_EQ(log.count({"invalid robot limits", "max_linear_acc"}, "ERROR"), 1u);
   const auto cmd = mpc_test::command(mpc);
   EXPECT_DOUBLE_EQ(cmd.linear.x, 0.0);
@@ -194,9 +191,8 @@ TEST_F(MpcRobotLimitsTest, WarnsOfACarWithoutTurningRadiusAndOfADroneThatCannotC
     mpc.set_robot_limits_provider(&owner);
     mpc.initialize(node, "mpc");
     LogCapture log;
-    easynav::NavState nav_state;
-    mpc.update(nav_state);
-    mpc.update(nav_state);
+    mpc.update();
+    mpc.update();
     EXPECT_EQ(log.count({model, what}), 1u) << model << ": once, when it starts to run";
   }
 }
@@ -213,11 +209,10 @@ TEST_F(MpcRobotLimitsTest, LimitsThatChangeWhileItRunsApplyInTheNextCycle)
   mpc.set_robot_limits_provider(&owner);
   mpc.initialize(node, "mpc");
 
-  easynav::NavState nav_state;
-  navigating(nav_state);
+  navigating();
   double fast = 0.0;
   for (int i = 0; i < 30; ++i) {
-    mpc.update(nav_state);
+    mpc.update();
     fast = std::max(fast, mpc_test::command(mpc).linear.x);
   }
   EXPECT_GT(fast, 0.5);
@@ -226,7 +221,7 @@ TEST_F(MpcRobotLimitsTest, LimitsThatChangeWhileItRunsApplyInTheNextCycle)
   // A safely limited speed
   owner.limits.max_linear_vel = 0.2;
   for (int i = 0; i < 30; ++i) {
-    mpc.update(nav_state);
+    mpc.update();
     EXPECT_LE(mpc_test::command(mpc).linear.x, 0.2 + 1e-3) << "cycle " << i;
   }
   EXPECT_DOUBLE_EQ(mpc.limits().max_linear_vel, 0.2);
@@ -235,7 +230,7 @@ TEST_F(MpcRobotLimitsTest, LimitsThatChangeWhileItRunsApplyInTheNextCycle)
   owner.limits.max_linear_vel = 1.0;
   fast = 0.0;
   for (int i = 0; i < 30; ++i) {
-    mpc.update(nav_state);
+    mpc.update();
     fast = std::max(fast, mpc_test::command(mpc).linear.x);
   }
   EXPECT_GT(fast, 0.5);
@@ -251,13 +246,12 @@ TEST_F(MpcRobotLimitsTest, LoadedByTheControllerNodeItTakesTheLimitsOfTheNode)
   ASSERT_TRUE(node.activate());
   EXPECT_EQ(node.get_loaded_controller(), "mpc");
 
-  easynav::NavState nav_state;
-  navigating(nav_state);
+  navigating();
   LogCapture log;
   double fastest = 0.0;
   easynav::testing::in_rt_cycles(
     node.component(), [&](crom::Cycle & cycle) {
-      const auto proposed = node.cycle_rt(cycle, nav_state);
+      const auto proposed = node.cycle_rt(cycle);
       ASSERT_TRUE(proposed.has_value()) << "a new command in every cycle";
       const auto cmd = proposed->twist;
       fastest = std::max(fastest, cmd.linear.x);
@@ -276,10 +270,9 @@ TEST_F(MpcRobotLimitsTest, LoadedByTheControllerNodeItsDeprecatedLimitsReachTheN
     .set("robot_limits.max_angular_vel", 0.9).arguments());
   ASSERT_TRUE(node.configure());
   ASSERT_TRUE(node.activate());
-  easynav::NavState nav_state;
-  navigating(nav_state);
+  navigating();
   easynav::testing::in_rt_cycles(
-    node.component(), [&](crom::Cycle & cycle) {node.cycle_rt(cycle, nav_state);}, 3);
+    node.component(), [&](crom::Cycle & cycle) {node.cycle_rt(cycle);}, 3);
   const auto limits = node.get_robot_limits();
   EXPECT_DOUBLE_EQ(limits.max_linear_vel, 0.7) << "the deprecated one, as nothing else is given";
   EXPECT_DOUBLE_EQ(limits.max_angular_vel, 0.9) << "robot_limits takes precedence";

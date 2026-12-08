@@ -77,8 +77,6 @@ protected:
     EXPECT_NEAR(odom.pose.pose.position.y, y, tolerance);
     EXPECT_NEAR(angle_diff(easynav::get_yaw(odom.pose.pose.orientation), yaw), 0.0, tolerance);
   }
-
-  easynav::NavState nav_state_;
 };
 
 TEST_F(AMCLLocalizerInitialPoseTest, StartsWhereItsParametersSay)
@@ -102,12 +100,12 @@ TEST_F(AMCLLocalizerInitialPoseTest, AnInitialPoseOnItsTopicIsAttendedInTheUpdat
 
   // Nothing happens when it arrives: it is the update that attends it
   expect_at(kX0, kY0, kYaw0, 1e-6);
-  update(nav_state_);
+  update();
   expect_at(x1, y1, yaw1);
 
   // And only once: the particles are not drawn again in the updates that follow
   localizer_->place_all(5.0, 5.0, 0.0);
-  update(nav_state_, 3);
+  update(3);
   expect_at(5.0, 5.0, 0.0);
 }
 
@@ -117,9 +115,9 @@ TEST_F(AMCLLocalizerInitialPoseTest, TheRealTimeUpdateDoesNotAttendInitialPoses)
   auto rviz = other("rviz");
   auto pub = initial_poses(rviz);
   pub.set(initial_pose_at(3.0, 3.0, 1.0));
-  update_rt(nav_state_, 3);
+  update_rt(3);
   expect_at(kX0, kY0, kYaw0, 1e-6);
-  update(nav_state_);
+  update();
   expect_at(3.0, 3.0, 1.0);
 }
 
@@ -133,7 +131,7 @@ TEST_F(AMCLLocalizerInitialPoseTest, EveryInitialPoseBetweenTwoUpdatesIsAttended
   pub.set(initial_pose_at(1.0, 1.0, 0.1));
   pub.set(initial_pose_at(2.0, 2.0, 0.2));
   pub.set(initial_pose_at(3.0, -3.0, 0.3));
-  update(nav_state_);
+  update();
 
   // None is skipped, and the last one is where the particles end
   EXPECT_EQ(log.count({"reinitialized 100 particles"}, "INFO"), 3u);
@@ -153,14 +151,14 @@ TEST_F(AMCLLocalizerInitialPoseTest, ABadInitialPoseBetweenGoodOnesOnlyLosesItse
   auto bad = initial_pose_at(2.0, 2.0, 0.2);
   bad.header.frame_id = "odom";
   pub.set(bad);
-  update(nav_state_);
+  update();
   expect_at(1.0, 1.0, 0.1);
   EXPECT_EQ(log.count({"in frame 'odom' but expected 'map'"}), 1u);
 
   // The other way around: the good one after the bad one
   pub.set(bad);
   pub.set(initial_pose_at(-1.0, 4.0, -0.5));
-  update(nav_state_);
+  update();
   expect_at(-1.0, 4.0, -0.5);
   EXPECT_EQ(log.count({"in frame 'odom' but expected 'map'"}), 2u);
 }
@@ -173,12 +171,12 @@ TEST_F(AMCLLocalizerInitialPoseTest, AnInitialPoseFromBeforeItStartedIsNotAttend
   pub.set(initial_pose_at(7.0, 7.0, 1.0));
 
   make(parameters());
-  update(nav_state_, 2);
+  update(2);
   expect_at(kX0, kY0, kYaw0, 1e-6);
 
   // One given after it started is
   pub.set(initial_pose_at(-2.0, 1.0, 0.5));
-  update(nav_state_);
+  update();
   expect_at(-2.0, 1.0, 0.5);
 }
 

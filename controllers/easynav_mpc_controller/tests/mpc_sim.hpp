@@ -41,7 +41,6 @@
 #include "easynav_common/RobotGeometry.hpp"
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/testing/Domain.hpp"
-#include "easynav_common/types/NavState.hpp"
 #include "easynav_controller/ControllerNode.hpp"
 #include "easynav_mpc_controller/MPCController.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
@@ -131,7 +130,6 @@ inline Result run(const Scenario & sc)
   const auto limits = node.get_robot_limits();
 
   const auto tf_info = easynav::get_tf_info();
-  easynav::NavState nav_state;
   std::vector<Eigen::Vector3d> path_pts = sc.path;
   if (!aerial) {
     for (auto & p : path_pts) {
@@ -210,7 +208,7 @@ inline Result run(const Scenario & sc)
       }
 
       // The command it gives; with none, the robot keeps the last one.
-      if (const auto given = mpc.internal_update_rt(cycle, nav_state)) {
+      if (const auto given = mpc.internal_update_rt(cycle)) {
         held = given->twist;
       }
       const auto cmd = held;

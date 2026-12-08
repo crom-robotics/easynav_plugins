@@ -67,7 +67,6 @@ protected:
     EXPECT_EQ(mpc.obstacles_out().readers(), 1u);
 
     const auto tf_info = easynav::get_tf_info();
-    easynav::NavState nav_state;
     plan.set(mpc_test::straight_path(2.0));
     pose.set(mpc_test::robot_at(0.0, 0.0, 0.0));
 
@@ -83,7 +82,7 @@ protected:
     // The robot at the map's origin: points are filtered by height in its frame
     mpc.get_rt_tf().set_static(
       tf_info.map_frame, tf_info.robot_frame, crom::Transform::from_translation(0.0, 0.0, 0.0));
-    mpc.update(nav_state);
+    mpc.update();
 
     std::set<double> xs;
     const auto * cloud = cloud_in.get();

@@ -29,7 +29,6 @@
 #include "nav_msgs/msg/path.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 
-#include "easynav_common/types/NavState.hpp"
 #include "easynav_common/types/TFInfo.hpp"
 #include "easynav_core/ControllerMethodBase.hpp"
 #include "easynav_core/RobotLimits.hpp"
@@ -60,7 +59,7 @@ public:
   ~MPCController() override = default;
 
   void on_initialize() override;
-  void update_rt(crom::Cycle & cycle, NavState & nav_state) override;
+  void update_rt(crom::Cycle & cycle) override;
 
   /// The QP status and solve time of the last cycle (tests, diagnostics).
   const mpc::MPCResult & last_result() const {return last_result_;}
@@ -75,11 +74,10 @@ protected:
   void check_limits_once();
   /// The perceived points the MPC avoids, in the map frame: not those on the robot itself (its
   /// own body seen by its sensors), at \p pose. \p now (ns) stamps what it publishes.
-  std::vector<Eigen::Vector3d> obstacle_points(
-    const NavState & nav_state, const Eigen::VectorXd & pose, std::int64_t now);
+  std::vector<Eigen::Vector3d> obstacle_points(const Eigen::VectorXd & pose, std::int64_t now);
   /// Gives the command (set_command()), stamped \p now (ns).
-  void publish_command(NavState & nav_state, const Eigen::VectorXd & v, std::int64_t now);
-  void stop(NavState & nav_state, std::int64_t now);
+  void publish_command(const Eigen::VectorXd & v, std::int64_t now);
+  void stop(std::int64_t now);
   /// The velocity braking from the current one within the deceleration limits.
   Eigen::VectorXd braking(double dt) const;
   void publish_paths(

@@ -26,7 +26,6 @@
 
 #include "easynav_sensors/PointPerceptionsReader.hpp"
 
-#include "easynav_common/types/NavState.hpp"
 
 #include "easynav_costmap_maps_manager/filters/CostmapFilter.hpp"
 
@@ -42,7 +41,7 @@ public:
   /// @throws std::runtime_error if a parameter is not a number.
   void on_initialize() override;
   void update(
-    crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state,
+    crom::Cycle & cycle, crom::Tf & tf,
     CostmapLayers & layers) override;
 
 protected:

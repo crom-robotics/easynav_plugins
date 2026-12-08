@@ -35,7 +35,6 @@
 #include "easynav_common/Time.hpp"
 #include "easynav_common/testing/Domain.hpp"
 #include "easynav_common/testing/LogCapture.hpp"
-#include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_planner/CostmapPlanner.hpp"
@@ -47,11 +46,11 @@ public:
   using CostmapPlanner::update;
 
   // One update, in a cycle of its component; what it gives stays, as on "/plan".
-  void update(easynav::NavState & nav_state)
+  void update()
   {
     (void)take_path();
     easynav::testing::in_cycles(
-      get_component(), [&](crom::Cycle & cycle) {CostmapPlanner::update(cycle, nav_state);});
+      get_component(), [&](crom::Cycle & cycle) {CostmapPlanner::update(cycle);});
     if (auto path = take_path()) {
       given = std::move(path);
     }
@@ -247,20 +246,18 @@ protected:
   std::unique_ptr<crom::Component> node_;
   std::shared_ptr<TestableCostmapPlanner> planner_;
   easynav::Costmap2D map_;
-  easynav::NavState nav_state_;
 };
 
 TEST_F(CostmapPlannerTest, NothingPlannedWithoutInputs)
 {
-  easynav::NavState empty;
-  planner_->update(empty);
+  planner_->update();
   EXPECT_FALSE(planner_->given.has_value());
 }
 
 TEST_F(CostmapPlannerTest, ReachableGoalProducesAPathEndingAtTheGoal)
 {
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
 
   ASSERT_TRUE(planner_->given.has_value());
   const auto p = path();
@@ -273,7 +270,7 @@ TEST_F(CostmapPlannerTest, ReachableGoalProducesAPathEndingAtTheGoal)
 TEST_F(CostmapPlannerTest, GoalOnTheRobotCellGivesASinglePose)
 {
   set_goal(0.55, 0.55);
-  planner_->update(nav_state_);
+  planner_->update();
 
   ASSERT_EQ(path().poses.size(), 1u);
 }
@@ -282,7 +279,7 @@ TEST_F(CostmapPlannerTest, PathGoesThroughTheGapOfAWall)
 {
   vertical_wall(2.05, 3.55);
   set_goal(3.05, 0.55);
-  planner_->update(nav_state_);
+  planner_->update();
 
   const auto p = path();
   ASSERT_FALSE(p.poses.empty());
@@ -294,7 +291,7 @@ TEST_F(CostmapPlannerTest, PathAroundACornerNeverCutsIt)
   // Block between robot and goal: the path turns around its corners.
   block(1.2, 0.0, 2.4, 2.6);
   set_goal(3.05, 0.55);
-  planner_->update(nav_state_);
+  planner_->update();
 
   const auto p = path();
   ASSERT_FALSE(p.poses.empty());
@@ -306,7 +303,7 @@ TEST_F(CostmapPlannerTest, PathThroughANarrowPassageStaysInside)
   // Three-cell gap in a wall: smoothing must not pull the path into its sides.
   vertical_wall(2.05, 2.05);
   set_goal(3.55, 0.55);
-  planner_->update(nav_state_);
+  planner_->update();
 
   const auto p = path();
   ASSERT_FALSE(p.poses.empty());
@@ -344,25 +341,25 @@ TEST_F(CostmapPlannerTest, UnreachableGoalsGiveAnEmptyPath)
   // Walled off.
   wall_off(1.55, 3.05);
   set_goal(1.55, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty()) << "walled off";
 
   // On a lethal cell.
   set_cell(3.05, 1.05, easynav::LETHAL_OBSTACLE);
   set_goal(3.05, 1.05);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty()) << "lethal goal";
 
   // On an inscribed (inflated) cell.
   set_cell(3.05, 2.05, easynav::INSCRIBED_INFLATED_OBSTACLE);
   set_goal(3.05, 2.05);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty()) << "inflated goal";
 
   // Behind a wall that splits the map.
   vertical_wall(2.55);
   set_goal(3.55, 0.55);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty()) << "split map";
 }
 
@@ -378,7 +375,7 @@ TEST_F(CostmapPlannerTest, ARobotInsideTheInflatedZoneLeavesIt)
     easynav::INSCRIBED_INFLATED_OBSTACLE);
 
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   const auto p = path();
   ASSERT_FALSE(p.poses.empty());
   EXPECT_NEAR(p.poses.back().pose.position.x, 3.05, 1e-6);
@@ -405,7 +402,7 @@ TEST_F(CostmapPlannerTest, LeavingTheInflatedZoneNeverCrossesLethalOrUnknownCell
   disc(0.55, 0.55, 0.25, easynav::INSCRIBED_INFLATED_OBSTACLE);
   wall_off(0.55, 0.55);
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty()) << "lethal ring";
 
   // The same, closed by unknown cells
@@ -419,7 +416,7 @@ TEST_F(CostmapPlannerTest, LeavingTheInflatedZoneNeverCrossesLethalOrUnknownCell
     }
   }
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty()) << "unknown ring";
 }
 
@@ -428,7 +425,7 @@ TEST_F(CostmapPlannerTest, LeavingTheInflatedZoneGoesNoFartherThanTheInscribedRa
   // A band of inflated cells 1 m wide around the robot, beyond its inscribed radius (0.3 m)
   disc(0.55, 0.55, 1.0, easynav::INSCRIBED_INFLATED_OBSTACLE);
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty());
 }
 
@@ -440,19 +437,19 @@ TEST_F(CostmapPlannerTest, FromAFreeCellInflatedCellsAreNotCrossed)
   }
   send_map();
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty()) << "the band is only crossed when starting inside it";
 }
 
 TEST_F(CostmapPlannerTest, UnreachableGoalDoesNotKeepThePreviousPath)
 {
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   ASSERT_FALSE(path().poses.empty());
 
   wall_off(1.55, 3.05);
   set_goal(1.55, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
 
   EXPECT_TRUE(path().poses.empty()) << "a path to the previous goal was kept";
 }
@@ -462,7 +459,7 @@ TEST_F(CostmapPlannerTest, UnreachableStaysEmptyAcrossCycles)
   wall_off(1.55, 3.05);
   set_goal(1.55, 3.05);
   for (int i = 0; i < 5; ++i) {
-    planner_->update(nav_state_);
+    planner_->update();
     EXPECT_TRUE(path().poses.empty()) << "cycle " << i;
   }
 }
@@ -471,16 +468,16 @@ TEST_F(CostmapPlannerTest, PlansAgainOnceTheGoalIsReachable)
 {
   // reachable -> unreachable -> reachable
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   ASSERT_FALSE(path().poses.empty());
 
   wall_off(1.55, 3.05);
   set_goal(1.55, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   ASSERT_TRUE(path().poses.empty());
 
   set_goal(3.05, 0.55);
-  planner_->update(nav_state_);
+  planner_->update();
   const auto p = path();
   ASSERT_FALSE(p.poses.empty());
   EXPECT_NEAR(p.poses.back().pose.position.x, 3.05, kResolution);
@@ -490,44 +487,44 @@ TEST_F(CostmapPlannerTest, PlansAgainOnceTheGoalIsReachable)
 TEST_F(CostmapPlannerTest, NoGoalClearsThePath)
 {
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   ASSERT_FALSE(path().poses.empty());
 
   send_goals(nav_msgs::msg::Goals());
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty());
 
   // A new goal after the mission ended plans normally.
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_FALSE(path().poses.empty());
 }
 
 TEST_F(CostmapPlannerTest, GoalOutsideTheMapClearsThePath)
 {
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   ASSERT_FALSE(path().poses.empty());
 
   set_goal(10.0, 10.0);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty()) << "beyond the map";
 
   set_goal(-1.0, 1.0);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty()) << "negative coordinates";
 }
 
 TEST_F(CostmapPlannerTest, GoalInAnotherFrameClearsThePath)
 {
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   ASSERT_FALSE(path().poses.empty());
 
   auto goals = goals_sent_;
   goals.header.frame_id = "odom";
   send_goals(goals);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty());
 }
 
@@ -535,7 +532,7 @@ TEST_F(CostmapPlannerTest, ThePathCarriesTheTimeOfTheCycleAndTheFrameOfTheGoals)
 {
   const std::int64_t before = node_->now_ns();
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   const auto p = path();
   ASSERT_FALSE(p.poses.empty());
   const std::int64_t stamp = easynav::to_ns(p.header.stamp);
@@ -550,7 +547,7 @@ TEST_F(CostmapPlannerTest, ThePathCarriesTheTimeOfTheCycleAndTheFrameOfTheGoals)
 TEST_F(CostmapPlannerTest, APathIsGivenInEveryUpdateAndEmptiedWhenThereIsNone)
 {
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   ASSERT_TRUE(planner_->given.has_value());
   const auto planned = planner_->given->poses.size();
   EXPECT_GT(planned, 0u);
@@ -558,14 +555,14 @@ TEST_F(CostmapPlannerTest, APathIsGivenInEveryUpdateAndEmptiedWhenThereIsNone)
 
   // Nothing changed: the same path again, not nothing (its node publishes what it gets).
   planner_->given.reset();
-  planner_->update(nav_state_);
+  planner_->update();
   ASSERT_TRUE(planner_->given.has_value());
   EXPECT_EQ(planner_->given->poses.size(), planned);
 
   // No route any more: an empty path, so the last one is not followed.
   wall_off(1.55, 3.05);
   set_goal(1.55, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   ASSERT_TRUE(planner_->given.has_value());
   EXPECT_TRUE(planner_->given->poses.empty());
 }
@@ -580,7 +577,7 @@ TEST_F(CostmapPlannerTest, GivenParametersAreRead)
     .set("planner.continuous_replan", false).set("planner.freq", 2.0));
   EXPECT_DOUBLE_EQ(planner_->get_frequency(), 2.0);
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_FALSE(path().poses.empty());
 }
 
@@ -588,7 +585,7 @@ TEST_F(CostmapPlannerTest, WithoutContinuousReplanAnAttendedGoalIsNotPlannedAgai
 {
   make_planner(easynav::testing::Parameters().set("planner.continuous_replan", false));
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   const auto first = path();
   ASSERT_FALSE(first.poses.empty());
 
@@ -596,13 +593,13 @@ TEST_F(CostmapPlannerTest, WithoutContinuousReplanAnAttendedGoalIsNotPlannedAgai
   vertical_wall(2.05, 3.55);
   send_map();
   for (int i = 0; i < 3; ++i) {
-    planner_->update(nav_state_);
+    planner_->update();
     EXPECT_EQ(path().poses, first.poses) << "cycle " << i;
   }
 
   // A new goal is planned, around the wall.
   set_goal(3.05, 0.55);
-  planner_->update(nav_state_);
+  planner_->update();
   const auto second = path();
   ASSERT_FALSE(second.poses.empty());
   EXPECT_NE(second.poses, first.poses);
@@ -612,12 +609,12 @@ TEST_F(CostmapPlannerTest, WithoutContinuousReplanAnAttendedGoalIsNotPlannedAgai
 TEST_F(CostmapPlannerTest, WithContinuousReplanAChangedMapChangesThePath)
 {
   set_goal(3.05, 0.55);
-  planner_->update(nav_state_);
+  planner_->update();
   const auto first = path();
   ASSERT_FALSE(first.poses.empty());
 
   vertical_wall(2.05, 3.55);
-  planner_->update(nav_state_);
+  planner_->update();
   const auto second = path();
   ASSERT_FALSE(second.poses.empty());
   EXPECT_GT(second.poses.size(), first.poses.size());
@@ -634,12 +631,11 @@ TEST_F(CostmapPlannerTest, TwoPlannersOfOneProcessKeepTheirOwnMemory)
   other.initialize(other_node, "planner");
 
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   ASSERT_FALSE(path().poses.empty());
 
-  easynav::NavState other_state;
   // The map, the goals and the robot: the same topics as the first one.
-  other.update(other_state);
+  other.update();
   ASSERT_TRUE(other.given.has_value());
   EXPECT_FALSE(other.given->poses.empty());
 }
@@ -647,19 +643,19 @@ TEST_F(CostmapPlannerTest, TwoPlannersOfOneProcessKeepTheirOwnMemory)
 TEST_F(CostmapPlannerTest, WithoutAMapThatMakesSenseNothingIsPlannedNorFollowed)
 {
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   ASSERT_FALSE(path().poses.empty());
 
   // A costmap in another frame: no map, so the last path is not followed any more.
   easynav::testing::LogCapture log;
   send_map("odom");
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty());
   EXPECT_EQ(log.count({"a costmap in frame 'odom', not in 'map'"}, "ERROR"), 1u);
 
   // The map again: planned again.
   send_map();
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_FALSE(path().poses.empty());
 
   // A costmap whose cells are not its size: no map either.
@@ -668,29 +664,29 @@ TEST_F(CostmapPlannerTest, WithoutAMapThatMakesSenseNothingIsPlannedNorFollowed)
   broken.header.frame_id = "map";
   broken.data.pop_back();
   costmap_out_.set(broken);
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty());
   EXPECT_EQ(log.count({"a costmap that makes no sense"}, "ERROR"), 1u);
 
   // An empty costmap (no map published by the maps manager): nowhere to plan.
   map_ = easynav::Costmap2D();
   send_map();
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_TRUE(path().poses.empty());
 }
 
 TEST_F(CostmapPlannerTest, TheMapIsTakenWhenANewOneArrivesAndKeptUntilThen)
 {
   set_goal(3.05, 3.05);
-  planner_->update(nav_state_);
+  planner_->update();
   ASSERT_FALSE(path().poses.empty());
   // No new costmap for a while: the one there was is still planned on.
   for (int i = 0; i < 3; ++i) {
-    planner_->update(nav_state_);
+    planner_->update();
     EXPECT_FALSE(path().poses.empty()) << "update " << i;
   }
   // The path is stamped no earlier than the costmap it was made on.
   const std::int64_t sent = send_map();
-  planner_->update(nav_state_);
+  planner_->update();
   EXPECT_GE(easynav::to_ns(path().header.stamp), sent);
 }

@@ -23,7 +23,6 @@
 
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_common/TFInfo.hpp"
-#include "easynav_common/types/NavState.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
 
@@ -58,7 +57,7 @@ ObstacleFilter::on_initialize()
 
 void
 ObstacleFilter::update(
-  crom::Cycle & cycle, crom::Tf & tf, [[maybe_unused]] NavState & nav_state,
+  crom::Cycle & cycle, crom::Tf & tf,
   CostmapLayers & layers)
 {
   if (!perceptions_) {

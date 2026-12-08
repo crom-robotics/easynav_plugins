@@ -34,7 +34,6 @@
 
 #include "easynav_core/PlannerMethodBase.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
-#include "easynav_common/types/NavState.hpp"
 
 namespace easynav
 {
@@ -68,9 +67,8 @@ public:
    * Computes a path from the robot's current pose to the goal using A*.
    *
    * @param cycle The cycle it runs in: its time is the time of the whole update.
-   * @param nav_state Current shared navigation state (input/output).
    */
-  void update(crom::Cycle & cycle, NavState & nav_state) override;
+  void update(crom::Cycle & cycle) override;
 
 protected:
   double cost_factor_;        ///< Scaling factor applied to cell cost values.
