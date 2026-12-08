@@ -31,6 +31,7 @@
 #include "nav_msgs/msg/path.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 
+#include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_common/Time.hpp"
 #include "easynav_common/Transforms.hpp"
 #include "easynav_common/testing/Domain.hpp"
@@ -116,6 +117,7 @@ protected:
   mpc_test::Plan plan_;
   mpc_test::Navigation navigation_;
   mpc_test::Pose pose_;
+  easynav::testing::Sensors sensors_;
 };
 
 TEST_F(MpcUpdateTest, WithNothingToFollowItCommandsNothing)
@@ -529,7 +531,7 @@ TEST_F(MpcUpdateTest, ObstaclesArePublishedOnlyForWhoLooks)
   robot_at_origin();
   plan_.set(straight_path(5.0));
   pose_.set(robot_at(0.0, 0.0, 0.0));
-  nav_state_.set("points", wall(easynav::get_tf_info().map_frame, node_->now_ns(), 24));
+  sensors_.tell("points", wall(easynav::get_tf_info().map_frame, node_->now_ns(), 24));
   mpc.update(nav_state_);
   EXPECT_EQ(mpc.obstacles(), 24u) << "avoided, looked at or not";
 
@@ -551,7 +553,7 @@ TEST_F(MpcUpdateTest, ObstaclesThatDoNotFitAreNotPublishedAndStillAvoided)
   pose_.set(robot_at(0.0, 0.0, 0.0));
   const auto map_frame = easynav::get_tf_info().map_frame;
 
-  nav_state_.set("points", wall(map_frame, node_->now_ns(), 96));  // 1.5 KiB of points
+  sensors_.tell("points", wall(map_frame, node_->now_ns(), 96));  // 1.5 KiB of points
   {
     LogCapture log;
     for (int i = 0; i < 5; ++i) {
@@ -565,7 +567,7 @@ TEST_F(MpcUpdateTest, ObstaclesThatDoNotFitAreNotPublishedAndStillAvoided)
   EXPECT_GT(command(nav_state_).linear.x, 0.0);
 
   // Fewer fit again
-  nav_state_.set("points", wall(map_frame, node_->now_ns(), 12));
+  sensors_.tell("points", wall(map_frame, node_->now_ns(), 12));
   mpc.update(nav_state_);
   ASSERT_NE(cloud.get(), nullptr);
   EXPECT_EQ(cloud.get()->width, 12u);
@@ -580,7 +582,7 @@ TEST_F(MpcUpdateTest, APerceptionWhoseFrameIsNotKnownIsLeftOut)
   const auto tf_info = easynav::get_tf_info();
 
   // Nobody said where the robot is yet: the points cannot be told from its own body
-  nav_state_.set("points", wall(tf_info.map_frame, node_->now_ns(), 24));
+  sensors_.tell("points", wall(tf_info.map_frame, node_->now_ns(), 24));
   for (int i = 0; i < 3; ++i) {
     mpc.update(nav_state_);
   }
@@ -592,7 +594,7 @@ TEST_F(MpcUpdateTest, APerceptionWhoseFrameIsNotKnownIsLeftOut)
 
   // Once it is known they are obstacles; those of a sensor nobody placed, never
   robot_at_origin();
-  nav_state_.set("ghost", wall("a_sensor_nobody_placed", node_->now_ns(), 24));
+  sensors_.tell("ghost", wall("a_sensor_nobody_placed", node_->now_ns(), 24));
   mpc.update(nav_state_);
   EXPECT_EQ(mpc.obstacles(), 24u);
   EXPECT_EQ(cloud.get()->width, 24u);
@@ -620,7 +622,7 @@ TEST_F(MpcUpdateTest, PointsThatAreNoObstaclesAreLeftOut)
   perception.data.push_back(pcl::PointXYZ(1.0f, 1.5f, 2.0f));    // above it
   perception.data.push_back(pcl::PointXYZ(500.0f, 0.0f, 0.3f));  // too far to matter
   perception.data.push_back(pcl::PointXYZ(2.0f, 1.5f, 0.3f));    // the only obstacle
-  nav_state_.set("points", perception);
+  sensors_.tell("points", perception);
   mpc.update(nav_state_);
   EXPECT_EQ(mpc.obstacles(), 1u);
   EXPECT_TRUE(is_finite(command(nav_state_)));
@@ -629,11 +631,11 @@ TEST_F(MpcUpdateTest, PointsThatAreNoObstaclesAreLeftOut)
   easynav::PointPerception empty;
   empty.frame_id = tf_info.map_frame;
   empty.valid = true;
-  nav_state_.set("points", empty);
+  sensors_.tell("points", empty);
   mpc.update(nav_state_);
   EXPECT_EQ(mpc.obstacles(), 0u);
   perception.valid = false;
-  nav_state_.set("points", perception);
+  sensors_.tell("points", perception);
   mpc.update(nav_state_);
   EXPECT_EQ(mpc.obstacles(), 0u);
 }
@@ -656,7 +658,7 @@ TEST_F(MpcUpdateTest, ObstaclesAreSeenWhereTheFramesSayTheSensorIs)
   perception.stamp = node_->now_ns();
   perception.valid = true;
   perception.data.push_back(pcl::PointXYZ(1.0f, 0.5f, 0.0f));  // ahead, to its left
-  nav_state_.set("points", perception);
+  sensors_.tell("points", perception);
   mpc.update(nav_state_);
   ASSERT_EQ(mpc.obstacles(), 1u);
   ASSERT_NE(cloud.get(), nullptr);

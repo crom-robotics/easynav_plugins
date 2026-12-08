@@ -22,6 +22,7 @@
 
 #include "gtest/gtest.h"
 
+#include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/testing/LogCapture.hpp"
 #include "easynav_common/types/NavState.hpp"
@@ -62,7 +63,7 @@ protected:
     for (std::size_t i = 0; i < heights.size(); ++i) {
       perception.data.push_back(pcl::PointXYZ(1.0f, 0.2f * static_cast<float>(i), heights[i]));
     }
-    nav_state.set("scan", perception);
+    sensors_.tell("scan", perception);
 
     LogCapture log;
     localizer->correct(nav_state);
@@ -112,7 +113,7 @@ TEST_F(CostmapAMCLMinHeightTest, WithoutMapNothingIsCorrected)
 {
   auto localizer = make();
   easynav::NavState nav_state;
-  nav_state.set("scan", wall_ahead());
+  sensors_.tell("scan", wall_ahead());
   LogCapture log;
   for (int i = 0; i < 20; ++i) {
     localizer->correct(nav_state);
@@ -125,7 +126,7 @@ TEST_F(CostmapAMCLMinHeightTest, AMapOnMapThatMakesNoSenseIsNotTakenAndTheOneThe
 {
   auto localizer = make();
   easynav::NavState nav_state;
-  nav_state.set("scan", wall_ahead());
+  sensors_.tell("scan", wall_ahead());
   map_server_.tell(easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
   localizer->correct(nav_state);
   ASSERT_TRUE(localizer->quality_.has_data()) << "the map is taken";
@@ -154,7 +155,7 @@ TEST_F(CostmapAMCLMinHeightTest, AnEmptyMapCorrectsNothing)
 {
   auto localizer = make();
   easynav::NavState nav_state;
-  nav_state.set("scan", wall_ahead());
+  sensors_.tell("scan", wall_ahead());
   map_server_.tell(easynav::Costmap2D());
   LogCapture log;
   localizer->correct(nav_state);
@@ -176,7 +177,7 @@ TEST_F(CostmapAMCLMinHeightTest, AnEmptyOrInvalidPerceptionGivesNoPoints)
   easynav::PointPerception perception;
   perception.frame_id = easynav::get_tf_info().robot_footprint_frame;
   perception.valid = true;
-  nav_state.set("scan", perception);
+  sensors_.tell("scan", perception);
   {
     LogCapture log;
     localizer->correct(nav_state);
@@ -192,7 +193,7 @@ TEST_F(CostmapAMCLMinHeightTest, PointsInAFrameNobodyToldAboutAreLeftOut)
   map_server_.tell(easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
   auto perception = wall_ahead();
   perception.frame_id = "a_laser_without_transform";
-  nav_state.set("scan", perception);
+  sensors_.tell("scan", perception);
   localizer->correct(nav_state);
   EXPECT_FALSE(localizer->quality_.has_data());
 

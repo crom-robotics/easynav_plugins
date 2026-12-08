@@ -33,6 +33,7 @@
 #include "easynav_common/types/TFInfo.hpp"
 #include "easynav_core/ControllerMethodBase.hpp"
 #include "easynav_core/RobotLimits.hpp"
+#include "easynav_sensors/PointPerceptionsReader.hpp"
 #include "easynav_mpc_controller/MPCOptimizer.hpp"
 #include "easynav_mpc_controller/Obstacles.hpp"
 #include "easynav_mpc_controller/Reference.hpp"
@@ -119,6 +120,8 @@ protected:
   std::optional<crom::In<nav_msgs::msg::Path>> plan_;  ///< The path to follow: "/plan".
   /// Where the robot is, and how it moves: "/odometry/filtered".
   std::optional<crom::In<nav_msgs::msg::Odometry>> robot_pose_;
+  /// What the sensors see, each in its frame: "/perceptions/points".
+  std::optional<PointPerceptionsReader> perceptions_;
   /// Is there a mission, and its tolerances: "/navigation_state".
   std::optional<crom::In<easynav_interfaces::msg::NavigationState>> navigation_state_;
   std::optional<crom::Out<nav_msgs::msg::Path>> predicted_pub_;

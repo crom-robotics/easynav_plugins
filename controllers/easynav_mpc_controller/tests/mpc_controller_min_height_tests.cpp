@@ -28,6 +28,7 @@
 
 #include "sensor_msgs/msg/point_cloud2.hpp"
 
+#include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_common/testing/Domain.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
 
@@ -60,6 +61,7 @@ protected:
     crom::Component viewer("viewer", "/", Parameters().arguments());
     mpc_test::Plan plan;
     mpc_test::Pose pose;
+    easynav::testing::Sensors sensors_;
     auto cloud_in = viewer.connect<sensor_msgs::msg::PointCloud2>(
       "/controller_node/mpc/obstacles");
     EXPECT_EQ(mpc.obstacles_out().readers(), 1u);
@@ -76,7 +78,7 @@ protected:
     perception.data.push_back(pcl::PointXYZ(-0.5f, 0.0f, 0.05f));
     perception.data.push_back(pcl::PointXYZ(-1.0f, 0.0f, 0.08f));
     perception.data.push_back(pcl::PointXYZ(-1.5f, 0.0f, 0.20f));
-    nav_state.set("scan", perception);
+    sensors_.tell("scan", perception);
 
     // The robot at the map's origin: points are filtered by height in its frame
     mpc.get_rt_tf().set_static(

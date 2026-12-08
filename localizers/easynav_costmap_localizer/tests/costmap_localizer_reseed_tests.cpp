@@ -30,6 +30,7 @@
 
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 
+#include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
@@ -89,7 +90,7 @@ TEST_F(CostmapAMCLReseedTest, PredictAndReseedOnTwoThreadsKeepEveryParticleOnThe
   for (int i = 0; i < 40; ++i) {
     perception.data.push_back(pcl::PointXYZ(3.0f, -1.0f + 0.05f * i, 0.3f));
   }
-  corrections.set("scan", perception);
+  sensors_.tell("scan", perception);
 
   auto robot = other("robot");
   auto odom_pub = robot.connect_out<nav_msgs::msg::Odometry>("odom");
@@ -416,7 +417,7 @@ TEST_F(CostmapAMCLReseedTest, AFewParticlesAreReseededWithoutEnd)
     // And the rest of it works with so few
     easynav::NavState nav_state;
     map_server_.tell(easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0));
-    nav_state.set("scan", wall_ahead());
+    sensors_.tell("scan", wall_ahead());
     localizer->on_odometry(localizer_testing::odometry_at(0.0, 0.0, 0.0));
     update_rt(nav_state, 2);
     update(nav_state, 2);
@@ -439,7 +440,7 @@ TEST_F(CostmapAMCLReseedTest, TheUpdateReseedsWhenItsTimeComesAndNotBefore)
 
   // Never: the hits pile up
   make(localizer_testing::exact("test").set("test.reseed_freq", 0.0));
-  nav_state.set("scan", wall_ahead());
+  sensors_.tell("scan", wall_ahead());
   update(nav_state);
   const int points = localizer_->particles_[0].possible_hits;
   ASSERT_GT(points, 0);
@@ -450,7 +451,7 @@ TEST_F(CostmapAMCLReseedTest, TheUpdateReseedsWhenItsTimeComesAndNotBefore)
 
   // In every update: they start again each time
   make(localizer_testing::exact("test").set("test.reseed_freq", 1e9));
-  nav_state.set("scan", wall_ahead());
+  sensors_.tell("scan", wall_ahead());
   update(nav_state, 5);
   for (const auto & p : localizer_->particles_) {
     EXPECT_EQ(p.possible_hits, 0);

@@ -38,6 +38,7 @@
 #include "nav_msgs/msg/odometry.hpp"
 
 #include "easynav_core/LocalizerMethodBase.hpp"
+#include "easynav_sensors/PointPerceptionsReader.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_localizer/LocalizationQuality.hpp"
 
@@ -239,6 +240,8 @@ protected:
 
   /// The map the particles are weighed against: "/map", latched.
   std::optional<crom::In<nav_msgs::msg::OccupancyGrid>> map_in_;
+  /// What the sensors see, each in its frame: "/perceptions/points".
+  std::optional<PointPerceptionsReader> perceptions_;
   /// The last map from "/map" that made sense, as a costmap; none yet at first.
   std::optional<Costmap2D> base_map_;
 

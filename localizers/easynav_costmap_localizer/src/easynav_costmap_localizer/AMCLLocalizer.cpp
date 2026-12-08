@@ -354,6 +354,7 @@ AMCLLocalizer::on_initialize()
   crom::Options map_options;
   map_options.transient_local = true;
   map_in_.emplace(get_component().connect<nav_msgs::msg::OccupancyGrid>("/map", map_options));
+  perceptions_.emplace(get_component());
   base_map_.reset();
 
   init_pose_in_.emplace(
@@ -772,9 +773,12 @@ AMCLLocalizer::predict([[maybe_unused]] NavState & nav_state)
 }
 
 void
-AMCLLocalizer::correct(NavState & nav_state)
+AMCLLocalizer::correct([[maybe_unused]] NavState & nav_state)
 {
-  const auto & perceptions = nav_state.get_no_group<PointPerception>();
+  if (!perceptions_) {
+    throw std::runtime_error("AMCLLocalizer: not initialized");
+  }
+  const auto & perceptions = perceptions_->read();
   if (perceptions.empty()) {
     if (rarely_no_perceptions_()) {
       get_component().warn("There are no points perceptions");

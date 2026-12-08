@@ -33,6 +33,7 @@
 #include "Eigen/Core"
 #include "crom/crom.hpp"
 #include "geometry_msgs/msg/twist_stamped.hpp"
+#include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_interfaces/msg/navigation_state.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/path.hpp"
@@ -145,6 +146,8 @@ inline Result run(const Scenario & sc)
   // What a localizer gives, on "/odometry/filtered".
   crom::Component localizer("localizer_node", "/", easynav::testing::Parameters().arguments());
   auto robot_pose = localizer.connect_out<nav_msgs::msg::Odometry>("/odometry/filtered");
+  // What the sensors see.
+  easynav::testing::Sensors sensors_;
   // What a goal manager tells: a mission, with the tolerances of the scenario.
   crom::Component system("system_node", "/", easynav::testing::Parameters().arguments());
   auto navigation = system.connect_out<easynav_interfaces::msg::NavigationState>(
@@ -202,7 +205,7 @@ inline Result run(const Scenario & sc)
           std::sin(yaw) * b.x() + std::cos(yaw) * b.y(), b.z());
           perception.data.push_back(pcl::PointXYZ(w.x(), w.y(), w.z()));
         }
-        nav_state.set("points", perception);
+        sensors_.tell("points", perception);
       }
 
       mpc.update_rt(cycle, nav_state);

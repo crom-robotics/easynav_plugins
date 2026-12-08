@@ -30,6 +30,7 @@
 
 #include "crom/crom.hpp"
 
+#include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/testing/Domain.hpp"
 #include "easynav_common/testing/LogCapture.hpp"
@@ -140,6 +141,7 @@ protected:
 
     easynav::NavState nav_state;
     Maps maps;
+    easynav::testing::Sensors sensors_;
     maps.map = easynav::Costmap2D(20, 20, 0.1, 0.0, 0.0, easynav::FREE_SPACE);
 
     std::vector<pcl::PointXYZ> points;
@@ -147,7 +149,7 @@ protected:
       const float xy = 0.25f + 0.5f * static_cast<float>(i);
       points.push_back(pcl::PointXYZ(xy, xy, heights[i]));
     }
-    nav_state.set("scan", perception_of(points, "map", node.now_ns()));
+    sensors_.tell("scan", perception_of(points, "map", node.now_ns()));
 
     update(node, tf, filter, nav_state, maps);
 
@@ -178,6 +180,7 @@ protected:
 
     easynav::NavState nav_state;
     Maps maps;
+    easynav::testing::Sensors sensors_;
     maps.map = easynav::Costmap2D(400, 400, 0.1, -20.0, -20.0, easynav::FREE_SPACE);
     std::optional<Localizer> localizer;
     if (robot) {
@@ -190,7 +193,7 @@ protected:
       localizer->tell(pose);
     }
 
-    nav_state.set("scan", perception_of(points, "map", node.now_ns()));
+    sensors_.tell("scan", perception_of(points, "map", node.now_ns()));
 
     update(node, tf, filter, nav_state, maps);
 
@@ -344,6 +347,7 @@ struct FilterBench
   easynav::NavState nav_state;
   Maps maps;
   Localizer localizer;
+  easynav::testing::Sensors sensors;
 };
 
 }  // namespace
@@ -354,8 +358,8 @@ TEST_F(CostmapObstacleFilterTest, APerceptionInASensorFrameIsMarkedWhereItsTrans
   // The laser at (1.02, 0.52) looking along y: what it sees 0.5 m ahead is at (1.02, 1.02).
   ASSERT_TRUE(
     bench.tf.set_static("map", "laser", crom::Transform::from_xy_yaw(1.02, 0.52, M_PI / 2.0)));
-  bench.nav_state.set(
-    "scan", perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "laser", bench.node.now_ns()));
+  bench.sensors.tell("scan",
+    perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "laser", bench.node.now_ns()));
 
   const std::int64_t now = update(bench.node, bench.tf, bench.filter, bench.nav_state, bench.maps);
 
@@ -372,8 +376,7 @@ TEST_F(CostmapObstacleFilterTest, TheHeightIsTheOneInTheMapFrame)
   // A sensor 1 m high: what it sees 0.95 m below itself is a floor hit.
   crom::Transform high = crom::Transform::from_translation(1.0, 1.0, 1.0);
   ASSERT_TRUE(bench.tf.set_static("map", "camera", high));
-  bench.nav_state.set(
-    "scan", perception_of(
+  bench.sensors.tell("scan", perception_of(
       {pcl::PointXYZ(0.52f, 0.02f, -0.95f), pcl::PointXYZ(1.02f, 0.02f, -0.5f)}, "camera",
       bench.node.now_ns()));
 
@@ -388,8 +391,8 @@ TEST_F(CostmapObstacleFilterTest, AMovingTransformGivesItsStampToTheMap)
   FilterBench bench;
   const std::int64_t told = bench.node.now_ns() - 10'000'000;
   ASSERT_TRUE(bench.tf.set("map", "laser", told, crom::Transform::from_xy_yaw(1.02, 1.02, 0.0)));
-  bench.nav_state.set(
-    "scan", perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "laser", bench.node.now_ns()));
+  bench.sensors.tell("scan",
+    perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "laser", bench.node.now_ns()));
 
   update(bench.node, bench.tf, bench.filter, bench.nav_state, bench.maps);
 
@@ -400,8 +403,8 @@ TEST_F(CostmapObstacleFilterTest, AMovingTransformGivesItsStampToTheMap)
 TEST_F(CostmapObstacleFilterTest, WithoutItsTransformAPerceptionMarksNothingUntilItIsTold)
 {
   FilterBench bench;
-  bench.nav_state.set(
-    "scan", perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "laser", bench.node.now_ns()));
+  bench.sensors.tell("scan",
+    perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "laser", bench.node.now_ns()));
 
   for (int i = 0; i < 3; ++i) {
     const std::int64_t now = update(bench.node, bench.tf, bench.filter, bench.nav_state,
@@ -425,11 +428,11 @@ TEST_F(CostmapObstacleFilterTest, PerceptionsOfSeveralSensorsAreFused)
   ASSERT_TRUE(
     bench.tf.set_static("map", "back", crom::Transform::from_xy_yaw(3.02, 3.02, M_PI)));
   const auto stamp = bench.node.now_ns();
-  bench.nav_state.set("front", perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "front", stamp));
-  bench.nav_state.set("back", perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "back", stamp));
-  bench.nav_state.set("here", perception_of({pcl::PointXYZ(0.52f, 3.52f, 0.3f)}, "map", stamp));
+  bench.sensors.tell("front", perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "front", stamp));
+  bench.sensors.tell("back", perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "back", stamp));
+  bench.sensors.tell("here", perception_of({pcl::PointXYZ(0.52f, 3.52f, 0.3f)}, "map", stamp));
   // One whose transform nobody tells does not keep the others out.
-  bench.nav_state.set("lost", perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "nowhere", stamp));
+  bench.sensors.tell("lost", perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "nowhere", stamp));
 
   update(bench.node, bench.tf, bench.filter, bench.nav_state, bench.maps);
 
@@ -444,8 +447,8 @@ TEST_F(CostmapObstacleFilterTest, APerceptionThatIsNotValidMarksNothing)
   FilterBench bench;
   auto perception = perception_of({pcl::PointXYZ(1.02f, 1.02f, 0.3f)}, "map", 0);
   perception.valid = false;
-  bench.nav_state.set("scan", perception);
-  bench.nav_state.set("empty", perception_of({}, "map", bench.node.now_ns()));
+  bench.sensors.tell("scan", perception);
+  bench.sensors.tell("empty", perception_of({}, "map", bench.node.now_ns()));
 
   EXPECT_NO_THROW(update(bench.node, bench.tf, bench.filter, bench.nav_state, bench.maps));
   EXPECT_EQ(marked_cells(bench.map()), 0u);
@@ -464,8 +467,7 @@ TEST_F(CostmapObstacleFilterTest, PointsThatAreNowhereOrOutsideTheMapAreLeftOut)
     pose.pose.pose.position.x = 2.0;
     pose.pose.pose.position.y = 2.0;
     bench.localizer.tell(pose);
-    bench.nav_state.set(
-      "scan", perception_of(
+    bench.sensors.tell("scan", perception_of(
         {pcl::PointXYZ(nan, 1.0f, 0.3f), pcl::PointXYZ(1.0f, nan, 0.3f),
           pcl::PointXYZ(inf, 1.0f, 0.3f), pcl::PointXYZ(1.0f, -inf, 0.3f),
           pcl::PointXYZ(1.0f, 1.0f, nan), pcl::PointXYZ(1e30f, 1.0f, 0.3f),
@@ -492,8 +494,7 @@ TEST_F(CostmapObstacleFilterTest, PointsThatAreNowhereOrOutsideTheMapAreLeftOut)
 TEST_F(CostmapObstacleFilterTest, TheBoundsAreThoseOfThePointsThatUpdate)
 {
   FilterBench bench;
-  bench.nav_state.set(
-    "scan", perception_of(
+  bench.sensors.tell("scan", perception_of(
       {pcl::PointXYZ(1.02f, 2.52f, 0.3f), pcl::PointXYZ(3.02f, 0.52f, 0.3f),
         pcl::PointXYZ(2.02f, 2.02f, 0.3f), pcl::PointXYZ(2.02f, 2.02f, 0.01f)},
       "map", bench.node.now_ns()));
@@ -517,8 +518,7 @@ TEST_F(CostmapObstacleFilterTest, ARobotThatIsNowhereHasNoSquareAroundIt)
   pose.pose.pose.position.x = std::numeric_limits<double>::quiet_NaN();
   pose.pose.pose.position.y = std::numeric_limits<double>::infinity();
   bench.localizer.tell(pose);
-  bench.nav_state.set(
-    "scan", perception_of(
+  bench.sensors.tell("scan", perception_of(
       {pcl::PointXYZ(0.52f, 0.52f, 0.3f), pcl::PointXYZ(3.52f, 3.52f, 0.3f)}, "map",
       bench.node.now_ns()));
 
@@ -544,8 +544,8 @@ TEST_F(CostmapObstacleFilterTest, AMapWithoutCellsIsLeftAlone)
 {
   FilterBench bench;
   bench.maps.map = easynav::Costmap2D();
-  bench.nav_state.set(
-    "scan", perception_of({pcl::PointXYZ(1.0f, 1.0f, 0.3f)}, "map", bench.node.now_ns()));
+  bench.sensors.tell("scan",
+    perception_of({pcl::PointXYZ(1.0f, 1.0f, 0.3f)}, "map", bench.node.now_ns()));
 
   EXPECT_NO_THROW(update(bench.node, bench.tf, bench.filter, bench.nav_state, bench.maps));
   EXPECT_EQ(bench.map().getSizeInCellsX(), 0u);
@@ -559,8 +559,8 @@ TEST_F(CostmapObstacleFilterTest, EveryCycleMarksWhatIsSeenThen)
   for (int i = 0; i < 5; ++i) {
     bench.reset_map();
     const float x = 0.52f + 0.5f * static_cast<float>(i);
-    bench.nav_state.set(
-      "scan", perception_of({pcl::PointXYZ(x, 1.02f, 0.3f)}, "map", bench.node.now_ns()));
+    bench.sensors.tell("scan",
+      perception_of({pcl::PointXYZ(x, 1.02f, 0.3f)}, "map", bench.node.now_ns()));
     update(bench.node, bench.tf, bench.filter, bench.nav_state, bench.maps);
     EXPECT_TRUE(is_marked(bench.map(), x, 1.02)) << "cycle " << i;
     EXPECT_EQ(marked_cells(bench.map()), 1u) << "cycle " << i;

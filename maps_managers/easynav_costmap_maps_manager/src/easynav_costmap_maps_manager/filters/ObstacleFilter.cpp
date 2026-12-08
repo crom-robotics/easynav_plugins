@@ -45,6 +45,7 @@ ObstacleFilter::on_initialize()
   min_height_ = parameter("min_height", min_height_);
   update_distance_ = parameter("update_distance", update_distance_);
   robot_pose_.emplace(get_component().connect<nav_msgs::msg::Odometry>("/odometry/filtered"));
+  perceptions_.emplace(get_component());
 
   for (const auto & [name, value] : {std::pair{"min_height", min_height_},
       {"update_distance", update_distance_}})
@@ -57,9 +58,13 @@ ObstacleFilter::on_initialize()
 
 void
 ObstacleFilter::update(
-  crom::Cycle & cycle, crom::Tf & tf, NavState & nav_state, CostmapLayers & layers)
+  crom::Cycle & cycle, crom::Tf & tf, [[maybe_unused]] NavState & nav_state,
+  CostmapLayers & layers)
 {
-  const auto & perceptions = nav_state.get_no_group<PointPerception>();
+  if (!perceptions_) {
+    throw std::runtime_error("the obstacle filter was not initialized");
+  }
+  const auto & perceptions = perceptions_->read();
   if (perceptions.empty()) {
     if (no_perceptions_()) {
       get_component().warn("[%s] There are no points perceptions", plugin_name_.c_str());

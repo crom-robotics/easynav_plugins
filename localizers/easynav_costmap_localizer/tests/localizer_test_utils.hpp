@@ -36,6 +36,7 @@
 #include "easynav_common/Time.hpp"
 #include "easynav_common/Transforms.hpp"
 #include "easynav_common/testing/Domain.hpp"
+#include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_localizer/AMCLLocalizer.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
@@ -243,6 +244,7 @@ protected:
   std::shared_ptr<TestAMCLLocalizer> localizer_;
   std::optional<nav_msgs::msg::Odometry> last_pose_;
   MapServer map_server_;
+  easynav::testing::Sensors sensors_;
 };
 
 }  // namespace localizer_testing

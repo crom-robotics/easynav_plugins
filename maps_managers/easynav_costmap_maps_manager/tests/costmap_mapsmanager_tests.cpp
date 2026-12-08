@@ -31,6 +31,7 @@
 
 #include "crom/crom.hpp"
 
+#include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_common/RobotGeometry.hpp"
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/Time.hpp"
@@ -237,6 +238,7 @@ protected:
   std::unique_ptr<crom::Component> node_;
   std::unique_ptr<TestableMapsManager> manager_;
   easynav::NavState nav_state_;
+  easynav::testing::Sensors sensors_;
   // What the localizer and the planner read.
   crom::Component viewer_ {"viewer_node", "/", Parameters().arguments()};
   crom::In<OccupancyGrid> map_in_ {viewer_.connect<OccupancyGrid>("/map", latched())};
@@ -308,7 +310,7 @@ TEST_F(CostmapMapsManagerTest, WithoutAMapItsFiltersStillRun)
   perception.frame_id = "map";
   perception.valid = true;
   perception.data.push_back(pcl::PointXYZ(0.52f, 0.52f, 0.3f));
-  nav_state_.set("scan", perception);
+  sensors_.tell("scan", perception);
 
   for (int i = 0; i < 3; ++i) {
     EXPECT_NO_THROW(manager_->update(nav_state_)) << "cycle " << i;
@@ -333,7 +335,7 @@ TEST_F(CostmapMapsManagerTest, TheCostmapKeepsTheCostsAnOccupancyGridCannotSay)
   perception.frame_id = "map";
   perception.valid = true;
   perception.data.push_back(pcl::PointXYZ(0.52f, 0.52f, 0.3f));
-  nav_state_.set("scan", perception);
+  sensors_.tell("scan", perception);
   manager_->update(nav_state_);
 
   // Inscribed is 253; as an occupancy grid it would be 99, and the rest of the slope, 1-98.
@@ -890,7 +892,7 @@ TEST_F(CostmapMapsManagerTest, ObstaclesSeenThroughTheTransformsOfTheCycleAreMar
   perception.stamp = told;
   perception.valid = true;
   perception.data.push_back(pcl::PointXYZ(1.0f, 0.0f, 0.3f));
-  nav_state_.set("scan", perception);
+  sensors_.tell("scan", perception);
 
   crom::Component viewer("viewer", "/", Parameters().arguments());
   auto dynamic_maps = reader_of(viewer, "/global_costmap/costmap");
@@ -914,7 +916,7 @@ TEST_F(CostmapMapsManagerTest, ObstaclesSeenThroughTheTransformsOfTheCycleAreMar
   // The obstacle moves: the dynamic map is made again from the base map in every cycle.
   perception.data.clear();
   perception.data.push_back(pcl::PointXYZ(2.0f, 1.0f, 0.3f));
-  nav_state_.set("scan", perception);
+  sensors_.tell("scan", perception);
   manager_->update(nav_state_);
   EXPECT_EQ(dynamic().getCost(20, 10), easynav::FREE_SPACE);
   EXPECT_EQ(dynamic().getCost(21, 10), easynav::FREE_SPACE);
@@ -958,7 +960,7 @@ TEST_F(CostmapMapsManagerTest, AFilterThatFailsDoesNotKeepTheOthersNorTheMapFrom
   perception.frame_id = "map";
   perception.valid = true;
   perception.data.push_back(pcl::PointXYZ(1.02f, 1.02f, 0.3f));
-  nav_state_.set("scan", perception);
+  sensors_.tell("scan", perception);
 
   crom::Component viewer("viewer", "/", Parameters().arguments());
   auto dynamic_maps = reader_of(viewer, "/global_costmap/costmap");

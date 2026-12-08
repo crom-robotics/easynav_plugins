@@ -26,6 +26,7 @@
 
 #include "nav_msgs/msg/occupancy_grid.hpp"
 
+#include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
@@ -180,7 +181,7 @@ protected:
   /// The wall seen 1 m ahead, from the robot footprint.
   void see_the_wall(easynav::NavState & nav_state)
   {
-    nav_state.set("scan", wall_ahead());
+    sensors_.tell("scan", wall_ahead());
   }
 
   static void place_all(TestAMCLLocalizer & localizer, double x)

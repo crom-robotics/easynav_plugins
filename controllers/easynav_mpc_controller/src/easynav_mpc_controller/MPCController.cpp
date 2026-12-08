@@ -247,6 +247,7 @@ MPCController::on_initialize()
   obstacles_pub_.reset();
   plan_.emplace(component.connect<nav_msgs::msg::Path>("/plan"));
   robot_pose_.emplace(component.connect<nav_msgs::msg::Odometry>("/odometry/filtered"));
+  perceptions_.emplace(component);
   navigation_state_.emplace(
     component.connect<easynav_interfaces::msg::NavigationState>("/navigation_state"));
   predicted_pub_.emplace(
@@ -326,7 +327,11 @@ MPCController::obstacle_points(
   const NavState & nav_state, const Eigen::VectorXd & pose, std::int64_t now)
 {
   std::vector<Eigen::Vector3d> out;
-  const auto & perceptions = nav_state.get_no_group<PointPerception>();
+  (void)nav_state;
+  if (!perceptions_) {
+    return out;  // Not initialized: no perceptions to avoid yet.
+  }
+  const auto & perceptions = perceptions_->read();
   if (perceptions.empty()) {
     return out;
   }
