@@ -126,7 +126,7 @@ inline Result run(const Scenario & sc)
   easynav::ControllerNode node(params.arguments());
   easynav::MPCController mpc;
   mpc.set_robot_limits_provider(&node);
-  mpc.initialize(node.component(), "mpc");
+  mpc.initialize(node, "mpc");
   const auto limits = node.get_robot_limits();
 
   const auto tf_info = easynav::get_tf_info();
@@ -288,7 +288,7 @@ inline Result run(const Scenario & sc)
       t += dt;
     };
   easynav::testing::in_rt_cycles(
-    node.component(), step, std::numeric_limits<std::uint64_t>::max());
+    node, step, std::numeric_limits<std::uint64_t>::max());
   r.dev_mean = n ? dev_sum / n : 0.0;
   r.final_position = pos;
   r.final_yaw = yaw;

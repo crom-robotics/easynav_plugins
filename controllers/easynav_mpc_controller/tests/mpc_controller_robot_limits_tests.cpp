@@ -47,7 +47,7 @@ protected:
     easynav::ControllerNode node(parameters.arguments());
     easynav::MPCController controller;
     controller.set_robot_limits_provider(&node);
-    controller.initialize(node.component(), "ctrl");
+    controller.initialize(node, "ctrl");
     return node.get_robot_limits();
   }
 
@@ -242,15 +242,15 @@ TEST_F(MpcRobotLimitsTest, LoadedByTheControllerNodeItTakesTheLimitsOfTheNode)
     with_mpc().set("mpc.motion_model", "ackermann").set("robot_limits.max_linear_vel", 0.3)
     .set("robot_limits.min_linear_vel", 0.0).set("robot_limits.min_turning_radius", 2.0)
     .arguments());
-  ASSERT_TRUE(node.configure());
-  ASSERT_TRUE(node.activate());
+  ASSERT_TRUE(easynav::make_transition(node, crom::Transition::Configure));
+  ASSERT_TRUE(easynav::make_transition(node, crom::Transition::Activate));
   EXPECT_EQ(node.get_loaded_controller(), "mpc");
 
   navigating();
   LogCapture log;
   double fastest = 0.0;
   easynav::testing::in_rt_cycles(
-    node.component(), [&](crom::Cycle & cycle) {
+    node, [&](crom::Cycle & cycle) {
       const auto proposed = node.cycle_rt(cycle);
       ASSERT_TRUE(proposed.has_value()) << "a new command in every cycle";
       const auto cmd = proposed->twist;
@@ -268,11 +268,11 @@ TEST_F(MpcRobotLimitsTest, LoadedByTheControllerNodeItsDeprecatedLimitsReachTheN
   easynav::ControllerNode node(
     with_mpc().set("mpc.max_linear_velocity", 0.7).set("mpc.max_angular_velocity", 1.3)
     .set("robot_limits.max_angular_vel", 0.9).arguments());
-  ASSERT_TRUE(node.configure());
-  ASSERT_TRUE(node.activate());
+  ASSERT_TRUE(easynav::make_transition(node, crom::Transition::Configure));
+  ASSERT_TRUE(easynav::make_transition(node, crom::Transition::Activate));
   navigating();
   easynav::testing::in_rt_cycles(
-    node.component(), [&](crom::Cycle & cycle) {node.cycle_rt(cycle);}, 3);
+    node, [&](crom::Cycle & cycle) {node.cycle_rt(cycle);}, 3);
   const auto limits = node.get_robot_limits();
   EXPECT_DOUBLE_EQ(limits.max_linear_vel, 0.7) << "the deprecated one, as nothing else is given";
   EXPECT_DOUBLE_EQ(limits.max_angular_vel, 0.9) << "robot_limits takes precedence";

@@ -66,16 +66,16 @@ TEST_F(MpcLegacyParamsFileTest, TheFileIsRead)
   easynav::ControllerNode node(file_arguments());
   // What the file says of the controller node, and nothing of the other nodes in it
   EXPECT_DOUBLE_EQ(node.get_rt_frequency(), 30.0);
-  EXPECT_TRUE(node.component().param_given("controller_types"));
-  EXPECT_TRUE(node.component().param_given("mpc.plugin"));
-  EXPECT_FALSE(node.component().param_given("robot_limits.max_linear_vel"));
+  EXPECT_TRUE(node.param_given("controller_types"));
+  EXPECT_TRUE(node.param_given("mpc.plugin"));
+  EXPECT_FALSE(node.param_given("robot_limits.max_linear_vel"));
 }
 
 TEST_F(MpcLegacyParamsFileTest, LegacyParamsFileStillConfiguresTheLimits)
 {
   easynav::ControllerNode node(file_arguments());
-  ASSERT_TRUE(node.configure());
-  EXPECT_EQ(node.get_state(), easynav::NodeBase::State::INACTIVE);
+  ASSERT_TRUE(easynav::make_transition(node, crom::Transition::Configure));
+  EXPECT_EQ(node.state(), crom::State::Inactive);
   EXPECT_EQ(node.get_loaded_controller(), "mpc");
   expect_defaults(node.get_robot_limits());
 }
@@ -83,8 +83,8 @@ TEST_F(MpcLegacyParamsFileTest, LegacyParamsFileStillConfiguresTheLimits)
 TEST_F(MpcLegacyParamsFileTest, TheControllerItLoadsCommandsTheRobotWithinThoseLimits)
 {
   easynav::ControllerNode node(file_arguments());
-  ASSERT_TRUE(node.configure());
-  ASSERT_TRUE(node.activate());
+  ASSERT_TRUE(easynav::make_transition(node, crom::Transition::Configure));
+  ASSERT_TRUE(easynav::make_transition(node, crom::Transition::Activate));
 
   const auto map_frame = easynav::get_tf_info().map_frame;
   nav_msgs::msg::Path path;
@@ -111,7 +111,7 @@ TEST_F(MpcLegacyParamsFileTest, TheControllerItLoadsCommandsTheRobotWithinThoseL
   easynav::testing::LogCapture log;
   double fastest = 0.0;
   easynav::testing::in_rt_cycles(
-    node.component(), [&](crom::Cycle & cycle) {
+    node, [&](crom::Cycle & cycle) {
       const auto cmd = node.cycle_rt(cycle);
       ASSERT_TRUE(cmd.has_value()) << "a new command in every cycle";
       fastest = std::max(fastest, cmd->twist.linear.x);
