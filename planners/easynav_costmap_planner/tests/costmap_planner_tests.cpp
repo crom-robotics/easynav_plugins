@@ -27,9 +27,9 @@
 #include "nav_msgs/msg/goals.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/path.hpp"
-#include "rclcpp/rclcpp.hpp"
-#include "rclcpp_lifecycle/lifecycle_node.hpp"
 
+#include "easynav_common/Time.hpp"
+#include "easynav_common/testing/Domain.hpp"
 #include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
@@ -39,6 +39,14 @@ class TestableCostmapPlanner : public easynav::CostmapPlanner
 {
 public:
   using CostmapPlanner::a_star_path;
+  using CostmapPlanner::update;
+
+  // One update, in a cycle of its component.
+  void update(easynav::NavState & nav_state)
+  {
+    easynav::testing::in_cycles(
+      get_component(), [&](crom::Cycle & cycle) {CostmapPlanner::update(cycle, nav_state);});
+  }
 };
 
 class CostmapPlannerTest : public ::testing::Test
@@ -49,21 +57,12 @@ protected:
 
   void SetUp() override
   {
-    if (!rclcpp::ok()) {
-      rclcpp::init(0, nullptr);
-    }
-
-    // One node per test: initialize() declares parameters.
-    static int test_count = 0;
-    node_ = rclcpp_lifecycle::LifecycleNode::make_shared(
-      "costmap_planner_test_" + std::to_string(test_count++));
-    planner_ = std::make_shared<TestableCostmapPlanner>();
-    planner_->initialize(node_, "planner");
+    make_planner(easynav::testing::Parameters());
 
     // Free 4 x 4 m map, robot near a corner.
     map_ = easynav::Costmap2D(kCells, kCells, kResolution, 0.0, 0.0, easynav::FREE_SPACE);
     nav_state_.set("map", map_);
-    nav_state_.set("map_time", node_->now());
+    nav_state_.set("map_time", node_->now_ns());
 
     nav_msgs::msg::Odometry robot;
     robot.header.frame_id = "map";
@@ -73,11 +72,21 @@ protected:
     nav_state_.set("robot_pose", robot);
   }
 
+  // A planner in a component of its own, with those parameters. The one there was goes first.
+  void make_planner(const easynav::testing::Parameters & parameters)
+  {
+    planner_.reset();
+    node_.reset();
+    node_ = std::make_unique<crom::Component>("planner_node", "/", parameters.arguments());
+    planner_ = std::make_shared<TestableCostmapPlanner>();
+    planner_->initialize(*node_, "planner");
+  }
+
   void set_goal(double x, double y)
   {
     nav_msgs::msg::Goals goals;
     goals.header.frame_id = "map";
-    goals.header.stamp = node_->now();
+    goals.header.stamp = easynav::to_stamp(node_->now_ns());
     geometry_msgs::msg::PoseStamped goal;
     goal.header = goals.header;
     goal.pose.position.x = x;
@@ -185,7 +194,8 @@ protected:
     return nav_state_.get<nav_msgs::msg::Path>("path");
   }
 
-  rclcpp_lifecycle::LifecycleNode::SharedPtr node_;
+  easynav::testing::Domain domain_;
+  std::unique_ptr<crom::Component> node_;
   std::shared_ptr<TestableCostmapPlanner> planner_;
   easynav::Costmap2D map_;
   easynav::NavState nav_state_;
@@ -470,4 +480,119 @@ TEST_F(CostmapPlannerTest, GoalInAnotherFrameClearsThePath)
   nav_state_.set("goals", goals);
   planner_->update(nav_state_);
   EXPECT_TRUE(path().poses.empty());
+}
+
+TEST_F(CostmapPlannerTest, ThePathCarriesTheTimeOfTheCycleAndTheFrameOfTheGoals)
+{
+  const std::int64_t before = node_->now_ns();
+  set_goal(3.05, 3.05);
+  planner_->update(nav_state_);
+  const auto p = path();
+  ASSERT_FALSE(p.poses.empty());
+  const std::int64_t stamp = easynav::to_ns(p.header.stamp);
+  EXPECT_GE(stamp, before);
+  EXPECT_LE(stamp, node_->now_ns());
+  for (const auto & pose : p.poses) {
+    EXPECT_EQ(pose.header.frame_id, "map");
+    EXPECT_EQ(easynav::to_ns(pose.header.stamp), stamp);
+  }
+}
+
+TEST_F(CostmapPlannerTest, ThePathIsPublishedForWhoeverLooksAndEmptiedWhenThereIsNone)
+{
+  crom::Component viewer("viewer", "/", easynav::testing::Parameters().arguments());
+  auto paths = viewer.connect<nav_msgs::msg::Path>(
+    "planner_node/planner/path", crom::Options::with_capacity(4 * 1024 * 1024));
+
+  set_goal(3.05, 3.05);
+  planner_->update(nav_state_);
+  auto seen = paths.get();
+  ASSERT_TRUE(seen);
+  EXPECT_EQ(seen->poses.size(), path().poses.size());
+  EXPECT_EQ(seen->header.frame_id, "map");
+
+  // No route any more: who looks sees that too.
+  wall_off(1.55, 3.05);
+  set_goal(1.55, 3.05);
+  planner_->update(nav_state_);
+  seen = paths.get();
+  ASSERT_TRUE(seen);
+  EXPECT_TRUE(seen->poses.empty());
+}
+
+TEST_F(CostmapPlannerTest, GivenParametersAreRead)
+{
+  // An inflation penalty that makes the low cost cell not worth crossing... nor avoiding:
+  // what is checked is that both instances plan, each with its own values.
+  make_planner(
+    easynav::testing::Parameters().set("planner.cost_factor", 0.0)
+    .set("planner.inflation_penalty", 0.0).set("planner.heuristic_scale", 1.0)
+    .set("planner.continuous_replan", false).set("planner.freq", 2.0));
+  EXPECT_DOUBLE_EQ(planner_->get_frequency(), 2.0);
+  set_goal(3.05, 3.05);
+  planner_->update(nav_state_);
+  EXPECT_FALSE(path().poses.empty());
+}
+
+TEST_F(CostmapPlannerTest, WithoutContinuousReplanAnAttendedGoalIsNotPlannedAgain)
+{
+  make_planner(easynav::testing::Parameters().set("planner.continuous_replan", false));
+  set_goal(3.05, 3.05);
+  planner_->update(nav_state_);
+  const auto first = path();
+  ASSERT_FALSE(first.poses.empty());
+
+  // The map changes after the goal was given, the goal does not: the path stays as it was.
+  vertical_wall(2.05, 3.55);
+  nav_state_.set("map_time", node_->now_ns());
+  for (int i = 0; i < 3; ++i) {
+    planner_->update(nav_state_);
+    EXPECT_EQ(path().poses, first.poses) << "cycle " << i;
+  }
+
+  // A new goal is planned, around the wall.
+  set_goal(3.05, 0.55);
+  planner_->update(nav_state_);
+  const auto second = path();
+  ASSERT_FALSE(second.poses.empty());
+  EXPECT_NE(second.poses, first.poses);
+  expect_path_clear(second);
+}
+
+TEST_F(CostmapPlannerTest, WithContinuousReplanAChangedMapChangesThePath)
+{
+  set_goal(3.05, 0.55);
+  planner_->update(nav_state_);
+  const auto first = path();
+  ASSERT_FALSE(first.poses.empty());
+
+  vertical_wall(2.05, 3.55);
+  planner_->update(nav_state_);
+  const auto second = path();
+  ASSERT_FALSE(second.poses.empty());
+  EXPECT_GT(second.poses.size(), first.poses.size());
+  expect_path_clear(second);
+}
+
+TEST_F(CostmapPlannerTest, TwoPlannersOfOneProcessKeepTheirOwnMemory)
+{
+  // What one planned last is not what the other compares with.
+  make_planner(easynav::testing::Parameters().set("planner.continuous_replan", false));
+  crom::Component other_node("other_planner_node", "/",
+    easynav::testing::Parameters().set("planner.continuous_replan", false).arguments());
+  TestableCostmapPlanner other;
+  other.initialize(other_node, "planner");
+
+  set_goal(3.05, 3.05);
+  planner_->update(nav_state_);
+  ASSERT_FALSE(path().poses.empty());
+
+  easynav::NavState other_state;
+  other_state.set("map", map_);
+  other_state.set("map_time", other_node.now_ns());
+  other_state.set("robot_pose", nav_state_.get<nav_msgs::msg::Odometry>("robot_pose"));
+  other_state.set("goals", nav_state_.get<nav_msgs::msg::Goals>("goals"));
+  other.update(other_state);
+  ASSERT_TRUE(other_state.has("path"));
+  EXPECT_FALSE(other_state.get<nav_msgs::msg::Path>("path").poses.empty());
 }

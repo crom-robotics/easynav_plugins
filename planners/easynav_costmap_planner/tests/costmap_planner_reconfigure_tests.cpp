@@ -17,29 +17,25 @@
 /// called twice on the same node (as happens across a cleanup/reconfigure
 /// cycle) without throwing.
 
-#include <vector>
+#include <memory>
 #include <string>
-#include "easynav_costmap_planner/CostmapPlanner.hpp"
-
-#include "rclcpp/rclcpp.hpp"
-#include "rclcpp_lifecycle/lifecycle_node.hpp"
 
 #include "gtest/gtest.h"
+
+#include "easynav_common/testing/Domain.hpp"
+#include "easynav_costmap_planner/CostmapPlanner.hpp"
+
+using easynav::testing::Parameters;
 
 class CostmapPlannerReconfigureTest : public ::testing::Test
 {
 protected:
-  void SetUp() override
-  {
-    if (!rclcpp::ok()) {
-      rclcpp::init(0, nullptr);
-    }
-  }
+  easynav::testing::Domain domain_;
 };
 
 TEST_F(CostmapPlannerReconfigureTest, InitializeTwiceOnSameNodeDoesNotThrow)
 {
-  auto node = rclcpp_lifecycle::LifecycleNode::make_shared("costmap_planner_reconfigure_test");
+  crom::Component node("costmap_planner_reconfigure_test", "/", Parameters().arguments());
 
   auto plugin1 = std::make_shared<easynav::CostmapPlanner>();
   ASSERT_NO_THROW(plugin1->initialize(node, "test_planner"));
@@ -48,35 +44,20 @@ TEST_F(CostmapPlannerReconfigureTest, InitializeTwiceOnSameNodeDoesNotThrow)
   ASSERT_NO_THROW(plugin2->initialize(node, "test_planner"));
 }
 
-TEST_F(CostmapPlannerReconfigureTest, InitializeWhenAnotherPluginLeftSomeOfItsParameters)
+TEST_F(CostmapPlannerReconfigureTest, InitializeAgainAfterTheFirstOneIsGone)
 {
-  // A plugin of another type under the same name may have left any subset of them declared.
-  std::vector<std::string> names;
-  std::vector<rclcpp::ParameterValue> values;
-  {
-    auto node = rclcpp_lifecycle::LifecycleNode::make_shared("costmap_planner_reconfigure_test");
-
+  crom::Component node("costmap_planner_reconfigure_test", "/", Parameters().arguments());
+  for (int round = 0; round < 3; ++round) {
     auto plugin = std::make_shared<easynav::CostmapPlanner>();
-    plugin->initialize(node, "test_planner");
-    for (const auto & n : node->list_parameters({"test_planner"}, 10).names) {
-      try {
-        values.push_back(node->get_parameter(n).get_parameter_value());
-        names.push_back(n);
-      } catch (const rclcpp::exceptions::ParameterUninitializedException &) {
-        // Declared by type only, without a value: nothing another plugin could have left.
-      }
-    }
+    ASSERT_NO_THROW(plugin->initialize(node, "test_planner")) << "round " << round;
   }
-  ASSERT_FALSE(names.empty());
+}
 
-  for (std::size_t i = 0; i < names.size(); ++i) {
-    auto node = rclcpp_lifecycle::LifecycleNode::make_shared("costmap_planner_reconfigure_test");
-
-    node->declare_parameter(names[i], values[i]);
-    auto plugin = std::make_shared<easynav::CostmapPlanner>();
-    ASSERT_NO_THROW(plugin->initialize(node, "test_planner")) << "left declared: " << names[i];
-    for (const auto & n : names) {
-      EXPECT_TRUE(node->has_parameter(n)) << "left declared: " << names[i] << ", missing: " << n;
-    }
-  }
+TEST_F(CostmapPlannerReconfigureTest, AParameterOfAnotherKindUnderItsNameIsRefused)
+{
+  // Whatever was left declared with another type is not silently taken for its own.
+  crom::Component node("costmap_planner_reconfigure_test", "/", Parameters().arguments());
+  (void)node.param("test_planner.cost_factor", std::string("high"));
+  easynav::CostmapPlanner plugin;
+  EXPECT_THROW(plugin.initialize(node, "test_planner"), crom::Error);
 }

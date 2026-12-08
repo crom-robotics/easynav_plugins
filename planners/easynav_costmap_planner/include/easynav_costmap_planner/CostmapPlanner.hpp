@@ -19,8 +19,13 @@
 #ifndef EASYNAV_COSTMAP_PLANNER__COSTMAPPLANNER_HPP_
 #define EASYNAV_COSTMAP_PLANNER__COSTMAPPLANNER_HPP_
 
+#include <cstdint>
+#include <optional>
 #include <vector>
 
+#include "crom/crom.hpp"
+
+#include "geometry_msgs/msg/pose.hpp"
 #include "nav_msgs/msg/path.hpp"
 
 #include "easynav_core/PlannerMethodBase.hpp"
@@ -47,8 +52,7 @@ public:
   /**
    * @brief Initializes the planner.
    *
-   * Loads planner parameters, sets up ROS publishers,
-   * and prepares the costmap-based planning environment.
+   * Reads its parameters and opens the topic of its path ("<node>/<plugin>/path").
    *
    * @throws std::runtime_error if initialization fails.
    */
@@ -59,11 +63,15 @@ public:
    *
    * Computes a path from the robot's current pose to the goal using A*.
    *
+   * @param cycle The cycle it runs in: its time is the time of the whole update.
    * @param nav_state Current shared navigation state (input/output).
    */
-  void update(NavState & nav_state) override;
+  void update(crom::Cycle & cycle, NavState & nav_state) override;
 
 protected:
+  /// Largest path that is published (bytes): some 40000 poses.
+  static constexpr std::size_t kPathCapacity = 4 * 1024 * 1024;
+
   double cost_factor_;        ///< Scaling factor applied to cell cost values.
   double inflation_penalty_;  ///< Extra cost penalty for paths near inflated obstacles.
   double heuristic_scale_ {1.0};  ///< Scaling factor applied to the heuristic term in A*.
@@ -71,8 +79,17 @@ protected:
   nav_msgs::msg::Path current_path_;  ///< Most recently computed path.
   geometry_msgs::msg::Pose current_goal_;  ///< Current goal.
 
-  /// Publisher for the computed navigation path (for visualization or monitoring).
-  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
+  /// What the last plan was made from, to skip planning again when nothing changed.
+  int last_sx_ {-1};
+  int last_sy_ {-1};
+  geometry_msgs::msg::Pose last_goal_pose_;
+  std::int64_t last_plan_time_ {0};
+
+  /// The computed path, for whoever looks at it (visualization or monitoring).
+  std::optional<crom::Out<nav_msgs::msg::Path>> path_pub_;
+
+  /// @brief Publishes the current path if somebody reads it.
+  void publish_path();
 
   /**
    * @brief Internal A* path planning routine.
@@ -95,7 +112,7 @@ protected:
     const geometry_msgs::msg::Pose & goal);
 
   /// @brief Empties the path (NavState and topic), so a failed plan never keeps the last one.
-  void clear_current_path(NavState & nav_state);
+  void clear_current_path(std::int64_t now, NavState & nav_state);
 };
 
 }  // namespace easynav

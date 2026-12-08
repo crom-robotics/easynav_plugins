@@ -16,15 +16,17 @@
 /// \file
 /// \brief Implementation of the CostmapPlanner class using A* on Costmap2D.
 
+#include <chrono>
+#include <cstdint>
 #include <queue>
 #include <unordered_map>
 #include <algorithm>
 #include <cmath>
 #include <tuple>
 
-#include "easynav_common/Parameters.hpp"
 #include "easynav_costmap_planner/CostmapPlanner.hpp"
-#include "easynav_common/RTTFBuffer.hpp"
+#include "easynav_common/TFInfo.hpp"
+#include "easynav_common/Time.hpp"
 
 #include "nav_msgs/msg/goals.hpp"
 #include "nav_msgs/msg/odometry.hpp"
@@ -142,7 +144,7 @@ CostmapPlanner::CostmapPlanner()
   NavState::register_printer<nav_msgs::msg::Path>(
     [](const nav_msgs::msg::Path & path) {
       std::ostringstream ret;
-      ret << "{ " << rclcpp::Time(path.header.stamp).seconds() << " } Path with " <<
+      ret << "{ " << to_seconds(to_ns(path.header.stamp)) << " } Path with " <<
         path.poses.size() << " poses and length "
           << compute_path_length(path) << " m.";
       return ret.str();
@@ -151,72 +153,74 @@ CostmapPlanner::CostmapPlanner()
 
 void CostmapPlanner::on_initialize()
 {
-  auto node = get_node();
-  const auto & plugin_name = get_plugin_name();
-  easynav::declare_parameter_if_absent<double>(*node, plugin_name + ".cost_factor", 2.0);
-  easynav::declare_parameter_if_absent<double>(*node, plugin_name + ".inflation_penalty", 5.0);
-  easynav::declare_parameter_if_absent<double>(*node, plugin_name + ".heuristic_scale", 1.0);
-  easynav::declare_parameter_if_absent<bool>(*node, plugin_name + ".continuous_replan", true);
+  cost_factor_ = parameter("cost_factor", 2.0);
+  inflation_penalty_ = parameter("inflation_penalty", 5.0);
+  heuristic_scale_ = parameter("heuristic_scale", 1.0);
+  continuous_replan_ = parameter("continuous_replan", true);
 
-  node->get_parameter(plugin_name + ".cost_factor", cost_factor_);
-  node->get_parameter(plugin_name + ".inflation_penalty", inflation_penalty_);
-  node->get_parameter(plugin_name + ".heuristic_scale", heuristic_scale_);
-  node->get_parameter(plugin_name + ".continuous_replan", continuous_replan_);
-
-  path_pub_ = node->create_publisher<nav_msgs::msg::Path>(
-    node->get_node_base_interface()->get_fully_qualified_name() + std::string("/") + plugin_name +
-    "/path", 10);
+  path_pub_.emplace(
+    get_component().connect_out<nav_msgs::msg::Path>(
+      topic("path"), crom::Options::with_capacity(kPathCapacity)));
 }
 
-void CostmapPlanner::update(NavState & nav_state)
+void CostmapPlanner::publish_path()
+{
+  if (path_pub_->readers() == 0) {return;}
+  try {
+    path_pub_->set(current_path_);
+  } catch (const crom::Error & e) {
+    // The path is still planned and followed: only who looks at it misses it
+    static crom::Throttle rarely(std::chrono::seconds(1));
+    if (rarely()) {
+      get_component().warn(
+        "[%s] path of %zu poses not published: %s", get_plugin_name().c_str(),
+        current_path_.poses.size(), e.what());
+    }
+  }
+}
+
+void CostmapPlanner::update(crom::Cycle & cycle, NavState & nav_state)
 {
   if (!nav_state.has("goals") || !nav_state.has("robot_pose") || !nav_state.has("map")) {
     return;
   }
 
+  // The same instant for everything this update does
+  const std::int64_t now = cycle.now_ns();
+
   const auto & goals = nav_state.get<nav_msgs::msg::Goals>("goals");
   if (goals.goals.empty()) {
-    clear_current_path(nav_state);
+    clear_current_path(now, nav_state);
     return;
   }
 
   const auto & map = nav_state.get<Costmap2D>("map");
   const auto & robot_pose = nav_state.get_safe<nav_msgs::msg::Odometry>("robot_pose");
   const auto & goal = goals.goals.front().pose;
-  const auto & tf_info = RTTFBuffer::getInstance()->get_tf_info();
+  const auto tf_info = get_tf_info();
 
-  rclcpp::Time latest_stamp = nav_state.get<rclcpp::Time>("map_time");
-  if (rclcpp::Time(robot_pose.header.stamp, latest_stamp.get_clock_type()) > latest_stamp) {
-    latest_stamp = rclcpp::Time(robot_pose.header.stamp, latest_stamp.get_clock_type());
-  }
-  if (rclcpp::Time(
-      goals.goals.front().header.stamp,
-      latest_stamp.get_clock_type()) > latest_stamp)
-  {
-    latest_stamp = rclcpp::Time(goals.goals.front().header.stamp, latest_stamp.get_clock_type());
-  }
-  current_path_.header.stamp = latest_stamp;
+  const std::int64_t latest_stamp = std::max(
+    {nav_state.get<std::int64_t>("map_time"), to_ns(robot_pose.header.stamp),
+      to_ns(goals.goals.front().header.stamp)});
+  current_path_.header.stamp = to_stamp(latest_stamp);
 
   if (goals.header.frame_id != tf_info.map_frame) {
-    RCLCPP_WARN(
-      get_node()->get_logger(), "Goals frame is not 'map': %s",
+    get_component().warn("Goals frame is not '%s': %s", tf_info.map_frame.c_str(),
       goals.header.frame_id.c_str());
-    clear_current_path(nav_state);
+    clear_current_path(now, nav_state);
     return;
   }
 
   unsigned int gx, gy;
   if (!map.worldToMap(goal.position.x, goal.position.y, gx, gy)) {
-    RCLCPP_WARN(
-      get_node()->get_logger(), "Goal (%.2f, %.2f) is outside the map", goal.position.x,
+    get_component().warn("Goal (%.2f, %.2f) is outside the map", goal.position.x,
       goal.position.y);
-    clear_current_path(nav_state);
+    clear_current_path(now, nav_state);
     return;
   }
 
-  auto goals_ts = rclcpp::Time(goals.header.stamp);
   if (!continuous_replan_ &&
-    goals_ts < rclcpp::Time(current_path_.header.stamp) &&
+    to_ns(goals.header.stamp) < to_ns(current_path_.header.stamp) &&
     goals.goals.front().pose == current_goal_)
   {
     return;
@@ -225,31 +229,26 @@ void CostmapPlanner::update(NavState & nav_state)
   current_goal_ = goal;
 
   // Lightweight skip: if inputs unchanged, avoid recomputation for a short window
-  static int last_sx = -1;
-  static int last_sy = -1;
-  static geometry_msgs::msg::Pose last_goal_pose;
-  static rclcpp::Time last_plan_time;
-
   unsigned int sx_chk, sy_chk;
   if (map.worldToMap(
       robot_pose.pose.pose.position.x, robot_pose.pose.pose.position.y, sx_chk,
       sy_chk))
   {
-    const bool same_start_cell = (static_cast<int>(sx_chk) == last_sx) &&
-      (static_cast<int>(sy_chk) == last_sy);
+    const bool same_start_cell = (static_cast<int>(sx_chk) == last_sx_) &&
+      (static_cast<int>(sy_chk) == last_sy_);
     const bool same_goal_pose = (
-      std::fabs(goal.position.x - last_goal_pose.position.x) < 1e-6 &&
-      std::fabs(goal.position.y - last_goal_pose.position.y) < 1e-6 &&
-      goal.orientation.x == last_goal_pose.orientation.x &&
-      goal.orientation.y == last_goal_pose.orientation.y &&
-      goal.orientation.z == last_goal_pose.orientation.z &&
-      goal.orientation.w == last_goal_pose.orientation.w);
+      std::fabs(goal.position.x - last_goal_pose_.position.x) < 1e-6 &&
+      std::fabs(goal.position.y - last_goal_pose_.position.y) < 1e-6 &&
+      goal.orientation.x == last_goal_pose_.orientation.x &&
+      goal.orientation.y == last_goal_pose_.orientation.y &&
+      goal.orientation.z == last_goal_pose_.orientation.z &&
+      goal.orientation.w == last_goal_pose_.orientation.w);
 
-    // Initialize last_plan_time on first use to current node time
-    if (last_plan_time.nanoseconds() == 0) {
-      last_plan_time = get_node()->now();
+    // The first time, the window starts now
+    if (last_plan_time_ == 0) {
+      last_plan_time_ = now;
     }
-    const double since_last = (get_node()->now() - last_plan_time).seconds();
+    const double since_last = to_seconds(now - last_plan_time_);
     // Only allow skipping when continuous_replan_ is disabled (event-based planning)
     if (!continuous_replan_ && same_start_cell && same_goal_pose && since_last < 0.05) {
       // Skip re-planning when nothing relevant changed recently
@@ -264,7 +263,7 @@ void CostmapPlanner::update(NavState & nav_state)
     smooth_path(poses, map);
 
     current_path_.poses.clear();
-    current_path_.header.stamp = get_node()->now();
+    current_path_.header.stamp = to_stamp(now);
     current_path_.header.frame_id = goals.header.frame_id;
     for (const auto & pose : poses) {
       geometry_msgs::msg::PoseStamped pose_stamped;
@@ -274,32 +273,28 @@ void CostmapPlanner::update(NavState & nav_state)
       current_path_.poses.push_back(pose_stamped);
     }
     // Always publish a newly computed path
-    if (path_pub_->get_subscription_count() > 0) {
-      path_pub_->publish(current_path_);
-    }
+    publish_path();
     // Update last inputs snapshot
     unsigned int sx, sy;
     if (map.worldToMap(robot_pose.pose.pose.position.x, robot_pose.pose.pose.position.y, sx, sy)) {
-      last_sx = static_cast<int>(sx);
-      last_sy = static_cast<int>(sy);
+      last_sx_ = static_cast<int>(sx);
+      last_sy_ = static_cast<int>(sy);
     }
-    last_goal_pose = goal;
-    last_plan_time = get_node()->now();
+    last_goal_pose_ = goal;
+    last_plan_time_ = now;
     nav_state.set("path", current_path_);
   } else {
     // No route to the goal.
-    clear_current_path(nav_state);
+    clear_current_path(now, nav_state);
   }
 }
 
-void CostmapPlanner::clear_current_path(NavState & nav_state)
+void CostmapPlanner::clear_current_path(std::int64_t now, NavState & nav_state)
 {
   if (!current_path_.poses.empty()) {
     current_path_.poses.clear();
-    current_path_.header.stamp = get_node()->now();
-    if (path_pub_->get_subscription_count() > 0) {
-      path_pub_->publish(current_path_);
-    }
+    current_path_.header.stamp = to_stamp(now);
+    publish_path();
   }
   nav_state.set("path", current_path_);
 }
