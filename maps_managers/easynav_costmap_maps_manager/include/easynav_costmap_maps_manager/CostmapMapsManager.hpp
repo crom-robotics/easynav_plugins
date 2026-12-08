@@ -108,7 +108,6 @@ protected:
    */
   std::string map_path_;
 
-  /// The filters, in their order, and a warning per second for each one that fails.
   /// A filter, with what goes with it: how often its failures are told, and the name it
   /// is traced with ("<plugin>.<filter>").
   struct Filter

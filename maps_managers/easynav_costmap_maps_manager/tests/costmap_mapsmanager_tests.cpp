@@ -323,6 +323,19 @@ TEST_F(CostmapMapsManagerTest, WithoutAMapItsFiltersStillRun)
   EXPECT_EQ(dynamic().getCost(6, 5), easynav::INSCRIBED_INFLATED_OBSTACLE);
 }
 
+TEST_F(CostmapMapsManagerTest, ItsFiltersGoBeforeTheLibrariesTheyComeFrom)
+{
+  make_manager(
+    Parameters().set("test.filters", std::vector<std::string>{"obstacles", "inflation"})
+    .set("test.obstacles.plugin", kObstaclesFilter)
+    .set("test.inflation.plugin", kInflationFilter));
+  manager_->set_base_map(free_map(10));
+  manager_->update();
+  easynav::testing::LogCapture log;
+  manager_.reset();
+  EXPECT_EQ(log.count({"unload library while objects"}, ""), 0u);
+}
+
 TEST_F(CostmapMapsManagerTest, TheCostmapKeepsTheCostsAnOccupancyGridCannotSay)
 {
   make_manager(

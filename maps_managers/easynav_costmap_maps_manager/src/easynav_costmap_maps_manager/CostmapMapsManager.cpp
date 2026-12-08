@@ -43,7 +43,11 @@ CostmapMapsManager::CostmapMapsManager()
     "easynav_costmap_maps_manager", "easynav::CostmapFilter");
 }
 
-CostmapMapsManager::~CostmapMapsManager() {}
+CostmapMapsManager::~CostmapMapsManager()
+{
+  // The filters before the loader that made them: their code is in its libraries.
+  costmap_filters_.clear();
+}
 
 bool
 CostmapMapsManager::valid_grid(const nav_msgs::msg::OccupancyGrid & grid, std::string & why)
