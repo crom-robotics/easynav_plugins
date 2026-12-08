@@ -33,6 +33,7 @@
 #include "Eigen/Core"
 #include "crom/crom.hpp"
 #include "geometry_msgs/msg/twist_stamped.hpp"
+#include "easynav_interfaces/msg/navigation_state.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/path.hpp"
 
@@ -141,8 +142,16 @@ inline Result run(const Scenario & sc)
   auto plan = planner.connect_out<nav_msgs::msg::Path>(
     "/plan", crom::Options::with_capacity(1 << 20));
   plan.set(polyline(path_pts));
-  nav_state.set("goal_tolerance.position", sc.goal_tolerance);
-  nav_state.set("goal_tolerance.yaw", 2.0 * M_PI);
+  // What a goal manager tells: a mission, with the tolerances of the scenario.
+  crom::Component system("system_node", "/", easynav::testing::Parameters().arguments());
+  auto navigation = system.connect_out<easynav_interfaces::msg::NavigationState>(
+    "/navigation_state");
+  easynav_interfaces::msg::NavigationState mission;
+  mission.state = easynav_interfaces::msg::NavigationState::ACTIVE;
+  mission.position_tolerance = sc.goal_tolerance;
+  mission.height_tolerance = 100.0;
+  mission.angle_tolerance = 2.0 * M_PI;
+  navigation.set(mission);
 
   const Eigen::Vector3d goal = path_pts.back();
   Eigen::Vector3d pos = sc.start;

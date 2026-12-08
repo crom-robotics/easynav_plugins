@@ -22,9 +22,11 @@
 
 #include <cmath>
 #include <set>
+#include <cstdint>
 #include <string>
 
 #include "crom/crom.hpp"
+#include "easynav_interfaces/msg/navigation_state.hpp"
 #include "geometry_msgs/msg/twist_stamped.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/path.hpp"
@@ -99,6 +101,33 @@ public:
 private:
   crom::Component writer_;
   crom::Out<nav_msgs::msg::Path> out_;
+};
+
+/// What a goal manager tells: "/navigation_state", by a component of the test.
+class Navigation
+{
+public:
+  using State = easynav_interfaces::msg::NavigationState;
+
+  Navigation()
+  : writer_("system_node", "/", easynav::testing::Parameters().arguments()),
+    out_(writer_.connect_out<State>("/navigation_state"))
+  {}
+
+  /// A mission (or none), with tolerances so loose they leave the MPC's own by default.
+  void tell(std::uint8_t state, double position_tolerance = 100.0, double angle_tolerance = 100.0)
+  {
+    State msg;
+    msg.state = state;
+    msg.position_tolerance = position_tolerance;
+    msg.height_tolerance = 100.0;
+    msg.angle_tolerance = angle_tolerance;
+    out_.set(msg);
+  }
+
+private:
+  crom::Component writer_;
+  crom::Out<State> out_;
 };
 
 /// A path along x from the origin, a pose every 0.1 m.

@@ -32,7 +32,6 @@
 #include "easynav_common/Time.hpp"
 #include "easynav_common/Transforms.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
-#include "easynav_system/GoalManager.hpp"
 
 namespace easynav
 {
@@ -247,6 +246,8 @@ MPCController::on_initialize()
   reference_pub_.reset();
   obstacles_pub_.reset();
   plan_.emplace(component.connect<nav_msgs::msg::Path>("/plan"));
+  navigation_state_.emplace(
+    component.connect<easynav_interfaces::msg::NavigationState>("/navigation_state"));
   predicted_pub_.emplace(
     component.connect_out<nav_msgs::msg::Path>(topic("predicted"), path_capacity));
   reference_pub_.emplace(
@@ -480,8 +481,10 @@ MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
     check_limits_once();
   }
 
-  if (nav_state.has("navigation_state") &&
-    nav_state.get_safe<GoalManager::State>("navigation_state") == GoalManager::State::IDLE)
+  // No mission, no motion. Before anybody says, the path alone decides.
+  const easynav_interfaces::msg::NavigationState * navigation = navigation_state_->get();
+  if (navigation != nullptr &&
+    navigation->state == easynav_interfaces::msg::NavigationState::IDLE)
   {
     stop(nav_state, now);
     return;
@@ -543,11 +546,10 @@ MPCController::update_rt(crom::Cycle & cycle, NavState & nav_state)
   // At the goal: turn to its heading (if the robot can turn in place), then stop
   const auto & goal = path.poses.back().pose;
   double xy_tol = xy_goal_tolerance_, yaw_tol = yaw_goal_tolerance_;
-  if (nav_state.has("goal_tolerance.position")) {
-    xy_tol = std::min(xy_tol, nav_state.get_safe<double>("goal_tolerance.position"));
-  }
-  if (nav_state.has("goal_tolerance.yaw")) {
-    yaw_tol = std::min(yaw_tol, nav_state.get_safe<double>("goal_tolerance.yaw"));
+  // The stricter of its own and those of the goal (one that is not a number is ignored).
+  if (navigation != nullptr) {
+    xy_tol = std::min(xy_tol, navigation->position_tolerance);
+    yaw_tol = std::min(yaw_tol, navigation->angle_tolerance);
   }
   Eigen::Vector3d to_goal(goal.position.x - pose(0), goal.position.y - pose(1), 0.0);
   if (layout_.aerial()) {to_goal.z() = goal.position.z - pose(2);}

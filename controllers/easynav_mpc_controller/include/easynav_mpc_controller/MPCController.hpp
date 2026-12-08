@@ -23,6 +23,7 @@
 
 #include "Eigen/Core"
 #include "crom/crom.hpp"
+#include "easynav_interfaces/msg/navigation_state.hpp"
 #include "geometry_msgs/msg/twist_stamped.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
@@ -115,6 +116,8 @@ protected:
 
   // Written by the real-time cycle only.
   std::optional<crom::In<nav_msgs::msg::Path>> plan_;  ///< The path to follow: "/plan".
+  /// Is there a mission, and its tolerances: "/navigation_state".
+  std::optional<crom::In<easynav_interfaces::msg::NavigationState>> navigation_state_;
   std::optional<crom::Out<nav_msgs::msg::Path>> predicted_pub_;
   std::optional<crom::Out<nav_msgs::msg::Path>> reference_pub_;
   std::optional<crom::Out<sensor_msgs::msg::PointCloud2>> obstacles_pub_;

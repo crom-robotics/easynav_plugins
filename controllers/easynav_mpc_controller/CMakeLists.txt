@@ -8,7 +8,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(easynav_common REQUIRED)
 find_package(easynav_core REQUIRED)
-find_package(easynav_system REQUIRED)
+find_package(easynav_interfaces REQUIRED)
 find_package(easynav_sensors REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(crom_cpp REQUIRED)
@@ -43,7 +43,7 @@ target_include_directories(${PROJECT_NAME} SYSTEM PUBLIC ${PCL_INCLUDE_DIRS})
 target_link_libraries(${PROJECT_NAME} PUBLIC
   easynav_common::easynav_common
   easynav_core::easynav_core
-  easynav_system::easynav_system
+  crom::easynav_interfaces
   easynav_sensors::easynav_sensors
   pluginlib::pluginlib
   crom_cpp::crom_cpp
@@ -90,7 +90,7 @@ pluginlib_export_plugin_description_file(easynav_core easynav_mpc_controller_plu
 ament_export_dependencies(
   easynav_common
   easynav_core
-  easynav_system
+  easynav_interfaces
   easynav_sensors
   pluginlib
   crom_cpp

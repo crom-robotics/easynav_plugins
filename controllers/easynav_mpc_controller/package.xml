@@ -16,7 +16,8 @@
   <depend>easynav_common</depend>
   <depend>easynav_core</depend>
   <depend>easynav_sensors</depend>
-  <depend>easynav_system</depend>
+  <!-- The navigation state: is there a mission, and its tolerances -->
+  <depend>easynav_interfaces</depend>
   <depend>eigen</depend>
   <depend>libpcl-all-dev</depend>
   <depend>osqp_vendor</depend>

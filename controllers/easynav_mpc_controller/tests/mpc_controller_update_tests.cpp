@@ -36,7 +36,6 @@
 #include "easynav_common/testing/Domain.hpp"
 #include "easynav_common/testing/LogCapture.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
-#include "easynav_system/GoalManager.hpp"
 
 #include "mpc_fixture.hpp"
 
@@ -115,6 +114,7 @@ protected:
   easynav::NavState nav_state_;
   crom::Component viewer_ {"viewer", "/", Parameters().arguments()};
   mpc_test::Plan plan_;
+  mpc_test::Navigation navigation_;
 };
 
 TEST_F(MpcUpdateTest, WithNothingToFollowItCommandsNothing)
@@ -192,18 +192,18 @@ TEST_F(MpcUpdateTest, IdleStopsAndActiveMoves)
   plan_.set(straight_path(5.0));
   nav_state_.set("robot_pose", robot_at(0.0, 0.0, 0.0));
 
-  nav_state_.set("navigation_state", easynav::GoalManager::State::ACTIVE);
+  navigation_.tell(mpc_test::Navigation::State::ACTIVE);
   for (int i = 0; i < 5; ++i) {
     mpc.update(nav_state_);
   }
   EXPECT_GT(command(nav_state_).linear.x, 0.0);
 
-  nav_state_.set("navigation_state", easynav::GoalManager::State::IDLE);
+  navigation_.tell(mpc_test::Navigation::State::IDLE);
   mpc.update(nav_state_);
   EXPECT_TRUE(is_zero(command(nav_state_)));
 
   // And it starts over when there is a goal again
-  nav_state_.set("navigation_state", easynav::GoalManager::State::ACTIVE);
+  navigation_.tell(mpc_test::Navigation::State::ACTIVE);
   for (int i = 0; i < 5; ++i) {
     mpc.update(nav_state_);
   }
@@ -338,7 +338,7 @@ TEST_F(MpcUpdateTest, ACarAtTheGoalDoesNotTurnInPlace)
   EXPECT_TRUE(is_zero(command(nav_state_)));
 }
 
-TEST_F(MpcUpdateTest, TheGoalToleranceOfTheNavStateOnlyTightensItsOwn)
+TEST_F(MpcUpdateTest, TheGoalToleranceOfTheMissionOnlyTightensItsOwn)
 {
   auto & mpc = make();
   plan_.set(straight_path(2.0));
@@ -346,13 +346,13 @@ TEST_F(MpcUpdateTest, TheGoalToleranceOfTheNavStateOnlyTightensItsOwn)
   mpc.update(nav_state_);
   EXPECT_TRUE(is_zero(command(nav_state_)));
 
-  nav_state_.set("goal_tolerance.position", 0.02);
+  navigation_.tell(mpc_test::Navigation::State::ACTIVE, 0.02);
   for (int i = 0; i < 5; ++i) {
     mpc.update(nav_state_);
   }
   EXPECT_GT(command(nav_state_).linear.x, 0.0) << "not there yet for a goal this strict";
 
-  nav_state_.set("goal_tolerance.position", 5.0);
+  navigation_.tell(mpc_test::Navigation::State::ACTIVE, 5.0);
   nav_state_.set("robot_pose", robot_at(1.0, 0.0, 0.0));
   for (int i = 0; i < 5; ++i) {
     mpc.update(nav_state_);
@@ -360,8 +360,7 @@ TEST_F(MpcUpdateTest, TheGoalToleranceOfTheNavStateOnlyTightensItsOwn)
   EXPECT_GT(command(nav_state_).linear.x, 0.0) << "a looser one does not stop it a metre short";
 
   // One that is no number is as if there were none
-  nav_state_.set("goal_tolerance.position", kNaN);
-  nav_state_.set("goal_tolerance.yaw", kNaN);
+  navigation_.tell(mpc_test::Navigation::State::ACTIVE, kNaN, kNaN);
   nav_state_.set("robot_pose", robot_at(1.9, 0.0, 0.0));
   mpc.update(nav_state_);
   EXPECT_TRUE(is_zero(command(nav_state_)));
