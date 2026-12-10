@@ -238,9 +238,10 @@ MPCController::on_initialize()
   obstacles_ = mpc::Obstacles();
   tf_info_ = get_tf_info();
 
-  // The poses of the horizon and those of its reference: one more than its steps
+  // The poses of the horizon and those of its reference: one more than its steps. Bounded
+  // and reserved whole: they are written from the real-time cycle (D-85).
   const auto path_capacity = crom::Options::with_capacity(
-    1024 + (static_cast<std::size_t>(p.horizon_steps) + 2) * kPoseBytes);
+    1024 + (static_cast<std::size_t>(p.horizon_steps) + 2) * kPoseBytes).as_fixed();
   // The outputs there were go first: a topic has one of each
   predicted_pub_.reset();
   reference_pub_.reset();
@@ -257,7 +258,7 @@ MPCController::on_initialize()
   obstacles_pub_.emplace(
     component.connect_out<sensor_msgs::msg::PointCloud2>(
       topic("obstacles"),
-      crom::Options::with_capacity(static_cast<std::size_t>(obstacles_capacity))));
+      crom::Options::with_capacity(static_cast<std::size_t>(obstacles_capacity)).as_fixed()));
 }
 
 void

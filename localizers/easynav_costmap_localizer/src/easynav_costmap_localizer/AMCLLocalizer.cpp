@@ -346,7 +346,7 @@ AMCLLocalizer::on_initialize()
   const std::size_t particles_capacity = 1024 + 64 * particles_.size();
   particles_pub_.emplace(
     get_component().connect_out<geometry_msgs::msg::PoseArray>(
-      topic("particles"), crom::Options::with_capacity(particles_capacity)));
+      topic("particles"), crom::Options::with_capacity(particles_capacity).as_fixed()));
   estimate_pub_.emplace(
     get_component().connect_out<geometry_msgs::msg::PoseWithCovarianceStamped>(topic("pose")));
 
