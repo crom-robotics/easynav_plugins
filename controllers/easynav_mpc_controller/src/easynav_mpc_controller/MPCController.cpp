@@ -28,6 +28,7 @@
 
 #include "nav_msgs/msg/odometry.hpp"
 
+#include "easynav_common/InternalTopics.hpp"
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/Time.hpp"
 #include "easynav_common/Transforms.hpp"
@@ -246,11 +247,14 @@ MPCController::on_initialize()
   predicted_pub_.reset();
   reference_pub_.reset();
   obstacles_pub_.reset();
-  plan_.emplace(component.connect<nav_msgs::msg::Path>("plan"));
-  robot_pose_.emplace(component.connect<nav_msgs::msg::Odometry>("odometry/filtered"));
+  // What EasyNav makes, fed only from this machine (see internal_input()).
+  plan_.emplace(component.connect<nav_msgs::msg::Path>("plan", easynav::internal_input()));
+  robot_pose_.emplace(
+    component.connect<nav_msgs::msg::Odometry>("odometry/filtered", easynav::internal_input()));
   perceptions_.emplace(component);
   navigation_state_.emplace(
-    component.connect<easynav_interfaces::msg::NavigationState>("navigation_state"));
+    component.connect<easynav_interfaces::msg::NavigationState>(
+      "navigation_state", easynav::internal_input()));
   predicted_pub_.emplace(
     component.connect_out<nav_msgs::msg::Path>(topic("predicted"), path_capacity));
   reference_pub_.emplace(
