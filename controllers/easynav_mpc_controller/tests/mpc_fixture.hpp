@@ -59,7 +59,7 @@ public:
   {
     easynav::testing::in_rt_cycles(
       get_component(), [&](crom::Cycle & cycle) {
-        stamp_ = cycle.now_ns();
+        stamp_ = cycle.now();
         given_ = internal_update_rt(cycle);
         if (given_) {last_given_ = given_;}
       });
@@ -70,11 +70,11 @@ public:
   /// The last command it gave, in this update() or an earlier one.
   const geometry_msgs::msg::TwistStamped & last_command() const {return last_given_.value();}
 
-  /// The time of the cycle of the last update() (ns).
-  std::int64_t stamp() const {return stamp_;}
+  /// The time of the cycle of the last update().
+  crom::Time stamp() const {return stamp_;}
 
 private:
-  std::int64_t stamp_ {0};
+  crom::Time stamp_;
   std::optional<geometry_msgs::msg::TwistStamped> given_;
   std::optional<geometry_msgs::msg::TwistStamped> last_given_;
 };

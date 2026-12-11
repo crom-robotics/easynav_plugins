@@ -328,7 +328,7 @@ MPCController::check_limits_once()
 }
 
 std::vector<Eigen::Vector3d>
-MPCController::obstacle_points(const Eigen::VectorXd & pose, std::int64_t now)
+MPCController::obstacle_points(const Eigen::VectorXd & pose, crom::Time now)
 {
   std::vector<Eigen::Vector3d> out;
   if (!perceptions_) {
@@ -398,7 +398,7 @@ MPCController::obstacle_points(const Eigen::VectorXd & pose, std::int64_t now)
 }
 
 void
-MPCController::publish_command(const Eigen::VectorXd & v, std::int64_t now)
+MPCController::publish_command(const Eigen::VectorXd & v, crom::Time now)
 {
   cmd_vel_.header.frame_id = tf_info_.robot_frame;
   cmd_vel_.header.stamp = to_stamp(now);
@@ -412,7 +412,7 @@ MPCController::publish_command(const Eigen::VectorXd & v, std::int64_t now)
 }
 
 void
-MPCController::stop(std::int64_t now)
+MPCController::stop(crom::Time now)
 {
   optimizer_.reset();
   aligning_ = rotating_ = false;
@@ -434,7 +434,7 @@ MPCController::braking(double dt) const
 void
 MPCController::publish_paths(
   const std::vector<Eigen::VectorXd> & predicted, const std::vector<Eigen::VectorXd> & reference,
-  const std::string & frame, std::int64_t now)
+  const std::string & frame, crom::Time now)
 {
   auto to_path = [&](const std::vector<Eigen::VectorXd> & poses) {
       nav_msgs::msg::Path path;
@@ -478,11 +478,11 @@ void
 MPCController::update_rt(crom::Cycle & cycle)
 {
   // The same instant for everything this update does
-  const std::int64_t now = cycle.now_ns();
+  const crom::Time now = cycle.now();
   const auto & params = optimizer_.params();
   double elapsed = params.dt;
   if (last_update_) {
-    elapsed = std::clamp(to_seconds(now - *last_update_), 0.0, 0.5);
+    elapsed = std::clamp((now - *last_update_).seconds(), 0.0, 0.5);
   }
   last_update_ = now;
   tf_info_ = get_tf_info();

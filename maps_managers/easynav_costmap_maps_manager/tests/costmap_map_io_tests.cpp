@@ -100,8 +100,7 @@ TEST_F(MapIoTest, ATrinaryMapIsLoadedAsItWasSaved)
   ASSERT_TRUE(std::filesystem::exists(path("room.pgm")));
   ASSERT_TRUE(std::filesystem::exists(path("room.yaml")));
 
-  const std::int64_t before = std::chrono::duration_cast<std::chrono::nanoseconds>(
-    std::chrono::system_clock::now().time_since_epoch()).count();
+  const crom::Time before = crom::Time() + std::chrono::system_clock::now().time_since_epoch();
   OccupancyGrid loaded;
   ASSERT_EQ(easynav::loadMapFromYaml(path("room.yaml"), loaded), easynav::LOAD_MAP_SUCCESS);
   EXPECT_EQ(loaded.info.width, 6u);
@@ -114,7 +113,7 @@ TEST_F(MapIoTest, ATrinaryMapIsLoadedAsItWasSaved)
   EXPECT_EQ(loaded.data, grid.data);
   EXPECT_EQ(loaded.header.frame_id, "map");
   // Loaded now, by the clock of the system.
-  EXPECT_GE(easynav::to_ns(loaded.header.stamp), before);
+  EXPECT_GE(easynav::to_time(loaded.header.stamp), before);
   EXPECT_EQ(loaded.info.map_load_time, loaded.header.stamp);
 }
 

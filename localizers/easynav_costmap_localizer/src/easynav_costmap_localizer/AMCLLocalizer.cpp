@@ -329,7 +329,7 @@ AMCLLocalizer::on_initialize()
   initialized_odom_ = false;
   odom_ = last_odom_ = Eigen::Isometry3d::Identity();
   odom_twist_ = geometry_msgs::msg::Twist();
-  odom_tf_stamp_ = 0;
+  odom_tf_stamp_ = crom::Time();
   refining_ = false;
   last_known_pose_.reset();
 
@@ -370,7 +370,7 @@ AMCLLocalizer::on_initialize()
     // Whatever it was, it could not even be read
   }
 
-  last_reseed_ = get_component().now_ns();
+  last_reseed_ = get_component().now();
   last_input_time_ = last_reseed_;
 }
 
@@ -378,7 +378,7 @@ void
 AMCLLocalizer::update_rt(crom::Cycle & cycle)
 {
   std::lock_guard<std::mutex> lock(particles_mutex_);
-  apply_last_known_pose(cycle.now_ns(), *tf_rt_);
+  apply_last_known_pose(cycle.now(), *tf_rt_);
   read_odometry();
   predict();
 
@@ -387,7 +387,7 @@ AMCLLocalizer::update_rt(crom::Cycle & cycle)
 }
 
 void
-AMCLLocalizer::publish_diagnostics(std::int64_t now, const nav_msgs::msg::Odometry & odom)
+AMCLLocalizer::publish_diagnostics(crom::Time now, const nav_msgs::msg::Odometry & odom)
 {
   if (!diagnostics_) {return;}
   // How sure it is: the spread of its estimate and, once it weighed, how well the scan fits.
@@ -439,14 +439,14 @@ void
 AMCLLocalizer::update(crom::Cycle & cycle)
 {
   // The same instant for everything this update does
-  const std::int64_t now = cycle.now_ns();
+  const crom::Time now = cycle.now();
 
   std::lock_guard<std::mutex> lock(particles_mutex_);
   apply_last_known_pose(now, *tf_);
   read_initial_poses(now);
   correct(now);
 
-  if (to_seconds(now - last_reseed_) > reseed_time_) {
+  if ((now - last_reseed_).seconds() > reseed_time_) {
     const Costmap2D * map = base_map();
     reseed(now, map, map ? random_particles_to_inject() : 0);
     last_reseed_ = now;
@@ -495,7 +495,7 @@ AMCLLocalizer::on_odometry(const nav_msgs::msg::Odometry & msg)
 
   odom_ = to_eigen(msg.pose.pose);
   odom_twist_ = msg.twist.twist;
-  last_input_time_ = to_ns(msg.header.stamp);
+  last_input_time_ = to_time(msg.header.stamp);
 
   if (!initialized_odom_) {
     last_odom_ = odom_;
@@ -518,24 +518,24 @@ AMCLLocalizer::on_last_known_pose(const geometry_msgs::msg::PoseWithCovarianceSt
 }
 
 void
-AMCLLocalizer::apply_last_known_pose(std::int64_t now_ns, crom::TfBroadcaster & tf)
+AMCLLocalizer::apply_last_known_pose(crom::Time now, crom::TfBroadcaster & tf)
 {
   if (!last_known_pose_) {return;}
   const auto pose = *last_known_pose_;
   last_known_pose_.reset();
-  on_initial_pose(pose, now_ns, tf);
+  on_initial_pose(pose, now, tf);
 }
 
 void
-AMCLLocalizer::read_initial_poses(std::int64_t now_ns)
+AMCLLocalizer::read_initial_poses(crom::Time now)
 {
   // An initial pose is an order: every one that arrived is attended, in the order they came,
   // as when each one had its callback. The last one is where the particles end.
   try {
     init_pose_in_->drain(
-      [this, now_ns](
+      [this, now](
         const geometry_msgs::msg::PoseWithCovarianceStamped & msg, const crom::SampleInfo &) {
-        on_initial_pose(msg, now_ns, *tf_);
+        on_initial_pose(msg, now, *tf_);
       });
   } catch (const std::exception & e) {
     get_component().warn("AMCLLocalizer: an initial pose could not be attended: %s", e.what());
@@ -544,7 +544,7 @@ AMCLLocalizer::read_initial_poses(std::int64_t now_ns)
 
 bool
 AMCLLocalizer::on_initial_pose(
-  const geometry_msgs::msg::PoseWithCovarianceStamped & msg, std::int64_t now_ns,
+  const geometry_msgs::msg::PoseWithCovarianceStamped & msg, crom::Time now,
   crom::TfBroadcaster & tf)
 {
   if (particles_.empty()) {
@@ -679,7 +679,7 @@ AMCLLocalizer::on_initial_pose(
   }
 
   // Prevent immediate reseed after initialization
-  last_reseed_ = now_ns;
+  last_reseed_ = now;
   // Then the reseeds refine it (see reset_refine_time)
   refining_ = reset_refine_time_ > 0.0 && reset_refine_noise_ > 0.0;
   refine_start_ = last_reseed_;
@@ -730,9 +730,9 @@ AMCLLocalizer::update_odom_from_tf()
   }
 
   // TF has no velocity: from the motion since the previous sample (the same one: kept).
-  const std::int64_t stamp = found->stamp_ns;
+  const crom::Time stamp = found->stamp;
   if (initialized_odom_ && stamp > odom_tf_stamp_) {
-    odom_twist_ = twist_between(odom_, tf_odom, to_seconds(stamp - odom_tf_stamp_));
+    odom_twist_ = twist_between(odom_, tf_odom, (stamp - odom_tf_stamp_).seconds());
   }
   odom_tf_stamp_ = stamp;
 
@@ -796,7 +796,7 @@ AMCLLocalizer::predict()
 }
 
 void
-AMCLLocalizer::correct(std::int64_t now)
+AMCLLocalizer::correct(crom::Time now)
 {
   if (!perceptions_) {
     throw std::runtime_error("AMCLLocalizer: not initialized");
@@ -911,7 +911,7 @@ AMCLLocalizer::random_particles_to_inject() const
 }
 
 void
-AMCLLocalizer::reseed(std::int64_t now_ns, const Costmap2D * map, std::size_t n_random)
+AMCLLocalizer::reseed(crom::Time now, const Costmap2D * map, std::size_t n_random)
 {
   if (particles_.empty()) {return;}
   if (particles_[0].possible_hits == 0) {return;}
@@ -931,7 +931,7 @@ AMCLLocalizer::reseed(std::int64_t now_ns, const Costmap2D * map, std::size_t n_
   // that matches best without the robot moving.
   double sd_xy = min_noise_xy_, sd_yaw = min_noise_yaw_;
   if (refining_) {
-    const double left = 1.0 - to_seconds(now_ns - refine_start_) / reset_refine_time_;
+    const double left = 1.0 - (now - refine_start_).seconds() / reset_refine_time_;
     if (left > 0.0) {
       // Never more than at the start, whatever the clock says
       sd_xy = std::max(sd_xy, std::min(left, 1.0) * refine_xy_);

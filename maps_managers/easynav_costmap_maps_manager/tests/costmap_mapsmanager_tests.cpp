@@ -17,6 +17,7 @@
 
 #include <unistd.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -50,6 +51,7 @@
 using easynav::testing::Parameters;
 using nav_msgs::msg::OccupancyGrid;
 using std_srvs::srv::Trigger;
+using namespace std::chrono_literals;
 
 namespace
 {
@@ -65,12 +67,12 @@ public:
   using CostmapMapsManager::update;
 
   // One update, in a cycle of its component. Returns the time of that cycle.
-  std::int64_t update()
+  crom::Time update()
   {
-    std::int64_t now = 0;
+    crom::Time now;
     easynav::testing::in_cycles(
       get_component(), [&](crom::Cycle & cycle) {
-        now = cycle.now_ns();
+        now = cycle.now();
         CostmapMapsManager::update(cycle);
       });
     return now;
@@ -87,11 +89,11 @@ public:
   void set_map_path(const std::string & path) {map_path_ = path;}
 };
 
-// A free map of 4 x 4 m (0.1 m cells, origin at 0, 0) of the instant `stamp_ns`.
-easynav::Costmap2D free_map(int64_t stamp_ns)
+// A free map of 4 x 4 m (0.1 m cells, origin at 0, 0) of the instant `stamp`.
+easynav::Costmap2D free_map(crom::Time stamp)
 {
   OccupancyGrid grid;
-  grid.header.stamp = easynav::to_stamp(stamp_ns);
+  grid.header.stamp = easynav::to_stamp(stamp);
   grid.info.width = 40;
   grid.info.height = 40;
   grid.info.resolution = 0.1f;
@@ -112,11 +114,12 @@ public:
   }
 };
 
-OccupancyGrid make_grid(int width, int height, int occ_x, int occ_y, int64_t stamp_ns)
+OccupancyGrid make_grid(
+  int width, int height, int occ_x, int occ_y, crom::Time stamp = crom::Time())
 {
   OccupancyGrid grid;
   grid.header.frame_id = "map";
-  grid.header.stamp = easynav::to_stamp(stamp_ns);
+  grid.header.stamp = easynav::to_stamp(stamp);
 
   grid.info.width = static_cast<uint32_t>(width);
   grid.info.height = static_cast<uint32_t>(height);
@@ -248,13 +251,13 @@ protected:
 TEST_F(CostmapMapsManagerTest, TheBaseMapGoesOnMapAndTheCostmapIsMadeOfIt)
 {
   make_manager();
-  const int64_t stamp = 10LL * 1000000000LL;
+  const crom::Time stamp = crom::Time() + 10s;
   manager_->set_base_map(easynav::Costmap2D(make_grid(10, 10, 2, 2, stamp)));
   EXPECT_EQ(base().getCost(2, 2), easynav::LETHAL_OBSTACLE);
   EXPECT_EQ(base().getCost(1, 1), easynav::FREE_SPACE);
   EXPECT_EQ(base().getLastModifiedStamp(), stamp);
 
-  const std::int64_t now = manager_->update();
+  const crom::Time now = manager_->update();
   ASSERT_TRUE(costmap_in_.updated());
   EXPECT_EQ(costmap_in_.get()->header.frame_id, "map");
   const auto made = dynamic();
@@ -264,7 +267,7 @@ TEST_F(CostmapMapsManagerTest, TheBaseMapGoesOnMapAndTheCostmapIsMadeOfIt)
   EXPECT_EQ(made.getLastModifiedStamp(), now);
 
   // Another base map: the next costmap is made of it.
-  manager_->set_base_map(easynav::Costmap2D(make_grid(10, 10, 3, 3, 2 * stamp)));
+  manager_->set_base_map(easynav::Costmap2D(make_grid(10, 10, 3, 3, crom::Time() + 20s)));
   manager_->update();
   EXPECT_EQ(dynamic().getCost(3, 3), easynav::LETHAL_OBSTACLE);
   EXPECT_EQ(dynamic().getCost(2, 2), easynav::FREE_SPACE);
@@ -276,10 +279,10 @@ TEST_F(CostmapMapsManagerTest, IncomingMapTopicUpdatesTheBaseMapAndTheCostmap)
 
   crom::Component mapper("mapper", "/", Parameters().arguments());
   auto incoming = incoming_from(mapper);
-  incoming.set(make_grid(10, 10, 5, 5, 123LL * 1000000000LL));
+  incoming.set(make_grid(10, 10, 5, 5, crom::Time() + 123s));
 
   // Taken in the update, not when it arrives.
-  const std::int64_t now = manager_->update();
+  const crom::Time now = manager_->update();
 
   EXPECT_EQ(base().getCost(5, 5), easynav::LETHAL_OBSTACLE);
   // The map is of the cycle that took it, whatever its stamp said.
@@ -305,7 +308,7 @@ TEST_F(CostmapMapsManagerTest, WithoutAMapItsFiltersStillRun)
     .set("test.obstacles.plugin", kObstaclesFilter)
     .set("test.inflation.plugin", kInflationFilter));
   easynav::PointPerception perception;
-  perception.stamp = node_->now_ns();  // Of now: older ones are not used.
+  perception.stamp = node_->now();  // Of now: older ones are not used.
   perception.frame_id = "map";
   perception.valid = true;
   perception.data.push_back(pcl::PointXYZ(0.52f, 0.52f, 0.3f));
@@ -317,7 +320,7 @@ TEST_F(CostmapMapsManagerTest, WithoutAMapItsFiltersStillRun)
   EXPECT_EQ(dynamic().getSizeInCellsX(), 0u);
 
   // The map arrives later: from then on it is filtered.
-  manager_->set_base_map(free_map(10));
+  manager_->set_base_map(free_map(crom::Time() + 10ns));
   manager_->update();
   EXPECT_EQ(dynamic().getCost(5, 5), easynav::LETHAL_OBSTACLE);
   EXPECT_EQ(dynamic().getCost(6, 5), easynav::INSCRIBED_INFLATED_OBSTACLE);
@@ -329,7 +332,7 @@ TEST_F(CostmapMapsManagerTest, ItsFiltersGoBeforeTheLibrariesTheyComeFrom)
     Parameters().set("test.filters", std::vector<std::string>{"obstacles", "inflation"})
     .set("test.obstacles.plugin", kObstaclesFilter)
     .set("test.inflation.plugin", kInflationFilter));
-  manager_->set_base_map(free_map(10));
+  manager_->set_base_map(free_map(crom::Time() + 10ns));
   manager_->update();
   easynav::testing::LogCapture log;
   manager_.reset();
@@ -342,9 +345,9 @@ TEST_F(CostmapMapsManagerTest, TheCostmapKeepsTheCostsAnOccupancyGridCannotSay)
     Parameters().set("test.filters", std::vector<std::string>{"obstacles", "inflation"})
     .set("test.obstacles.plugin", kObstaclesFilter)
     .set("test.inflation.plugin", kInflationFilter));
-  manager_->set_base_map(free_map(10));
+  manager_->set_base_map(free_map(crom::Time() + 10ns));
   easynav::PointPerception perception;
-  perception.stamp = node_->now_ns();  // Of now: older ones are not used.
+  perception.stamp = node_->now();  // Of now: older ones are not used.
   perception.frame_id = "map";
   perception.valid = true;
   perception.data.push_back(pcl::PointXYZ(0.52f, 0.52f, 0.3f));
@@ -370,19 +373,19 @@ TEST_F(CostmapMapsManagerTest, ACostmapThatDoesNotFitGoesOutEmptyNotOld)
 {
   // 1024 bytes: a costmap of 40 x 40 cells (1600) does not fit.
   make_manager(Parameters().set("test.map_capacity", 1024));
-  manager_->set_base_map(easynav::Costmap2D(make_grid(10, 10, 5, 5, 10)));
+  manager_->set_base_map(easynav::Costmap2D(make_grid(10, 10, 5, 5, crom::Time() + 10ns)));
   manager_->update();
   ASSERT_EQ(dynamic().getSizeInCellsX(), 10u) << "one of 100 cells fits";
 
-  manager_->set_base_map(free_map(20));
+  manager_->set_base_map(free_map(crom::Time() + 20ns));
   easynav::testing::LogCapture log;
-  const std::int64_t now = manager_->update();
+  const crom::Time now = manager_->update();
   ASSERT_TRUE(costmap_in_.updated());
   const auto * raw = costmap_in_.get();
   EXPECT_EQ(raw->width, 0u) << "the planner must not plan on the old one as if it were new";
   EXPECT_TRUE(raw->data.empty());
   EXPECT_EQ(raw->header.frame_id, "map");
-  EXPECT_EQ(easynav::to_ns(raw->header.stamp), now);
+  EXPECT_EQ(easynav::to_time(raw->header.stamp), now);
   EXPECT_EQ(log.count({"costmap of 40 x 40 cells not published", "empty"}, "ERROR"), 1u);
 }
 
@@ -392,7 +395,7 @@ TEST_F(CostmapMapsManagerTest, TheBaseMapIsThereForWhoeverArrivesLater)
   tf_info.tf_prefix = "robot1";
   easynav::set_tf_info(tf_info);
   make_manager();
-  const int64_t stamp = 10LL * 1000000000LL;
+  const crom::Time stamp = crom::Time() + 10s;
   manager_->set_base_map(easynav::Costmap2D(make_grid(10, 8, 1, 2, stamp)));
 
   crom::Component viewer("viewer", "/", Parameters().arguments());
@@ -400,7 +403,7 @@ TEST_F(CostmapMapsManagerTest, TheBaseMapIsThereForWhoeverArrivesLater)
   const auto * seen = maps.get();
   ASSERT_TRUE(seen);
   EXPECT_EQ(seen->header.frame_id, "robot1/map");
-  EXPECT_EQ(easynav::to_ns(seen->header.stamp), stamp);
+  EXPECT_EQ(easynav::to_time(seen->header.stamp), stamp);
   EXPECT_EQ(seen->info.width, 10u);
   EXPECT_EQ(seen->info.height, 8u);
   EXPECT_FLOAT_EQ(seen->info.resolution, 0.2f);
@@ -414,19 +417,19 @@ TEST_F(CostmapMapsManagerTest, TheBaseMapIsThereForWhoeverArrivesLater)
   EXPECT_FALSE(maps.updated());
 
   // A new base map is told as well.
-  manager_->set_base_map(easynav::Costmap2D(make_grid(4, 4, 3, 3, 2 * stamp)));
+  manager_->set_base_map(easynav::Costmap2D(make_grid(4, 4, 3, 3, crom::Time() + 20s)));
   ASSERT_TRUE(maps.updated());
   seen = maps.get();
   ASSERT_TRUE(seen);
   EXPECT_EQ(seen->info.width, 4u);
-  EXPECT_EQ(easynav::to_ns(seen->header.stamp), 2 * stamp);
+  EXPECT_EQ(easynav::to_time(seen->header.stamp), crom::Time() + 20s);
   EXPECT_EQ(seen->data[3 * 4 + 3], 100);
 }
 
 TEST_F(CostmapMapsManagerTest, TheCostmapForPeopleIsPublishedInEveryCycleForWhoeverLooks)
 {
   make_manager();
-  manager_->set_base_map(easynav::Costmap2D(make_grid(10, 10, 5, 5, 10)));
+  manager_->set_base_map(easynav::Costmap2D(make_grid(10, 10, 5, 5, crom::Time() + 10ns)));
 
   // Nobody looks: nothing is published.
   manager_->update();
@@ -435,13 +438,13 @@ TEST_F(CostmapMapsManagerTest, TheCostmapForPeopleIsPublishedInEveryCycleForWhoe
   EXPECT_EQ(maps.get(), nullptr);
 
   for (int i = 0; i < 3; ++i) {
-    const std::int64_t now = manager_->update();
+    const crom::Time now = manager_->update();
     ASSERT_TRUE(maps.updated()) << "cycle " << i;
     const auto * seen = maps.get();
     ASSERT_TRUE(seen);
     EXPECT_EQ(seen->header.frame_id, "map");
     // Stamped with the time of the map: here, of its cycle.
-    EXPECT_EQ(easynav::to_ns(seen->header.stamp), now);
+    EXPECT_EQ(easynav::to_time(seen->header.stamp), now);
     ASSERT_EQ(seen->data.size(), 100u);
     EXPECT_EQ(seen->data[5 * 10 + 5], 100);
     EXPECT_EQ(seen->data[0], 0);
@@ -454,8 +457,8 @@ TEST_F(CostmapMapsManagerTest, IncomingMapsAreTakenOneAfterAnotherAndEachOnlyOnc
   crom::Component mapper("mapper", "/", Parameters().arguments());
   auto incoming = incoming_from(mapper);
 
-  incoming.set(make_grid(10, 10, 1, 1, 0));
-  const std::int64_t first = manager_->update();
+  incoming.set(make_grid(10, 10, 1, 1));
+  const crom::Time first = manager_->update();
   EXPECT_EQ(base().getCost(1, 1), easynav::LETHAL_OBSTACLE);
   EXPECT_EQ(base().getLastModifiedStamp(), first);
 
@@ -466,9 +469,9 @@ TEST_F(CostmapMapsManagerTest, IncomingMapsAreTakenOneAfterAnotherAndEachOnlyOnc
   }
 
   // Of several between two cycles, the last one is the map.
-  incoming.set(make_grid(10, 10, 2, 2, 0));
-  incoming.set(make_grid(6, 4, 3, 3, 0));
-  const std::int64_t second = manager_->update();
+  incoming.set(make_grid(10, 10, 2, 2));
+  incoming.set(make_grid(6, 4, 3, 3));
+  const crom::Time second = manager_->update();
   EXPECT_GT(second, first);
   EXPECT_EQ(base().getSizeInCellsX(), 6u);
   EXPECT_EQ(base().getSizeInCellsY(), 4u);
@@ -485,15 +488,15 @@ TEST_F(CostmapMapsManagerTest, AnIncomingMapIsPublishedAsTheBaseMapInTheMapFrame
   crom::Component viewer("viewer", "/", Parameters().arguments());
   auto maps = reader_of(viewer, "/map");
 
-  auto grid = make_grid(10, 10, 5, 5, 0);
+  auto grid = make_grid(10, 10, 5, 5);
   grid.header.frame_id = "somewhere_else";
   incoming.set(grid);
-  const std::int64_t now = manager_->update();
+  const crom::Time now = manager_->update();
 
   const auto * seen = maps.get();
   ASSERT_TRUE(seen);
   EXPECT_EQ(seen->header.frame_id, "map");
-  EXPECT_EQ(easynav::to_ns(seen->header.stamp), now);
+  EXPECT_EQ(easynav::to_time(seen->header.stamp), now);
   EXPECT_EQ(seen->data, grid.data);
 }
 
@@ -501,7 +504,7 @@ TEST_F(CostmapMapsManagerTest, AMapThatWasThereBeforeTheManagerIsTaken)
 {
   crom::Component mapper("mapper", "/", Parameters().arguments());
   auto incoming = incoming_from(mapper);
-  incoming.set(make_grid(10, 10, 7, 7, 0));
+  incoming.set(make_grid(10, 10, 7, 7));
 
   make_manager();
   manager_->update();
@@ -514,33 +517,33 @@ TEST_F(CostmapMapsManagerTest, IncomingMapsThatMakeNoSenseAreRefusedAndTheMapIsK
   crom::Component mapper("mapper", "/", Parameters().arguments());
   auto incoming = incoming_from(mapper);
 
-  incoming.set(make_grid(10, 10, 1, 1, 0));
-  const std::int64_t first = manager_->update();
+  incoming.set(make_grid(10, 10, 1, 1));
+  const crom::Time first = manager_->update();
 
   std::vector<OccupancyGrid> wrong;
   wrong.push_back(OccupancyGrid());                         // Nothing at all
-  wrong.push_back(make_grid(10, 10, 2, 2, 0));
+  wrong.push_back(make_grid(10, 10, 2, 2));
   wrong.back().data.resize(99);                             // A cell short
-  wrong.push_back(make_grid(10, 10, 2, 2, 0));
+  wrong.push_back(make_grid(10, 10, 2, 2));
   wrong.back().data.resize(1000);                           // Cells to spare
-  wrong.push_back(make_grid(10, 10, 2, 2, 0));
+  wrong.push_back(make_grid(10, 10, 2, 2));
   wrong.back().info.width = 0;
-  wrong.push_back(make_grid(10, 10, 2, 2, 0));
+  wrong.push_back(make_grid(10, 10, 2, 2));
   wrong.back().info.width = std::numeric_limits<std::uint32_t>::max();  // Sizes that overflow
   wrong.back().info.height = std::numeric_limits<std::uint32_t>::max();
-  wrong.push_back(make_grid(10, 10, 2, 2, 0));
+  wrong.push_back(make_grid(10, 10, 2, 2));
   wrong.back().info.width = 65536;                          // 2^32 cells: zero in 32 bits
   wrong.back().info.height = 65536;
   wrong.back().data.clear();
   for (const float resolution : {0.0f, -0.1f, std::numeric_limits<float>::quiet_NaN(),
       std::numeric_limits<float>::infinity()})
   {
-    wrong.push_back(make_grid(10, 10, 2, 2, 0));
+    wrong.push_back(make_grid(10, 10, 2, 2));
     wrong.back().info.resolution = resolution;
   }
-  wrong.push_back(make_grid(10, 10, 2, 2, 0));
+  wrong.push_back(make_grid(10, 10, 2, 2));
   wrong.back().info.origin.position.x = std::numeric_limits<double>::quiet_NaN();
-  wrong.push_back(make_grid(10, 10, 2, 2, 0));
+  wrong.push_back(make_grid(10, 10, 2, 2));
   wrong.back().info.origin.position.y = std::numeric_limits<double>::infinity();
 
   for (std::size_t i = 0; i < wrong.size(); ++i) {
@@ -553,7 +556,7 @@ TEST_F(CostmapMapsManagerTest, IncomingMapsThatMakeNoSenseAreRefusedAndTheMapIsK
   }
 
   // A good one after them is taken.
-  incoming.set(make_grid(10, 10, 3, 3, 0));
+  incoming.set(make_grid(10, 10, 3, 3));
   manager_->update();
   EXPECT_EQ(base().getCost(3, 3), easynav::LETHAL_OBSTACLE);
 }
@@ -563,7 +566,7 @@ TEST_F(CostmapMapsManagerTest, ARefusedIncomingMapIsToldWithWhatIsWrong)
   make_manager();
   crom::Component mapper("mapper", "/", Parameters().arguments());
   auto incoming = incoming_from(mapper);
-  auto grid = make_grid(10, 10, 2, 2, 0);
+  auto grid = make_grid(10, 10, 2, 2);
   grid.data.resize(99);
   incoming.set(grid);
 
@@ -575,24 +578,24 @@ TEST_F(CostmapMapsManagerTest, ARefusedIncomingMapIsToldWithWhatIsWrong)
 TEST_F(CostmapMapsManagerTest, ValidGridSaysWhatIsWrong)
 {
   std::string why = "unset";
-  EXPECT_TRUE(easynav::CostmapMapsManager::valid_grid(make_grid(1, 1, 0, 0, 0), why));
+  EXPECT_TRUE(easynav::CostmapMapsManager::valid_grid(make_grid(1, 1, 0, 0), why));
   EXPECT_TRUE(why.empty());
-  EXPECT_TRUE(easynav::CostmapMapsManager::valid_grid(make_grid(1000, 1, 0, 0, 0), why));
+  EXPECT_TRUE(easynav::CostmapMapsManager::valid_grid(make_grid(1000, 1, 0, 0), why));
 
   EXPECT_FALSE(easynav::CostmapMapsManager::valid_grid(OccupancyGrid(), why));
   EXPECT_NE(why.find("no cells"), std::string::npos) << why;
 
-  auto grid = make_grid(10, 10, 0, 0, 0);
+  auto grid = make_grid(10, 10, 0, 0);
   grid.info.resolution = 0.0f;
   EXPECT_FALSE(easynav::CostmapMapsManager::valid_grid(grid, why));
   EXPECT_NE(why.find("resolution"), std::string::npos) << why;
 
-  grid = make_grid(10, 10, 0, 0, 0);
+  grid = make_grid(10, 10, 0, 0);
   grid.info.origin.position.x = std::numeric_limits<double>::infinity();
   EXPECT_FALSE(easynav::CostmapMapsManager::valid_grid(grid, why));
   EXPECT_NE(why.find("origin"), std::string::npos) << why;
 
-  grid = make_grid(10, 10, 0, 0, 0);
+  grid = make_grid(10, 10, 0, 0);
   grid.info.width = 50000;
   grid.info.height = 50000;
   EXPECT_FALSE(easynav::CostmapMapsManager::valid_grid(grid, why));
@@ -602,7 +605,7 @@ TEST_F(CostmapMapsManagerTest, ValidGridSaysWhatIsWrong)
 TEST_F(CostmapMapsManagerTest, SavingTheMapIsAttendedInTheUpdateAndWritesItsFiles)
 {
   make_manager();
-  auto grid = make_grid(10, 8, 5, 5, 10);
+  auto grid = make_grid(10, 8, 5, 5, crom::Time() + 10ns);
   grid.data[0] = -1;
   crom::Component mapper("mapper", "/", Parameters().arguments());
   auto incoming = incoming_from(mapper);
@@ -644,7 +647,7 @@ TEST_F(CostmapMapsManagerTest, SavingTheMapIsAttendedInTheUpdateAndWritesItsFile
 TEST_F(CostmapMapsManagerTest, EveryRequestToSaveGetsItsAnswer)
 {
   make_manager();
-  manager_->set_base_map(easynav::Costmap2D(make_grid(10, 10, 5, 5, 10)));
+  manager_->set_base_map(easynav::Costmap2D(make_grid(10, 10, 5, 5, crom::Time() + 10ns)));
 
   crom::Component asker("asker", "/", Parameters().arguments());
   auto one = asker.client<Trigger>("maps_manager_node/test/savemap");
@@ -689,7 +692,7 @@ TEST_F(CostmapMapsManagerTest, SavingWithoutAMapOrWhereItCannotBeWrittenSaysSo)
   EXPECT_FALSE(std::filesystem::exists(manager_->map_path() + ".yaml"));
 
   // A map, and nowhere to write it.
-  manager_->set_base_map(easynav::Costmap2D(make_grid(10, 10, 5, 5, 10)));
+  manager_->set_base_map(easynav::Costmap2D(make_grid(10, 10, 5, 5, crom::Time() + 10ns)));
   manager_->set_map_path((dir_ / "no/such/directory/map").string());
   save.call(Trigger::Request());
   EXPECT_NO_THROW(manager_->update());
@@ -711,11 +714,11 @@ TEST_F(CostmapMapsManagerTest, SavingWithoutAMapOrWhereItCannotBeWrittenSaysSo)
 
 TEST_F(CostmapMapsManagerTest, TheMapOfAPackageIsLoadedAndPublished)
 {
-  auto grid = make_grid(12, 9, 4, 6, 0);
+  auto grid = make_grid(12, 9, 4, 6);
   grid.data[3] = -1;
   write_map("room", grid);
 
-  const std::int64_t before = crom::Component("clock", "/", Parameters().arguments()).now_ns();
+  const crom::Time before = crom::Component("clock", "/", Parameters().arguments()).now();
   make_manager(
     Parameters().set("test.package", "maps_of_the_test").set("test.map_path_file",
     "maps/room.yaml"));
@@ -727,8 +730,8 @@ TEST_F(CostmapMapsManagerTest, TheMapOfAPackageIsLoadedAndPublished)
   const auto * seen = maps.get();
   ASSERT_TRUE(seen);
   EXPECT_EQ(seen->header.frame_id, "map");
-  EXPECT_GE(easynav::to_ns(seen->header.stamp), before);
-  EXPECT_LE(easynav::to_ns(seen->header.stamp), node_->now_ns());
+  EXPECT_GE(easynav::to_time(seen->header.stamp), before);
+  EXPECT_LE(easynav::to_time(seen->header.stamp), node_->now());
   EXPECT_EQ(seen->info.width, 12u);
   EXPECT_EQ(seen->info.height, 9u);
   EXPECT_EQ(seen->data, grid.data);
@@ -741,13 +744,13 @@ TEST_F(CostmapMapsManagerTest, TheMapOfAPackageIsLoadedAndPublished)
   EXPECT_EQ(base().getCost(4, 6), easynav::LETHAL_OBSTACLE);
   EXPECT_EQ(base().getCost(3, 0), easynav::NO_INFORMATION);
   EXPECT_EQ(base().getCost(0, 0), easynav::FREE_SPACE);
-  EXPECT_EQ(base().getLastModifiedStamp(), easynav::to_ns(seen->header.stamp));
+  EXPECT_EQ(base().getLastModifiedStamp(), easynav::to_time(seen->header.stamp));
   EXPECT_EQ(dynamic().getCost(4, 6), easynav::LETHAL_OBSTACLE);
 }
 
 TEST_F(CostmapMapsManagerTest, AMapFileThatIsNotThereOrIsNotAMapIsRefused)
 {
-  write_map("room", make_grid(12, 9, 4, 6, 0));
+  write_map("room", make_grid(12, 9, 4, 6));
   auto with = [](const std::string & package, const std::string & file) {
       return Parameters().set("test.package", package).set("test.map_path_file", file);
     };
@@ -811,7 +814,7 @@ TEST_F(CostmapMapsManagerTest, AMapThatDoesNotFitIsNotPublishedAndNobodyUsesAWro
   auto dynamic_maps = reader_of(viewer, "/global_costmap/costmap");
 
   easynav::testing::LogCapture log;
-  manager_->set_base_map(easynav::Costmap2D(make_grid(100, 100, 50, 50, 10)));
+  manager_->set_base_map(easynav::Costmap2D(make_grid(100, 100, 50, 50, crom::Time() + 10ns)));
   for (int i = 0; i < 3; ++i) {
     EXPECT_NO_THROW(manager_->update()) << "cycle " << i;
     ASSERT_NE(costmap_in_.get(), nullptr);
@@ -830,7 +833,7 @@ TEST_F(CostmapMapsManagerTest, AMapThatDoesNotFitIsNotPublishedAndNobodyUsesAWro
     1u);
 
   // One that fits is published, everywhere.
-  manager_->set_base_map(easynav::Costmap2D(make_grid(60, 60, 5, 5, 20)));
+  manager_->set_base_map(easynav::Costmap2D(make_grid(60, 60, 5, 5, crom::Time() + 20ns)));
   manager_->update();
   ASSERT_NE(map_in_.get(), nullptr);
   EXPECT_EQ(map_in_.get()->info.width, 60u);
@@ -846,7 +849,7 @@ TEST_F(CostmapMapsManagerTest, AnIncomingMapLargerThanTheCapacityOfTheManagerIsN
   make_manager(Parameters().set("test.map_capacity", 4096));
   crom::Component mapper("mapper", "/", Parameters().arguments());
   auto incoming = incoming_from(mapper);
-  incoming.set(make_grid(100, 100, 50, 50, 0));
+  incoming.set(make_grid(100, 100, 50, 50));
 
   easynav::testing::LogCapture log;
   EXPECT_NO_THROW(manager_->update());
@@ -893,10 +896,10 @@ TEST_F(CostmapMapsManagerTest, ObstaclesSeenThroughTheTransformsOfTheCycleAreMar
     .set("test.obstacles.plugin", kObstaclesFilter)
     .set("test.inflation.plugin", kInflationFilter)
     .set("test.inflation.inflation_radius", 0.5));
-  manager_->set_base_map(free_map(10));
+  manager_->set_base_map(free_map(crom::Time() + 10ns));
 
   // The transforms of the cycles that run update(): the ones the filters are given.
-  const std::int64_t told = node_->now_ns() - 10'000'000;
+  const crom::Time told = node_->now() - 10ms;
   ASSERT_TRUE(
     manager_->get_tf().set("map", "laser", told, crom::Transform::from_xy_yaw(1.02, 1.02, 0.0)));
 
@@ -919,10 +922,10 @@ TEST_F(CostmapMapsManagerTest, ObstaclesSeenThroughTheTransformsOfTheCycleAreMar
   // What is seen is not part of the base map.
   EXPECT_EQ(base().getCost(20, 10), easynav::FREE_SPACE);
   // The map is of the instant of what it was made with, and is published with it.
-  EXPECT_EQ(easynav::to_ns(costmap_in_.get()->header.stamp), told);
+  EXPECT_EQ(easynav::to_time(costmap_in_.get()->header.stamp), told);
   const auto * seen = dynamic_maps.get();
   ASSERT_TRUE(seen);
-  EXPECT_EQ(easynav::to_ns(seen->header.stamp), told);
+  EXPECT_EQ(easynav::to_time(seen->header.stamp), told);
   EXPECT_EQ(seen->data[10 * 40 + 20], 100);
   EXPECT_EQ(seen->data[10 * 40 + 21], 99);
 
@@ -944,7 +947,7 @@ TEST_F(CostmapMapsManagerTest, TheObstaclesOfTheBaseMapAreInflatedToo)
     .set("test.inflation.plugin", kInflationFilter));
   crom::Component mapper("mapper", "/", Parameters().arguments());
   auto incoming = incoming_from(mapper);
-  incoming.set(make_grid(20, 20, 10, 10, 0));
+  incoming.set(make_grid(20, 20, 10, 10));
   manager_->update();
   EXPECT_EQ(dynamic().getCost(10, 10), easynav::LETHAL_OBSTACLE);
   EXPECT_EQ(dynamic().getCost(11, 10), easynav::INSCRIBED_INFLATED_OBSTACLE);
@@ -952,7 +955,7 @@ TEST_F(CostmapMapsManagerTest, TheObstaclesOfTheBaseMapAreInflatedToo)
   EXPECT_EQ(base().getCost(11, 10), easynav::FREE_SPACE);
 
   // Another map: nothing of the first one is left.
-  incoming.set(make_grid(20, 20, 3, 3, 0));
+  incoming.set(make_grid(20, 20, 3, 3));
   manager_->update();
   EXPECT_EQ(dynamic().getCost(10, 10), easynav::FREE_SPACE);
   EXPECT_EQ(dynamic().getCost(11, 10), easynav::FREE_SPACE);
@@ -967,10 +970,10 @@ TEST_F(CostmapMapsManagerTest, AFilterThatFailsDoesNotKeepTheOthersNorTheMapFrom
   auto failing = std::make_shared<FailingFilter>();
   failing->initialize(*node_, "test.failing");
   manager_->add_first_filter(failing);
-  manager_->set_base_map(free_map(10));
+  manager_->set_base_map(free_map(crom::Time() + 10ns));
 
   easynav::PointPerception perception;
-  perception.stamp = node_->now_ns();  // Of now: older ones are not used.
+  perception.stamp = node_->now();  // Of now: older ones are not used.
   perception.frame_id = "map";
   perception.valid = true;
   perception.data.push_back(pcl::PointXYZ(1.02f, 1.02f, 0.3f));
@@ -999,7 +1002,7 @@ TEST_F(CostmapMapsManagerTest, InitializedAgainItStartsFromScratch)
     Parameters().set("test.filters", std::vector<std::string>{"inflation"})
     .set("test.inflation.plugin", kInflationFilter);
   make_manager(parameters);
-  manager_->set_base_map(easynav::Costmap2D(make_grid(20, 20, 10, 10, 10)));
+  manager_->set_base_map(easynav::Costmap2D(make_grid(20, 20, 10, 10, crom::Time() + 10ns)));
   manager_->update();
   EXPECT_EQ(dynamic().getCost(11, 10), easynav::INSCRIBED_INFLATED_OBSTACLE);
 
@@ -1010,7 +1013,7 @@ TEST_F(CostmapMapsManagerTest, InitializedAgainItStartsFromScratch)
   EXPECT_EQ(dynamic().getSizeInCellsX(), 0u) << "no map";
   EXPECT_EQ(log.count({"failed"}, ""), 0u);
 
-  manager_->set_base_map(easynav::Costmap2D(make_grid(20, 20, 3, 3, 20)));
+  manager_->set_base_map(easynav::Costmap2D(make_grid(20, 20, 3, 3, crom::Time() + 20ns)));
   manager_->update();
   EXPECT_EQ(dynamic().getCost(4, 3), easynav::INSCRIBED_INFLATED_OBSTACLE);
   EXPECT_EQ(dynamic().getCost(11, 10), easynav::FREE_SPACE);
@@ -1021,5 +1024,6 @@ TEST_F(CostmapMapsManagerTest, ABaseMapSetBeforeItIsInitializedIsKept)
   node_ = std::make_unique<crom::Component>("maps_manager_node", "/", Parameters().arguments());
   manager_ = std::make_unique<TestableMapsManager>();
   // Nothing to publish it on yet: no crash.
-  EXPECT_NO_THROW(manager_->set_base_map(easynav::Costmap2D(make_grid(10, 10, 5, 5, 10))));
+  const auto grid = make_grid(10, 10, 5, 5, crom::Time() + 10ns);
+  EXPECT_NO_THROW(manager_->set_base_map(easynav::Costmap2D(grid)));
 }

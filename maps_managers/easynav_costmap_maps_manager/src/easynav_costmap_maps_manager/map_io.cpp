@@ -122,10 +122,9 @@ namespace
 {
 
 // The time of the system: these functions have no cycle to ask
-std::int64_t system_now_ns()
+crom::Time system_now()
 {
-  return std::chrono::duration_cast<std::chrono::nanoseconds>(
-    std::chrono::system_clock::now().time_since_epoch()).count();
+  return crom::Time() + std::chrono::system_clock::now().time_since_epoch();
 }
 
 }  // namespace
@@ -351,7 +350,7 @@ void loadMapFromFile(
   std::memcpy(msg.data.data(), flipped.data(), width * height);
 
   // Since loadMapFromFile() does not belong to any component, publishing in a system time.
-  msg.info.map_load_time = to_stamp(system_now_ns());
+  msg.info.map_load_time = to_stamp(system_now());
   msg.header.frame_id = "map";
   msg.header.stamp = msg.info.map_load_time;
 
@@ -410,7 +409,7 @@ void checkSaveParameters(SaveParameters & save_parameters)
   // Checking map file name
   if (save_parameters.map_file_name == "") {
     save_parameters.map_file_name = "map_" +
-      std::to_string(static_cast<int>(to_seconds(system_now_ns())));
+      std::to_string(static_cast<int>(system_now().seconds()));
     MAP_IO_WARN("Map file unspecified. Map will be saved to " <<
         save_parameters.map_file_name << " file");
   }

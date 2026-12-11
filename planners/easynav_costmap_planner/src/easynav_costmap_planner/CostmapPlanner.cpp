@@ -155,7 +155,7 @@ void CostmapPlanner::on_initialize()
   costmap_in_.emplace(
     get_component().connect<easynav_interfaces::msg::Costmap>("global_costmap/costmap_raw"));
   costmap_.reset();
-  costmap_time_ = 0;
+  costmap_time_ = crom::Time();
 }
 
 const Costmap2D * CostmapPlanner::costmap()
@@ -167,7 +167,7 @@ const Costmap2D * CostmapPlanner::costmap()
     if (msg != nullptr && msg->header.frame_id == get_tf_info().map_frame) {
       try {
         costmap_.emplace(*msg);
-        costmap_time_ = to_ns(msg->header.stamp);
+        costmap_time_ = to_time(msg->header.stamp);
       } catch (const std::invalid_argument & e) {
         if (bad_costmap_()) {
           get_component().error(
@@ -193,12 +193,12 @@ void CostmapPlanner::update(crom::Cycle & cycle)
   }
   if (costmap_now == nullptr) {
     // No map to plan on: nothing to follow either.
-    clear_current_path(cycle.now_ns());
+    clear_current_path(cycle.now());
     return;
   }
 
   // The same instant for everything this update does
-  const std::int64_t now = cycle.now_ns();
+  const crom::Time now = cycle.now();
 
   const auto & goals = *goals_in;
   if (goals.goals.empty()) {
@@ -211,9 +211,9 @@ void CostmapPlanner::update(crom::Cycle & cycle)
   const auto & goal = goals.goals.front().pose;
   const auto tf_info = get_tf_info();
 
-  const std::int64_t latest_stamp = std::max(
-    {costmap_time_, to_ns(robot_pose.header.stamp),
-      to_ns(goals.goals.front().header.stamp)});
+  const crom::Time latest_stamp = std::max(
+    {costmap_time_, to_time(robot_pose.header.stamp),
+      to_time(goals.goals.front().header.stamp)});
   current_path_.header.stamp = to_stamp(latest_stamp);
 
   if (goals.header.frame_id != tf_info.map_frame) {
@@ -232,7 +232,7 @@ void CostmapPlanner::update(crom::Cycle & cycle)
   }
 
   if (!continuous_replan_ &&
-    to_ns(goals.header.stamp) < to_ns(current_path_.header.stamp) &&
+    to_time(goals.header.stamp) < to_time(current_path_.header.stamp) &&
     goals.goals.front().pose == current_goal_)
   {
     return;
@@ -257,10 +257,10 @@ void CostmapPlanner::update(crom::Cycle & cycle)
       goal.orientation.w == last_goal_pose_.orientation.w);
 
     // The first time, the window starts now
-    if (last_plan_time_ == 0) {
+    if (last_plan_time_ == crom::Time()) {
       last_plan_time_ = now;
     }
-    const double since_last = to_seconds(now - last_plan_time_);
+    const double since_last = (now - last_plan_time_).seconds();
     // Only allow skipping when continuous_replan_ is disabled (event-based planning)
     if (!continuous_replan_ && same_start_cell && same_goal_pose && since_last < 0.05) {
       // Skip re-planning when nothing relevant changed recently
@@ -299,7 +299,7 @@ void CostmapPlanner::update(crom::Cycle & cycle)
   }
 }
 
-void CostmapPlanner::clear_current_path(std::int64_t now)
+void CostmapPlanner::clear_current_path(crom::Time now)
 {
   if (!current_path_.poses.empty()) {
     current_path_.poses.clear();

@@ -63,7 +63,7 @@ ObstacleFilter::update(
   if (!perceptions_) {
     throw std::runtime_error("the obstacle filter was not initialized");
   }
-  const auto & perceptions = perceptions_->read(cycle.now_ns());
+  const auto & perceptions = perceptions_->read(cycle.now());
   if (perceptions.empty()) {
     if (no_perceptions_()) {
       get_component().warn("[%s] There are no points perceptions", plugin_name_.c_str());
@@ -84,7 +84,7 @@ ObstacleFilter::update(
   const auto tf_info = get_tf_info();
 
   // The latest of the transforms the points were fused with
-  std::int64_t stamp = 0;
+  crom::Time stamp;
 
   auto view = PointPerceptionsOpsView(perceptions);
   bool cropped = false;
@@ -112,7 +112,7 @@ ObstacleFilter::update(
   const auto & fused = view.as_points();
 
   // Points already in the map frame carry no transform: the map is of this cycle
-  layers.stamp = stamp != 0 ? stamp : cycle.now_ns();
+  layers.stamp = stamp != crom::Time() ? stamp : cycle.now();
 
   // Where the map is, to tell the points that fall in it
   const double map_min_x = dynamic_map.getOriginX();

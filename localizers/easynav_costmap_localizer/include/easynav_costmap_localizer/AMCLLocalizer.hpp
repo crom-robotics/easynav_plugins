@@ -158,19 +158,19 @@ protected:
 
   /**
    * @brief Applies the sensor model to update particle weights, with the perceptions at
-   * most a second old at \p now (ns, time of the domain).
+   * most a second old at \p now (time of the domain).
    *
    */
-  void correct(std::int64_t now);
+  void correct(crom::Time now);
 
   /**
    * @brief Replaces the worse half of the particles with copies of the better half.
-   * @param now_ns The time of the update (for the refinement after an initial pose).
+   * @param now The time of the update (for the refinement after an initial pose).
    * @param map With it, the `n_random` worst particles get random free poses of the map instead
    *   (kidnapping recovery).
    * @param n_random How many of the worst particles to place at random.
    */
-  void reseed(std::int64_t now_ns, const Costmap2D * map = nullptr, std::size_t n_random = 0);
+  void reseed(crom::Time now, const Costmap2D * map = nullptr, std::size_t n_random = 0);
 
   /// @brief How many particles to place at random at the next reseed (from the quality drop).
   std::size_t random_particles_to_inject() const;
@@ -182,19 +182,19 @@ protected:
   void on_odometry(const nav_msgs::msg::Odometry & msg);
 
   /// @brief Attends every initial pose that arrived, in order. The other update only.
-  void read_initial_poses(std::int64_t now_ns);
+  void read_initial_poses(crom::Time now);
 
   /**
    * @brief Draws the particles again around a pose. One that makes no sense, or in another
    * frame, is refused, with a warning.
    *
    * @param msg The initial pose with covariance, in the map frame.
-   * @param now_ns The time of the update it is attended in.
+   * @param now The time of the update it is attended in.
    * @param tf The broadcaster of the thread that attends it.
    * @return Whether it was taken.
    */
   bool on_initial_pose(
-    const geometry_msgs::msg::PoseWithCovarianceStamped & msg, std::int64_t now_ns,
+    const geometry_msgs::msg::PoseWithCovarianceStamped & msg, crom::Time now,
     crom::TfBroadcaster & tf);
 
   /// @brief Keeps the last known pose after a reconfiguration ("initial_pose.use_last_known"):
@@ -202,7 +202,7 @@ protected:
   void on_last_known_pose(const geometry_msgs::msg::PoseWithCovarianceStamped & pose) override;
 
   /// @brief Starts from the last known pose, if one is waiting.
-  void apply_last_known_pose(std::int64_t now_ns, crom::TfBroadcaster & tf);
+  void apply_last_known_pose(crom::Time now, crom::TfBroadcaster & tf);
 
   /**
    * @brief Update odom from TFs instead of a odom topic
@@ -240,7 +240,7 @@ protected:
   std::optional<crom::In<nav_msgs::msg::OccupancyGrid>> map_in_;
   /// How sure it is, for whoever looks: "diagnostics", from the update that is not real-time.
   std::optional<crom::Out<diagnostic_msgs::msg::DiagnosticArray>> diagnostics_;
-  void publish_diagnostics(std::int64_t now, const nav_msgs::msg::Odometry & odom);
+  void publish_diagnostics(crom::Time now, const nav_msgs::msg::Odometry & odom);
   /// What the sensors see, each in its frame: "perceptions/points".
   std::optional<PointPerceptionsReader> perceptions_;
   /// The last map from "map" that made sense, as a costmap; none yet at first.
@@ -292,9 +292,9 @@ protected:
   /// min_noise_* by the end of reset_refine_time.
   double reset_refine_noise_ {0.25};
 
-  /// Refining after an initial pose: since when (ns), and its starting deviations (m, rad).
+  /// Refining after an initial pose: since when, and its starting deviations (m, rad).
   bool refining_ {false};
-  std::int64_t refine_start_ {0};
+  crom::Time refine_start_;
   double refine_xy_ {0.0};
   double refine_yaw_ {0.0};
 
@@ -313,17 +313,17 @@ protected:
   /// Robot velocity from the odometry (robot frame), reported in robot_pose.
   geometry_msgs::msg::Twist odom_twist_;
 
-  /// Stamp (ns) of odom_ when taken from TF.
-  std::int64_t odom_tf_stamp_ {0};
+  /// Stamp of odom_ when taken from TF.
+  crom::Time odom_tf_stamp_;
 
   /// Time interval (in seconds) after which the particles should be reseeded; infinity: never.
   double reseed_time_ {std::numeric_limits<double>::infinity()};
 
-  /// Timestamp (ns) of the last input message (odometry or transform).
-  std::int64_t last_input_time_ {0};
+  /// Timestamp of the last input message (odometry or transform).
+  crom::Time last_input_time_;
 
-  /// Timestamp (ns) of the last reseed event.
-  std::int64_t last_reseed_ {0};
+  /// Timestamp of the last reseed event.
+  crom::Time last_reseed_;
 
   /// Messages that an update would repeat in every cycle are said once per second.
   crom::Throttle rarely_no_tf_ {std::chrono::seconds(1)};

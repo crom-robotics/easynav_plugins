@@ -83,7 +83,7 @@ protected:
   std::optional<crom::In<easynav_interfaces::msg::Costmap>> costmap_in_;
   /// The last costmap that arrived, if it made sense; and the instant of what it shows.
   std::optional<Costmap2D> costmap_;
-  std::int64_t costmap_time_ {0};
+  crom::Time costmap_time_;
   crom::Throttle bad_costmap_ {std::chrono::seconds(1)};
   crom::Throttle costmap_elsewhere_ {std::chrono::seconds(1)};
 
@@ -96,7 +96,7 @@ protected:
   int last_sx_ {-1};
   int last_sy_ {-1};
   geometry_msgs::msg::Pose last_goal_pose_;
-  std::int64_t last_plan_time_ {0};
+  crom::Time last_plan_time_;
 
   /**
    * @brief Internal A* path planning routine.
@@ -119,7 +119,7 @@ protected:
     const geometry_msgs::msg::Pose & goal);
 
   /// @brief Gives an empty path, so a failed plan never keeps the last one.
-  void clear_current_path(std::int64_t now);
+  void clear_current_path(crom::Time now);
 };
 
 }  // namespace easynav

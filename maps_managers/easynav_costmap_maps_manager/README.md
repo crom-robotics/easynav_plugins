@@ -155,7 +155,7 @@ The incoming map and the requests to save the map are attended in the update of 
 | `map.base` | `Costmap2D` | **Write** | Base map loaded from YAML. |
 | `map` | `Costmap2D` | **Read/Write** | Dynamic map after applying filters; if an existing filtered `map` is available, the manager may use it as input. |
 | `map.obstacle_bounds` | `ObstacleBounds` | **Read** | Bounding box of updated obstacles (used to limit inflation region). |
-| `map_time` | `std::int64_t` | **Read/Write** | Time of the dynamic map (ns): that of the transforms the obstacles were fused with, or of the cycle. |
+| `map_time` | `crom::Time` | **Read/Write** | Time of the dynamic map: that of the transforms the obstacles were fused with, or of the cycle. |
 
 ---
 

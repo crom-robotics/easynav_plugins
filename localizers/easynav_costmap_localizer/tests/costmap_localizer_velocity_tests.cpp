@@ -17,6 +17,7 @@
 /// \brief robot_pose carries the robot's velocity, from the odometry topic or from TF. And
 /// how the odometry is read: in the real-time update, the latest message, none that is bad.
 
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -36,6 +37,7 @@ namespace
 using easynav::testing::LogCapture;
 using easynav::testing::Parameters;
 using localizer_testing::odometry_at;
+using namespace std::chrono_literals;
 
 class AMCLLocalizerVelocityTest : public localizer_testing::LocalizerTest
 {
@@ -51,8 +53,8 @@ protected:
     const auto tf_info = easynav::get_tf_info();
     ASSERT_TRUE(
       localizer_->get_rt_tf().set(
-        tf_info.odom_frame, tf_info.robot_footprint_frame, easynav::from_seconds(t),
-        crom::Transform::from_xy_yaw(x, y, yaw)));
+        tf_info.odom_frame, tf_info.robot_footprint_frame,
+        crom::Time() + crom::Duration::from_seconds(t), crom::Transform::from_xy_yaw(x, y, yaw)));
   }
 };
 
@@ -97,7 +99,7 @@ TEST_F(AMCLLocalizerVelocityTest, TheOdometryIsReadInTheRealTimeUpdate)
   auto robot = other("robot");
   auto pub = robot.connect_out<nav_msgs::msg::Odometry>("odom");
 
-  auto odom = odometry_at(1.0, 2.0, 0.5, 42'000'000'000);
+  auto odom = odometry_at(1.0, 2.0, 0.5, crom::Time() + 42s);
   odom.twist.twist.linear.x = 0.3;
   pub.set(odom);
   // Nothing happens when it arrives, nor in the update that is not real-time
@@ -109,7 +111,7 @@ TEST_F(AMCLLocalizerVelocityTest, TheOdometryIsReadInTheRealTimeUpdate)
   EXPECT_TRUE(localizer->initialized_odom_);
   const auto pose = last_pose();
   EXPECT_DOUBLE_EQ(pose.twist.twist.linear.x, 0.3);
-  EXPECT_EQ(easynav::to_ns(pose.header.stamp), 42'000'000'000) << "the stamp of the odometry";
+  EXPECT_EQ(easynav::to_time(pose.header.stamp), crom::Time() + 42s) << "the stamp of the odometry";
   EXPECT_EQ(pose.header.frame_id, "map");
   EXPECT_EQ(pose.child_frame_id, "base_footprint");
 }
@@ -120,19 +122,19 @@ TEST_F(AMCLLocalizerVelocityTest, OfSeveralOdometryMessagesTheLatestCounts)
   auto robot = other("robot");
   auto pub = robot.connect_out<nav_msgs::msg::Odometry>("odom");
 
-  pub.set(odometry_at(0.0, 0.0, 0.0, 1'000'000'000));
+  pub.set(odometry_at(0.0, 0.0, 0.0, crom::Time() + 1s));
   update_rt();
 
   // Three between two updates: the motion is the one up to the last
   for (int k = 1; k <= 3; ++k) {
-    auto odom = odometry_at(0.1 * k, 0.0, 0.0, 1'000'000'000 + k);
+    auto odom = odometry_at(0.1 * k, 0.0, 0.0, crom::Time() + 1s + std::chrono::nanoseconds(k));
     odom.twist.twist.linear.x = 0.1 * k;
     pub.set(odom);
   }
   update_rt();
   EXPECT_NEAR(localizer->getEstimatedPose().translation().x(), 0.3, 1e-9);
   EXPECT_NEAR(localizer->get_pose().twist.twist.linear.x, 0.3, 1e-12);
-  EXPECT_EQ(localizer->last_input_time_, 1'000'000'003);
+  EXPECT_EQ(localizer->last_input_time_, crom::Time() + 1s + 3ns);
 
   // Without news, the robot does not move again
   update_rt(5);
@@ -145,14 +147,14 @@ TEST_F(AMCLLocalizerVelocityTest, AnOdometryThatMakesNoSenseIsRefused)
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double inf = std::numeric_limits<double>::infinity();
 
-  auto good = odometry_at(1.0, 0.0, 0.0, 5);
+  auto good = odometry_at(1.0, 0.0, 0.0, crom::Time() + 5ns);
   good.twist.twist.linear.x = 0.2;
   localizer->on_odometry(good);
 
   LogCapture log;
   for (int field = 0; field < 8; ++field) {
     for (const double bad : {nan, inf}) {
-      auto odom = odometry_at(50.0, 50.0, 1.0, 99);
+      auto odom = odometry_at(50.0, 50.0, 1.0, crom::Time() + 99ns);
       switch (field) {
         case 0: odom.pose.pose.position.x = bad; break;
         case 1: odom.pose.pose.position.y = bad; break;
@@ -170,7 +172,7 @@ TEST_F(AMCLLocalizerVelocityTest, AnOdometryThatMakesNoSenseIsRefused)
     }
   }
   // The one before stays, the particles did not move, and it is said (not sixteen times)
-  EXPECT_EQ(localizer->last_input_time_, 5);
+  EXPECT_EQ(localizer->last_input_time_, crom::Time() + 5ns);
   EXPECT_DOUBLE_EQ(localizer->get_pose().twist.twist.linear.x, 0.2);
   EXPECT_NEAR(localizer->getEstimatedPose().translation().x(), 0.0, 1e-9);
   EXPECT_EQ(log.count({"odometry message with values that are not finite"}), 1u);
@@ -212,7 +214,7 @@ TEST_F(AMCLLocalizerVelocityTest, TFGivesTheVelocityFromItsMotion)
   EXPECT_NEAR(twist.linear.x, 0.4, 1e-9);
   EXPECT_NEAR(twist.linear.y, 0.0, 1e-9);
   EXPECT_NEAR(twist.angular.z, 0.6, 1e-9);
-  EXPECT_EQ(localizer->last_input_time_, 10'500'000'000) << "the stamp of the transform";
+  EXPECT_EQ(localizer->last_input_time_, crom::Time() + 10500ms) << "the stamp of the transform";
 
   // The same sample again (TF slower than the cycle): kept.
   localizer->update_odom_from_tf();

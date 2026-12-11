@@ -73,16 +73,16 @@ protected:
   /// on_initialize() takes them whole, with this plugin's deprecated ones.
   void check_limits_once();
   /// The perceived points the MPC avoids, in the map frame: not those on the robot itself (its
-  /// own body seen by its sensors), at \p pose. \p now (ns) stamps what it publishes.
-  std::vector<Eigen::Vector3d> obstacle_points(const Eigen::VectorXd & pose, std::int64_t now);
-  /// Gives the command (set_command()), stamped \p now (ns).
-  void publish_command(const Eigen::VectorXd & v, std::int64_t now);
-  void stop(std::int64_t now);
+  /// own body seen by its sensors), at \p pose. \p now stamps what it publishes.
+  std::vector<Eigen::Vector3d> obstacle_points(const Eigen::VectorXd & pose, crom::Time now);
+  /// Gives the command (set_command()), stamped \p now.
+  void publish_command(const Eigen::VectorXd & v, crom::Time now);
+  void stop(crom::Time now);
   /// The velocity braking from the current one within the deceleration limits.
   Eigen::VectorXd braking(double dt) const;
   void publish_paths(
     const std::vector<Eigen::VectorXd> & predicted, const std::vector<Eigen::VectorXd> & reference,
-    const std::string & frame, std::int64_t now);
+    const std::string & frame, crom::Time now);
 
   mpc::MotionModel model_ {mpc::MotionModel::Diff};
   mpc::ModelLayout layout_ {mpc::MotionModel::Diff};
@@ -105,7 +105,7 @@ protected:
 
   Eigen::VectorXd velocity_;  ///< Robot's velocity estimate (model's layout).
   Eigen::VectorXd last_cmd_;
-  std::optional<std::int64_t> last_update_;  ///< Time of the last cycle (ns).
+  std::optional<crom::Time> last_update_;  ///< Time of the last cycle.
   bool aligning_ {false};   ///< At the goal, turning to its heading.
   bool rotating_ {false};   ///< Turning in place towards the path before following it.
   mpc::MPCResult last_result_;

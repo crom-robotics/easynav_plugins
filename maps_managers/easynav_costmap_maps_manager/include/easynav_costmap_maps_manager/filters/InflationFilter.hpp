@@ -246,7 +246,7 @@ protected:
     double resolution {0.0};
     double origin_x {0.0};
     double origin_y {0.0};
-    int64_t stamp_ns {0};
+    crom::Time stamp;
   } base_sig_;
 
   /// One warning per period of each thing that may be wrong in every cycle.

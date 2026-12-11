@@ -16,6 +16,7 @@
 /// \brief ObstacleFilter: "min_height" (points below it are floor hits and are not marked) and
 /// "update_distance" (only the square around the robot updates the map).
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -47,7 +48,7 @@ struct Maps
 {
   easynav::Costmap2D base;
   easynav::Costmap2D map;
-  std::int64_t stamp {0};
+  crom::Time stamp;
   std::optional<easynav::ObstacleBounds> bounds;
 };
 
@@ -76,13 +77,13 @@ protected:
   }
 
   // One update of the filter, in a cycle of its component. Returns the time of that cycle.
-  static std::int64_t update(
+  static crom::Time update(
     crom::Component & node, crom::Tf & tf, easynav::ObstacleFilter & filter, Maps & maps)
   {
-    std::int64_t now = 0;
+    crom::Time now;
     easynav::testing::in_cycles(
       node, [&](crom::Cycle & cycle) {
-        now = cycle.now_ns();
+        now = cycle.now();
         easynav::CostmapLayers layers{maps.base, maps.map};
         filter.update(cycle, tf, layers);
         maps.stamp = layers.stamp;
@@ -92,7 +93,7 @@ protected:
   }
 
   static easynav::PointPerception perception_of(
-    const std::vector<pcl::PointXYZ> & points, const std::string & frame, std::int64_t stamp)
+    const std::vector<pcl::PointXYZ> & points, const std::string & frame, crom::Time stamp)
   {
     easynav::PointPerception perception;
     perception.frame_id = frame;
@@ -146,7 +147,7 @@ protected:
       const float xy = 0.25f + 0.5f * static_cast<float>(i);
       points.push_back(pcl::PointXYZ(xy, xy, heights[i]));
     }
-    sensors_.tell("scan", perception_of(points, "map", node.now_ns()));
+    sensors_.tell("scan", perception_of(points, "map", node.now()));
 
     update(node, tf, filter, maps);
 
@@ -189,7 +190,7 @@ protected:
       localizer->tell(pose);
     }
 
-    sensors_.tell("scan", perception_of(points, "map", node.now_ns()));
+    sensors_.tell("scan", perception_of(points, "map", node.now()));
 
     update(node, tf, filter, maps);
 
@@ -354,9 +355,9 @@ TEST_F(CostmapObstacleFilterTest, APerceptionInASensorFrameIsMarkedWhereItsTrans
   ASSERT_TRUE(
     bench.tf.set_static("map", "laser", crom::Transform::from_xy_yaw(1.02, 0.52, M_PI / 2.0)));
   bench.sensors.tell("scan",
-    perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "laser", bench.node.now_ns()));
+    perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "laser", bench.node.now()));
 
-  const std::int64_t now = update(bench.node, bench.tf, bench.filter, bench.maps);
+  const crom::Time now = update(bench.node, bench.tf, bench.filter, bench.maps);
 
   EXPECT_TRUE(is_marked(bench.map(), 1.02, 1.02));
   EXPECT_FALSE(is_marked(bench.map(), 0.5, 0.0));
@@ -373,7 +374,7 @@ TEST_F(CostmapObstacleFilterTest, TheHeightIsTheOneInTheMapFrame)
   ASSERT_TRUE(bench.tf.set_static("map", "camera", high));
   bench.sensors.tell("scan", perception_of(
       {pcl::PointXYZ(0.52f, 0.02f, -0.95f), pcl::PointXYZ(1.02f, 0.02f, -0.5f)}, "camera",
-      bench.node.now_ns()));
+      bench.node.now()));
 
   update(bench.node, bench.tf, bench.filter, bench.maps);
 
@@ -384,10 +385,10 @@ TEST_F(CostmapObstacleFilterTest, TheHeightIsTheOneInTheMapFrame)
 TEST_F(CostmapObstacleFilterTest, AMovingTransformGivesItsStampToTheMap)
 {
   FilterBench bench;
-  const std::int64_t told = bench.node.now_ns() - 10'000'000;
+  const crom::Time told = bench.node.now() - std::chrono::milliseconds(10);
   ASSERT_TRUE(bench.tf.set("map", "laser", told, crom::Transform::from_xy_yaw(1.02, 1.02, 0.0)));
   bench.sensors.tell("scan",
-    perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "laser", bench.node.now_ns()));
+    perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "laser", bench.node.now()));
 
   update(bench.node, bench.tf, bench.filter, bench.maps);
 
@@ -399,10 +400,10 @@ TEST_F(CostmapObstacleFilterTest, WithoutItsTransformAPerceptionMarksNothingUnti
 {
   FilterBench bench;
   bench.sensors.tell("scan",
-    perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "laser", bench.node.now_ns()));
+    perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "laser", bench.node.now()));
 
   for (int i = 0; i < 3; ++i) {
-    const std::int64_t now = update(bench.node, bench.tf, bench.filter, bench.maps);
+    const crom::Time now = update(bench.node, bench.tf, bench.filter, bench.maps);
     EXPECT_EQ(marked_cells(bench.map()), 0u) << "cycle " << i;
     ASSERT_TRUE(bench.maps.bounds.has_value());
     EXPECT_TRUE(bench.maps.bounds->empty()) << "nothing new to inflate";
@@ -421,7 +422,7 @@ TEST_F(CostmapObstacleFilterTest, PerceptionsOfSeveralSensorsAreFused)
   ASSERT_TRUE(bench.tf.set_static("map", "front", crom::Transform::from_xy_yaw(1.02, 1.02, 0.0)));
   ASSERT_TRUE(
     bench.tf.set_static("map", "back", crom::Transform::from_xy_yaw(3.02, 3.02, M_PI)));
-  const auto stamp = bench.node.now_ns();
+  const auto stamp = bench.node.now();
   bench.sensors.tell("front", perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "front", stamp));
   bench.sensors.tell("back", perception_of({pcl::PointXYZ(0.5f, 0.0f, 0.3f)}, "back", stamp));
   bench.sensors.tell("here", perception_of({pcl::PointXYZ(0.52f, 3.52f, 0.3f)}, "map", stamp));
@@ -439,10 +440,10 @@ TEST_F(CostmapObstacleFilterTest, PerceptionsOfSeveralSensorsAreFused)
 TEST_F(CostmapObstacleFilterTest, APerceptionThatIsNotValidMarksNothing)
 {
   FilterBench bench;
-  auto perception = perception_of({pcl::PointXYZ(1.02f, 1.02f, 0.3f)}, "map", 0);
+  auto perception = perception_of({pcl::PointXYZ(1.02f, 1.02f, 0.3f)}, "map", crom::Time());
   perception.valid = false;
   bench.sensors.tell("scan", perception);
-  bench.sensors.tell("empty", perception_of({}, "map", bench.node.now_ns()));
+  bench.sensors.tell("empty", perception_of({}, "map", bench.node.now()));
 
   EXPECT_NO_THROW(update(bench.node, bench.tf, bench.filter, bench.maps));
   EXPECT_EQ(marked_cells(bench.map()), 0u);
@@ -468,7 +469,7 @@ TEST_F(CostmapObstacleFilterTest, PointsThatAreNowhereOrOutsideTheMapAreLeftOut)
           pcl::PointXYZ(-1e30f, -1e30f, 0.3f), pcl::PointXYZ(-0.05f, 1.0f, 0.3f),
           pcl::PointXYZ(4.05f, 1.0f, 0.3f), pcl::PointXYZ(1.0f, 4.05f, 0.3f),
           pcl::PointXYZ(2.52f, 2.52f, 0.3f)},
-        "map", bench.node.now_ns()));
+        "map", bench.node.now()));
 
     EXPECT_NO_THROW(update(bench.node, bench.tf, bench.filter, bench.maps));
     EXPECT_TRUE(is_marked(bench.map(), 2.52, 2.52)) << "update_distance " << distance;
@@ -491,7 +492,7 @@ TEST_F(CostmapObstacleFilterTest, TheBoundsAreThoseOfThePointsThatUpdate)
   bench.sensors.tell("scan", perception_of(
       {pcl::PointXYZ(1.02f, 2.52f, 0.3f), pcl::PointXYZ(3.02f, 0.52f, 0.3f),
         pcl::PointXYZ(2.02f, 2.02f, 0.3f), pcl::PointXYZ(2.02f, 2.02f, 0.01f)},
-      "map", bench.node.now_ns()));
+      "map", bench.node.now()));
 
   update(bench.node, bench.tf, bench.filter, bench.maps);
 
@@ -514,7 +515,7 @@ TEST_F(CostmapObstacleFilterTest, ARobotThatIsNowhereHasNoSquareAroundIt)
   bench.localizer.tell(pose);
   bench.sensors.tell("scan", perception_of(
       {pcl::PointXYZ(0.52f, 0.52f, 0.3f), pcl::PointXYZ(3.52f, 3.52f, 0.3f)}, "map",
-      bench.node.now_ns()));
+      bench.node.now()));
 
   EXPECT_NO_THROW(update(bench.node, bench.tf, bench.filter, bench.maps));
   EXPECT_EQ(marked_cells(bench.map()), 2u);
@@ -528,7 +529,7 @@ TEST_F(CostmapObstacleFilterTest, WithoutPerceptionsTheMapIsLeftAloneAndItIsTold
     EXPECT_NO_THROW(update(bench.node, bench.tf, bench.filter, bench.maps));
   }
   EXPECT_EQ(marked_cells(bench.map()), 0u);
-  EXPECT_FALSE((bench.maps.stamp != 0));
+  EXPECT_FALSE((bench.maps.stamp != crom::Time()));
   EXPECT_FALSE(bench.maps.bounds.has_value());
   // Three cycles in a row, a millisecond apart: one warning.
   EXPECT_EQ(log.count({"costmap.obstacles", "There are no points perceptions"}), 1u);
@@ -539,7 +540,7 @@ TEST_F(CostmapObstacleFilterTest, AMapWithoutCellsIsLeftAlone)
   FilterBench bench;
   bench.maps.map = easynav::Costmap2D();
   bench.sensors.tell("scan",
-    perception_of({pcl::PointXYZ(1.0f, 1.0f, 0.3f)}, "map", bench.node.now_ns()));
+    perception_of({pcl::PointXYZ(1.0f, 1.0f, 0.3f)}, "map", bench.node.now()));
 
   EXPECT_NO_THROW(update(bench.node, bench.tf, bench.filter, bench.maps));
   EXPECT_EQ(bench.map().getSizeInCellsX(), 0u);
@@ -554,7 +555,7 @@ TEST_F(CostmapObstacleFilterTest, EveryCycleMarksWhatIsSeenThen)
     bench.reset_map();
     const float x = 0.52f + 0.5f * static_cast<float>(i);
     bench.sensors.tell("scan",
-      perception_of({pcl::PointXYZ(x, 1.02f, 0.3f)}, "map", bench.node.now_ns()));
+      perception_of({pcl::PointXYZ(x, 1.02f, 0.3f)}, "map", bench.node.now()));
     update(bench.node, bench.tf, bench.filter, bench.maps);
     EXPECT_TRUE(is_marked(bench.map(), x, 1.02)) << "cycle " << i;
     EXPECT_EQ(marked_cells(bench.map()), 1u) << "cycle " << i;

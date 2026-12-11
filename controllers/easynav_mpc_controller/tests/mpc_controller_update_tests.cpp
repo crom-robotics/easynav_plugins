@@ -95,7 +95,7 @@ protected:
 
   // A wall of points beside the path, at the height of the robot: 0.25 m apart, so each one
   // is in a voxel of its own, and all within the 3 m around the robot the MPC looks at.
-  static easynav::PointPerception wall(const std::string & frame, std::int64_t stamp, int points)
+  static easynav::PointPerception wall(const std::string & frame, crom::Time stamp, int points)
   {
     easynav::PointPerception perception;
     perception.frame_id = frame;
@@ -151,7 +151,7 @@ TEST_F(MpcUpdateTest, AnEmptyPathStopsWithACommandOfItsCycle)
   ASSERT_TRUE(mpc.gave());
   const auto cmd = mpc.last_command();
   EXPECT_TRUE(is_zero(cmd.twist));
-  EXPECT_EQ(easynav::to_ns(cmd.header.stamp), mpc.stamp());
+  EXPECT_EQ(easynav::to_time(cmd.header.stamp), mpc.stamp());
   EXPECT_EQ(cmd.header.frame_id, easynav::get_tf_info().robot_frame);
 }
 
@@ -160,12 +160,12 @@ TEST_F(MpcUpdateTest, FollowsAPathAheadWithCommandsStampedByTheirCycles)
   auto & mpc = make();
   plan_.set(straight_path(5.0));
   pose_.set(robot_at(0.0, 0.0, 0.0));
-  std::int64_t last_stamp = 0;
+  crom::Time last_stamp;
   double fastest = 0.0;
   for (int i = 0; i < 20; ++i) {
     mpc.update();
     const auto cmd = mpc.last_command();
-    EXPECT_EQ(easynav::to_ns(cmd.header.stamp), mpc.stamp());
+    EXPECT_EQ(easynav::to_time(cmd.header.stamp), mpc.stamp());
     EXPECT_GT(mpc.stamp(), last_stamp) << "a new command in every cycle";
     last_stamp = mpc.stamp();
     EXPECT_GE(cmd.twist.linear.x, 0.0);
@@ -437,7 +437,7 @@ TEST_F(MpcUpdateTest, ItPublishesItsHorizonOnlyForWhoLooks)
   const auto * path = predicted.get();
   ASSERT_NE(path, nullptr);
   EXPECT_EQ(path->header.frame_id, easynav::get_tf_info().map_frame);
-  EXPECT_EQ(easynav::to_ns(path->header.stamp), mpc.stamp());
+  EXPECT_EQ(easynav::to_time(path->header.stamp), mpc.stamp());
   ASSERT_EQ(path->poses.size(), 16u) << "the pose now and one per step";
   EXPECT_NEAR(path->poses.front().pose.position.x, 0.0, 1e-9);
   for (std::size_t i = 1; i < path->poses.size(); ++i) {
@@ -454,7 +454,7 @@ TEST_F(MpcUpdateTest, ItPublishesItsHorizonOnlyForWhoLooks)
   mpc.update();
   const auto * ref = reference.get();
   ASSERT_NE(ref, nullptr);
-  EXPECT_EQ(easynav::to_ns(ref->header.stamp), mpc.stamp());
+  EXPECT_EQ(easynav::to_time(ref->header.stamp), mpc.stamp());
   EXPECT_GE(ref->poses.size(), 15u);
   EXPECT_LE(ref->poses.size(), 16u);
   EXPECT_TRUE(predicted.updated()) << "and the prediction of this cycle with it";
@@ -530,7 +530,7 @@ TEST_F(MpcUpdateTest, ObstaclesArePublishedOnlyForWhoLooks)
   robot_at_origin();
   plan_.set(straight_path(5.0));
   pose_.set(robot_at(0.0, 0.0, 0.0));
-  sensors_.tell("points", wall(easynav::get_tf_info().map_frame, node_->now_ns(), 24));
+  sensors_.tell("points", wall(easynav::get_tf_info().map_frame, node_->now(), 24));
   mpc.update();
   EXPECT_EQ(mpc.obstacles(), 24u) << "avoided, looked at or not";
 
@@ -540,7 +540,7 @@ TEST_F(MpcUpdateTest, ObstaclesArePublishedOnlyForWhoLooks)
   ASSERT_NE(cloud.get(), nullptr);
   EXPECT_EQ(cloud.get()->width * cloud.get()->height, 24u);
   EXPECT_EQ(cloud.get()->header.frame_id, easynav::get_tf_info().map_frame);
-  EXPECT_EQ(easynav::to_ns(cloud.get()->header.stamp), mpc.stamp());
+  EXPECT_EQ(easynav::to_time(cloud.get()->header.stamp), mpc.stamp());
 }
 
 TEST_F(MpcUpdateTest, ObstaclesThatDoNotFitAreNotPublishedAndStillAvoided)
@@ -552,7 +552,7 @@ TEST_F(MpcUpdateTest, ObstaclesThatDoNotFitAreNotPublishedAndStillAvoided)
   pose_.set(robot_at(0.0, 0.0, 0.0));
   const auto map_frame = easynav::get_tf_info().map_frame;
 
-  sensors_.tell("points", wall(map_frame, node_->now_ns(), 96));  // 1.5 KiB of points
+  sensors_.tell("points", wall(map_frame, node_->now(), 96));  // 1.5 KiB of points
   {
     LogCapture log;
     for (int i = 0; i < 5; ++i) {
@@ -566,7 +566,7 @@ TEST_F(MpcUpdateTest, ObstaclesThatDoNotFitAreNotPublishedAndStillAvoided)
   EXPECT_GT(command(mpc).linear.x, 0.0);
 
   // Fewer fit again
-  sensors_.tell("points", wall(map_frame, node_->now_ns(), 12));
+  sensors_.tell("points", wall(map_frame, node_->now(), 12));
   mpc.update();
   ASSERT_NE(cloud.get(), nullptr);
   EXPECT_EQ(cloud.get()->width, 12u);
@@ -581,7 +581,7 @@ TEST_F(MpcUpdateTest, APerceptionWhoseFrameIsNotKnownIsLeftOut)
   const auto tf_info = easynav::get_tf_info();
 
   // Nobody said where the robot is yet: the points cannot be told from its own body
-  sensors_.tell("points", wall(tf_info.map_frame, node_->now_ns(), 24));
+  sensors_.tell("points", wall(tf_info.map_frame, node_->now(), 24));
   for (int i = 0; i < 3; ++i) {
     mpc.update();
   }
@@ -593,7 +593,7 @@ TEST_F(MpcUpdateTest, APerceptionWhoseFrameIsNotKnownIsLeftOut)
 
   // Once it is known they are obstacles; those of a sensor nobody placed, never
   robot_at_origin();
-  sensors_.tell("ghost", wall("a_sensor_nobody_placed", node_->now_ns(), 24));
+  sensors_.tell("ghost", wall("a_sensor_nobody_placed", node_->now(), 24));
   mpc.update();
   EXPECT_EQ(mpc.obstacles(), 24u);
   EXPECT_EQ(cloud.get()->width, 24u);
@@ -609,7 +609,7 @@ TEST_F(MpcUpdateTest, PointsThatAreNoObstaclesAreLeftOut)
 
   easynav::PointPerception perception;
   perception.frame_id = tf_info.map_frame;
-  perception.stamp = node_->now_ns();
+  perception.stamp = node_->now();
   perception.valid = true;
   const float nan = std::numeric_limits<float>::quiet_NaN();
   const float inf = std::numeric_limits<float>::infinity();
@@ -654,7 +654,7 @@ TEST_F(MpcUpdateTest, ObstaclesAreSeenWhereTheFramesSayTheSensorIs)
 
   easynav::PointPerception perception;
   perception.frame_id = "laser";
-  perception.stamp = node_->now_ns();
+  perception.stamp = node_->now();
   perception.valid = true;
   perception.data.push_back(pcl::PointXYZ(1.0f, 0.5f, 0.0f));  // ahead, to its left
   sensors_.tell("points", perception);

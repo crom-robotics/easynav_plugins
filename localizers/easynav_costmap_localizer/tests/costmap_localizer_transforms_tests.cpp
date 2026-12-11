@@ -18,6 +18,7 @@
 /// of the particles and map -> odom. The numbers are those tf2 gave, computed here as tf2 did.
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <random>
@@ -386,9 +387,9 @@ protected:
   }
 
   // A stamp of now, later at every call: what an odometry source gives.
-  std::int64_t next_stamp()
+  crom::Time next_stamp()
   {
-    stamp_ = std::max(stamp_ + 1'000'000, robot_->now_ns());
+    stamp_ = std::max(stamp_ + std::chrono::milliseconds(1), robot_->now());
     return stamp_;
   }
 
@@ -427,7 +428,7 @@ protected:
   std::unique_ptr<crom::Tf> asker_tf_;
   std::unique_ptr<crom::Component> robot_;
   std::unique_ptr<crom::Out<nav_msgs::msg::Odometry>> odom_pub_;
-  std::int64_t stamp_ {0};
+  crom::Time stamp_;
 };
 
 TEST_F(AMCLPredictionTest, TheFirstOdometryMovesNothing)
@@ -481,7 +482,7 @@ TEST_F(AMCLPredictionTest, TheParticlesMoveAsTheOdometryDid)
     easynav::compose_map_to_odom(
       easynav::isometry_from_xy_yaw(2.0, 1.0, M_PI / 2.0),
       easynav::isometry_from_xy_yaw(5.0, 5.0, 0.0)), 1e-9);
-  EXPECT_EQ(told->stamp_ns, stamp_) << "stamped as the odometry it comes from";
+  EXPECT_EQ(told->stamp, stamp_) << "stamped as the odometry it comes from";
   EXPECT_EQ(localizer_->last_input_time_, stamp_);
 }
 
@@ -629,7 +630,7 @@ TEST_F(AMCLPredictionTest, TheEstimateAndTheParticlesArePublished)
   const auto * pose = poses.get();
   ASSERT_TRUE(pose) << "by the real-time update";
   EXPECT_EQ(pose->header.frame_id, "map");
-  EXPECT_EQ(easynav::to_ns(pose->header.stamp), stamp_);
+  EXPECT_EQ(easynav::to_time(pose->header.stamp), stamp_);
   const Eigen::Isometry3d expected =
     easynav::isometry_from_xy_yaw(2.0, 1.0, -3.0) * easynav::isometry_from_xy_yaw(0.5, 0.0, -0.3);
   EXPECT_NEAR(pose->pose.pose.position.x, expected.translation().x(), 1e-9);
@@ -647,7 +648,7 @@ TEST_F(AMCLPredictionTest, TheEstimateAndTheParticlesArePublished)
   const auto * cloud = particles.get();
   ASSERT_TRUE(cloud);
   EXPECT_EQ(cloud->header.frame_id, "map");
-  EXPECT_EQ(easynav::to_ns(cloud->header.stamp), stamp_);
+  EXPECT_EQ(easynav::to_time(cloud->header.stamp), stamp_);
   ASSERT_EQ(cloud->poses.size(), 5000u);
   for (const auto & p : cloud->poses) {
     ASSERT_NEAR(p.position.x, expected.translation().x(), 1e-9);
@@ -756,24 +757,24 @@ TEST_F(AMCLPredictionTest, TheOdometryFromTFPredictsTheSame)
 {
   make(exact("test", 20, 2.0, 1.0, M_PI / 2.0).set("test.compute_odom_from_tf", true));
   const auto tf_info = easynav::get_tf_info();
-  auto tell = [&](std::int64_t stamp, double x, double y, double yaw) {
+  auto tell = [&](crom::Time stamp, double x, double y, double yaw) {
       ASSERT_TRUE(
         localizer_->get_rt_tf().set(
           tf_info.odom_frame, tf_info.robot_footprint_frame, stamp,
           crom::Transform::from_xy_yaw(x, y, yaw)));
     };
-  const std::int64_t t0 = node_->now_ns();
+  const crom::Time t0 = node_->now();
   tell(t0, 5.0, 5.0, 0.0);
   update_rt();
   expect_every_particle_at(easynav::isometry_from_xy_yaw(2.0, 1.0, M_PI / 2.0));
   EXPECT_FALSE(map_to_odom()) << "the first sample only starts it";
 
-  tell(t0 + 100'000'000, 5.5, 5.0, 0.2);
+  tell(t0 + std::chrono::milliseconds(100), 5.5, 5.0, 0.2);
   update_rt();
   expect_every_particle_at(easynav::isometry_from_xy_yaw(2.0, 1.5, M_PI / 2.0 + 0.2));
   const auto told = map_to_odom();
   ASSERT_TRUE(told) << asker_tf_->why();
-  EXPECT_EQ(told->stamp_ns, t0 + 100'000'000);
+  EXPECT_EQ(told->stamp, t0 + std::chrono::milliseconds(100));
   expect_same(
     easynav::to_eigen(told->transform),
     easynav::compose_map_to_odom(

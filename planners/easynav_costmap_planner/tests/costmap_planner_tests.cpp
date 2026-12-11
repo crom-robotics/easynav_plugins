@@ -83,12 +83,12 @@ protected:
 
   // What the maps manager does: the costmap on "/global_costmap/costmap_raw", made now.
   // Returns the instant it is stamped with.
-  std::int64_t send_map(const std::string & frame = "map")
+  crom::Time send_map(const std::string & frame = "map")
   {
     easynav_interfaces::msg::Costmap msg;
     map_.toCostmapMsg(msg);
     msg.header.frame_id = frame;
-    const std::int64_t stamp = node_->now_ns();
+    const crom::Time stamp = node_->now();
     msg.header.stamp = easynav::to_stamp(stamp);
     costmap_out_.set(msg);
     return stamp;
@@ -115,7 +115,7 @@ protected:
   {
     nav_msgs::msg::Goals goals;
     goals.header.frame_id = "map";
-    goals.header.stamp = easynav::to_stamp(node_->now_ns());
+    goals.header.stamp = easynav::to_stamp(node_->now());
     geometry_msgs::msg::PoseStamped goal;
     goal.header = goals.header;
     goal.pose.position.x = x;
@@ -530,17 +530,17 @@ TEST_F(CostmapPlannerTest, GoalInAnotherFrameClearsThePath)
 
 TEST_F(CostmapPlannerTest, ThePathCarriesTheTimeOfTheCycleAndTheFrameOfTheGoals)
 {
-  const std::int64_t before = node_->now_ns();
+  const crom::Time before = node_->now();
   set_goal(3.05, 3.05);
   planner_->update();
   const auto p = path();
   ASSERT_FALSE(p.poses.empty());
-  const std::int64_t stamp = easynav::to_ns(p.header.stamp);
+  const crom::Time stamp = easynav::to_time(p.header.stamp);
   EXPECT_GE(stamp, before);
-  EXPECT_LE(stamp, node_->now_ns());
+  EXPECT_LE(stamp, node_->now());
   for (const auto & pose : p.poses) {
     EXPECT_EQ(pose.header.frame_id, "map");
-    EXPECT_EQ(easynav::to_ns(pose.header.stamp), stamp);
+    EXPECT_EQ(easynav::to_time(pose.header.stamp), stamp);
   }
 }
 
@@ -686,7 +686,7 @@ TEST_F(CostmapPlannerTest, TheMapIsTakenWhenANewOneArrivesAndKeptUntilThen)
     EXPECT_FALSE(path().poses.empty()) << "update " << i;
   }
   // The path is stamped no earlier than the costmap it was made on.
-  const std::int64_t sent = send_map();
+  const crom::Time sent = send_map();
   planner_->update();
-  EXPECT_GE(easynav::to_ns(path().header.stamp), sent);
+  EXPECT_GE(easynav::to_time(path().header.stamp), sent);
 }

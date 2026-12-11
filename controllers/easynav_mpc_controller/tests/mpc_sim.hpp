@@ -189,11 +189,11 @@ inline Result run(const Scenario & sc)
       crom::Transform tf;
       tf.translation = {pos.x(), pos.y(), pos.z()};
       tf.rotation = {0.0, 0.0, std::sin(yaw / 2.0), std::cos(yaw / 2.0)};
-      mpc.get_rt_tf().set(tf_info.map_frame, tf_info.robot_frame, cycle.now_ns(), tf);
+      mpc.get_rt_tf().set(tf_info.map_frame, tf_info.robot_frame, cycle.now(), tf);
       if (!sc.obstacles.empty() || !sc.body_points.empty()) {
         easynav::PointPerception perception;
         perception.frame_id = tf_info.map_frame;
-        perception.stamp = cycle.now_ns();
+        perception.stamp = cycle.now();
         perception.valid = true;
         for (const auto & o : sc.obstacles) {
           perception.data.push_back(pcl::PointXYZ(o.x(), o.y(), o.z()));

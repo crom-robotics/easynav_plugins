@@ -95,7 +95,7 @@ TEST_F(AMCLLocalizerInitialPoseTest, AnInitialPoseOnItsTopicIsAttendedInTheUpdat
   auto rviz = other("rviz");
   auto pub = initial_poses(rviz);
   auto msg = initial_pose_at(x1, y1, yaw1);
-  msg.header.stamp = easynav::to_stamp(rviz.now_ns());
+  msg.header.stamp = easynav::to_stamp(rviz.now());
   pub.set(msg);
 
   // Nothing happens when it arrives: it is the update that attends it

@@ -72,7 +72,7 @@ protected:
 
     easynav::PointPerception perception;
     perception.frame_id = tf_info.map_frame;
-    perception.stamp = node.now_ns();
+    perception.stamp = node.now();
     perception.valid = true;
     perception.data.push_back(pcl::PointXYZ(-0.5f, 0.0f, 0.05f));
     perception.data.push_back(pcl::PointXYZ(-1.0f, 0.0f, 0.08f));
@@ -91,7 +91,7 @@ protected:
       return xs;
     }
     EXPECT_EQ(cloud->header.frame_id, tf_info.map_frame);
-    EXPECT_EQ(easynav::to_ns(cloud->header.stamp), mpc.stamp()) << "the time of its cycle";
+    EXPECT_EQ(easynav::to_time(cloud->header.stamp), mpc.stamp()) << "the time of its cycle";
     EXPECT_EQ(cloud->data.size(), static_cast<std::size_t>(cloud->width) * cloud->point_step);
     EXPECT_EQ(mpc.obstacles(), static_cast<std::size_t>(cloud->width) * cloud->height) <<
       "what it publishes is what it avoids";

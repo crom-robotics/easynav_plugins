@@ -49,7 +49,7 @@ struct CostmapLayers
 {
   const Costmap2D & base;  ///< The static map (the one on "map").
   Costmap2D & map;  ///< The map in the making: the base, and then what each filter adds.
-  std::int64_t stamp {0};  ///< The instant of what it shows; 0 until a filter says.
+  crom::Time stamp {};  ///< The instant of what it shows; zero until a filter says.
   /// Where this update's obstacles are: unknown (none said), none, or a box.
   std::optional<ObstacleBounds> obstacle_bounds;
 };

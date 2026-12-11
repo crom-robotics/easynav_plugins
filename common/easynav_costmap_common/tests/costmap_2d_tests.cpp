@@ -166,8 +166,7 @@ TEST_F(Costmap2DTest, TimestampFromOccupancyGridConstructor)
   in.data.assign(in.info.width * in.info.height, 0);
 
   Costmap2D map(in);
-  const int64_t expected_ns = 123LL * 1000000000LL + 456LL;
-  EXPECT_EQ(map.getLastModifiedStamp(), expected_ns);
+  EXPECT_EQ(map.getLastModifiedStamp(), crom::Time::from_nanoseconds(123'000'000'456));
 
   nav_msgs::msg::OccupancyGrid out;
   map.toOccupancyGridMsg(out);
@@ -191,8 +190,7 @@ TEST_F(Costmap2DTest, TimestampFromCopyConstructor)
   Costmap2D original(in);
   Costmap2D copy(original);
 
-  const int64_t expected_ns = 10LL * 1000000000LL + 20LL;
-  EXPECT_EQ(copy.getLastModifiedStamp(), expected_ns);
+  EXPECT_EQ(copy.getLastModifiedStamp(), crom::Time::from_nanoseconds(10'000'000'020));
 
   nav_msgs::msg::OccupancyGrid out;
   copy.toOccupancyGridMsg(out);
@@ -213,22 +211,19 @@ TEST_F(Costmap2DTest, TimestampUpdatedBySetCost)
   in.data.assign(in.info.width * in.info.height, 0);
 
   Costmap2D map(in);
-  const int64_t expected_ns = 7LL * 1000000000LL + 8LL;
+  // A change moves the stamp one nanosecond.
+  const crom::Time expected = crom::Time::from_nanoseconds(7'000'000'009);
 
   map.setCost(1, 1, 100);
-  EXPECT_EQ(map.getLastModifiedStamp(), expected_ns + 1);
+  EXPECT_EQ(map.getLastModifiedStamp(), expected);
 
   // Setting the same value should not change the stamp.
   map.setCost(1, 1, 100);
-  EXPECT_EQ(map.getLastModifiedStamp(), expected_ns + 1);
+  EXPECT_EQ(map.getLastModifiedStamp(), expected);
 
   nav_msgs::msg::OccupancyGrid out;
   map.toOccupancyGridMsg(out);
-
-  const int64_t out_ns =
-    static_cast<int64_t>(out.header.stamp.sec) * 1000000000LL +
-    static_cast<int64_t>(out.header.stamp.nanosec);
-  EXPECT_EQ(out_ns, expected_ns + 1);
+  EXPECT_EQ(easynav::to_time(out.header.stamp), expected);
 }
 
 // ─── The costmap as a message, with its exact costs ─────────────────────────────────────────
@@ -249,7 +244,7 @@ TEST_F(Costmap2DTest, EveryCostSurvivesTheTripThroughAMessage)
   EXPECT_DOUBLE_EQ(msg.origin.position.x, -1.5);
   EXPECT_DOUBLE_EQ(msg.origin.position.y, 2.0);
   EXPECT_DOUBLE_EQ(msg.origin.orientation.w, 1.0);
-  EXPECT_EQ(easynav::to_ns(msg.header.stamp), map.getLastModifiedStamp());
+  EXPECT_EQ(easynav::to_time(msg.header.stamp), map.getLastModifiedStamp());
   ASSERT_EQ(msg.data.size(), 256u);
 
   const easynav::Costmap2D back(msg);

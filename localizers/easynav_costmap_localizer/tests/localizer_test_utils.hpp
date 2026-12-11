@@ -67,11 +67,11 @@ public:
   double min_height() const {return min_height_;}
   double reseed_time() const {return reseed_time_;}
 
-  /// An initial pose as the update that is not real-time attends it, at time \p now_ns.
+  /// An initial pose as the update that is not real-time attends it, at time \p now.
   bool set_initial_pose(
-    const geometry_msgs::msg::PoseWithCovarianceStamped & msg, std::int64_t now_ns = 0)
+    const geometry_msgs::msg::PoseWithCovarianceStamped & msg, crom::Time now = crom::Time())
   {
-    return on_initial_pose(msg, now_ns, *tf_);
+    return on_initial_pose(msg, now, *tf_);
   }
 
   /// Every particle at one pose, with the same weight.
@@ -97,11 +97,11 @@ inline double angle_diff(double a, double b)
 }
 
 inline nav_msgs::msg::Odometry odometry_at(
-  double x, double y, double yaw, std::int64_t stamp_ns = 0)
+  double x, double y, double yaw, crom::Time stamp = crom::Time())
 {
   nav_msgs::msg::Odometry odom;
   odom.header.frame_id = easynav::get_tf_info().odom_frame;
-  odom.header.stamp = easynav::to_stamp(stamp_ns);
+  odom.header.stamp = easynav::to_stamp(stamp);
   odom.child_frame_id = easynav::get_tf_info().robot_footprint_frame;
   odom.pose.pose.position.x = x;
   odom.pose.pose.position.y = y;
@@ -269,7 +269,7 @@ protected:
   {
     easynav::PointPerception perception;
     perception.frame_id = easynav::get_tf_info().robot_footprint_frame;
-    perception.stamp = node_->now_ns();
+    perception.stamp = node_->now();
     perception.valid = true;
     for (int i = -half_points; i <= half_points; ++i) {
       perception.data.push_back(pcl::PointXYZ(ahead, 0.05f * static_cast<float>(i), 0.3f));

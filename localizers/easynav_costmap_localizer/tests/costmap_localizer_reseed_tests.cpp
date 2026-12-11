@@ -16,6 +16,7 @@
 /// particles collapse, and when the weights do not tell them apart.
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <numeric>
 #include <random>
@@ -45,8 +46,7 @@ namespace
 using easynav::testing::Parameters;
 using localizer_testing::TestAMCLLocalizer;
 using localizer_testing::yaw_of;
-
-constexpr std::int64_t kSecond = 1'000'000'000;
+using namespace std::chrono_literals;
 
 }  // namespace
 
@@ -83,7 +83,7 @@ TEST_F(CostmapAMCLReseedTest, PredictAndReseedOnTwoThreadsKeepEveryParticleOnThe
   map_server_.tell(map);
   easynav::PointPerception perception;
   perception.frame_id = easynav::get_tf_info().robot_footprint_frame;
-  perception.stamp = node_->now_ns();
+  perception.stamp = node_->now();
   perception.valid = true;
   for (int i = 0; i < 40; ++i) {
     perception.data.push_back(pcl::PointXYZ(3.0f, -1.0f + 0.05f * i, 0.3f));
@@ -117,7 +117,7 @@ TEST_F(CostmapAMCLReseedTest, PredictAndReseedOnTwoThreadsKeepEveryParticleOnThe
   easynav::testing::in_rt_cycles(
     *node_, [&](crom::Cycle & cycle) {
       nav_msgs::msg::Odometry odom;
-      odom.header.stamp = easynav::to_stamp(cycle.now_ns());
+      odom.header.stamp = easynav::to_stamp(cycle.now());
       odom.pose.pose.position.x = k * kStep;
       odom.pose.pose.orientation.w = 1.0;
       odom_pub.set(odom);
@@ -151,7 +151,7 @@ TEST_F(CostmapAMCLReseedTest, ReseedOfCollapsedParticlesKeepsThemFinite)
       p.possible_hits = 4;
       p.weight = 1.0 / static_cast<double>(localizer->particles_.size());
     }
-    localizer->reseed(0);
+    localizer->reseed(crom::Time());
     for (const auto & p : localizer->particles_) {
       EXPECT_TRUE(p.pose.matrix().allFinite()) << "on a line: " << on_a_line;
       EXPECT_TRUE(std::isfinite(p.weight)) << "on a line: " << on_a_line;
@@ -202,7 +202,7 @@ TEST_F(CostmapAMCLReseedTest, ReseedWithAlikeWeightsDoesNotSpreadTheCloud)
       p.possible_hits = 40;
       p.weight = 1.0 / static_cast<double>(localizer->particles_.size());
     }
-    localizer->reseed(0);
+    localizer->reseed(crom::Time());
   }
   EXPECT_LT(std_xy(), 2.0 * before) << "before " << before << " after " << std_xy();
 }
@@ -226,7 +226,7 @@ geometry_msgs::msg::PoseWithCovarianceStamped rviz_pose()
 
 // Collapses the cloud on (1, 2, 0), all alike, reseeds it at that time and returns the deviation
 // of the new particles from there (xy, yaw)
-std::pair<double, double> reseed_spread(TestAMCLLocalizer & localizer, std::int64_t now_ns)
+std::pair<double, double> reseed_spread(TestAMCLLocalizer & localizer, crom::Time now)
 {
   auto & ps = localizer.particles_;
   for (auto & p : ps) {
@@ -235,7 +235,7 @@ std::pair<double, double> reseed_spread(TestAMCLLocalizer & localizer, std::int6
     p.possible_hits = 20;
     p.weight = 1.0 / static_cast<double>(ps.size());
   }
-  localizer.reseed(now_ns);
+  localizer.reseed(now);
   double xy = 0.0, yaw = 0.0;
   const std::size_t from = ps.size() / 2;  // the reseeded ones
   for (std::size_t i = from; i < ps.size(); ++i) {
@@ -265,7 +265,7 @@ TEST_F(CostmapAMCLReseedTest, AfterAnInitialPoseTheReseedsRefineItForAWhile)
     .set(name + ".reset_refine_noise", 0.25), name);
 
   // The time of each update is given: nothing here waits for a clock
-  const std::int64_t t0 = 100 * kSecond;
+  const crom::Time t0 = crom::Time() + 100s;
 
   // Before any initial pose: min_noise
   auto [xy, yaw] = reseed_spread(*localizer, t0);
@@ -279,16 +279,16 @@ TEST_F(CostmapAMCLReseedTest, AfterAnInitialPoseTheReseedsRefineItForAWhile)
   EXPECT_NEAR(yaw, 0.0654, 0.01);
 
   // Halfway: half of it
-  std::tie(xy, yaw) = reseed_spread(*localizer, t0 + 3 * kSecond / 10);
+  std::tie(xy, yaw) = reseed_spread(*localizer, t0 + 300ms);
   EXPECT_NEAR(xy, 0.0625, 0.01);
   EXPECT_NEAR(yaw, 0.0327, 0.005);
 
   // Near the end the fall stops at min_noise
-  std::tie(xy, yaw) = reseed_spread(*localizer, t0 + 59 * kSecond / 100);
+  std::tie(xy, yaw) = reseed_spread(*localizer, t0 + 590ms);
   EXPECT_NEAR(xy, 0.01, 0.002);
 
   // Over: min_noise again
-  std::tie(xy, yaw) = reseed_spread(*localizer, t0 + 7 * kSecond / 10);
+  std::tie(xy, yaw) = reseed_spread(*localizer, t0 + 700ms);
   EXPECT_NEAR(xy, 0.01, 0.002);
   EXPECT_NEAR(yaw, 0.01, 0.002);
 
@@ -297,12 +297,12 @@ TEST_F(CostmapAMCLReseedTest, AfterAnInitialPoseTheReseedsRefineItForAWhile)
   EXPECT_NEAR(xy, 0.01, 0.002);
 
   // A new initial pose refines again
-  ASSERT_TRUE(localizer->set_initial_pose(rviz_pose(), t0 + kSecond));
-  std::tie(xy, yaw) = reseed_spread(*localizer, t0 + kSecond);
+  ASSERT_TRUE(localizer->set_initial_pose(rviz_pose(), t0 + 1s));
+  std::tie(xy, yaw) = reseed_spread(*localizer, t0 + 1s);
   EXPECT_NEAR(xy, 0.125, 0.02);
 
   // A clock that went back never spreads them more than at the start
-  std::tie(xy, yaw) = reseed_spread(*localizer, t0 - 100 * kSecond);
+  std::tie(xy, yaw) = reseed_spread(*localizer, t0 - 100s);
   EXPECT_NEAR(xy, 0.125, 0.02);
 }
 
@@ -317,8 +317,8 @@ TEST_F(CostmapAMCLReseedTest, TheRefinementCanBeTurnedOff)
       .set(name + ".min_noise_yaw", 0.01)
       .set(name + ".reset_refine_time", time)
       .set(name + ".reset_refine_noise", noise), name);
-    ASSERT_TRUE(localizer->set_initial_pose(rviz_pose(), kSecond));
-    const auto [xy, yaw] = reseed_spread(*localizer, kSecond);
+    ASSERT_TRUE(localizer->set_initial_pose(rviz_pose(), crom::Time() + 1s));
+    const auto [xy, yaw] = reseed_spread(*localizer, crom::Time() + 1s);
     EXPECT_NEAR(xy, 0.01, 0.002) << "time " << time << " noise " << noise;
     EXPECT_NEAR(yaw, 0.01, 0.002) << "time " << time << " noise " << noise;
   }
@@ -338,7 +338,7 @@ TEST_F(CostmapAMCLReseedTest, ParticlesThatWereNeverScoredAreNotReseeded)
 {
   auto localizer = make(localizer_testing::exact("test", 30, 1.0, 2.0, 0.5));
   const auto before = localizer->particles_;
-  localizer->reseed(0);
+  localizer->reseed(crom::Time());
   for (std::size_t i = 0; i < before.size(); ++i) {
     EXPECT_TRUE(localizer->particles_[i].pose.isApprox(before[i].pose, 0.0));
     EXPECT_EQ(localizer->particles_[i].weight, before[i].weight);
@@ -357,7 +357,7 @@ TEST_F(CostmapAMCLReseedTest, TheBetterHalfIsKeptAndTheWorseOneCopiesIt)
     ps[i].possible_hits = 40;
     ps[i].weight = good ? 0.75 / 20.0 : 0.05 / 20.0;
   }
-  localizer->reseed(0);
+  localizer->reseed(crom::Time());
   double total = 0.0;
   for (const auto & p : ps) {
     EXPECT_NEAR(p.pose.translation().x(), 3.0, 1e-6);
@@ -381,7 +381,7 @@ TEST_F(CostmapAMCLReseedTest, WhenNoParticleHitAnythingTheWeightsStayFinite)
     p.possible_hits = 40;
     p.weight = 0.0;
   }
-  localizer->reseed(0);
+  localizer->reseed(crom::Time());
   for (const auto & p : localizer->particles_) {
     EXPECT_DOUBLE_EQ(p.weight, 1.0 / 30.0);
     EXPECT_TRUE(p.pose.matrix().allFinite());
@@ -403,7 +403,7 @@ TEST_F(CostmapAMCLReseedTest, AFewParticlesAreReseededWithoutEnd)
         p.hits = 5;
         p.possible_hits = 10;
       }
-      localizer->reseed(0);
+      localizer->reseed(crom::Time());
     }
     double total = 0.0;
     for (const auto & p : localizer->particles_) {

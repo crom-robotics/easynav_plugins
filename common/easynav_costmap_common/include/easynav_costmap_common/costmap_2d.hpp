@@ -156,7 +156,7 @@ public:
    * For high-frequency per-cell updates (e.g., many `setCost()` calls in a loop), prefer calling
    * `touch()` once after the batch update.
    */
-  std::int64_t getLastModifiedStamp() const;
+  crom::Time getLastModifiedStamp() const;
 
   /**
    * @brief Mark the costmap as modified.
@@ -618,7 +618,7 @@ protected:
 
   // Timestamp indicating when the costmap was last modified.
   // Set by constructors and copy/assignment, and bumped by some mutating operations.
-  std::int64_t last_modified_ {0};
+  crom::Time last_modified_;
 
   // *INDENT-OFF* Uncrustify doesn't handle indented public/private labels
   class MarkCell

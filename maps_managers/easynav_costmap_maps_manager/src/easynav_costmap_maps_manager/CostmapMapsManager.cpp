@@ -175,7 +175,7 @@ CostmapMapsManager::on_initialize()
 
     base_grid_msg_ = loaded;
     base_grid_msg_.header.frame_id = tf_info.map_frame;
-    base_grid_msg_.header.stamp = to_stamp(component.now_ns());
+    base_grid_msg_.header.stamp = to_stamp(component.now());
 
     map_base_ = Costmap2D(base_grid_msg_);
     publish_base_map();
@@ -222,7 +222,7 @@ CostmapMapsManager::publish_dynamic_map()
 }
 
 void
-CostmapMapsManager::publish_costmap(std::int64_t stamp)
+CostmapMapsManager::publish_costmap(crom::Time stamp)
 {
   if (!costmap_pub_) {return;}
   dynamic_map_.toCostmapMsg(costmap_msg_);
@@ -247,7 +247,7 @@ CostmapMapsManager::publish_costmap(std::int64_t stamp)
 }
 
 void
-CostmapMapsManager::take_incoming_map(std::int64_t now)
+CostmapMapsManager::take_incoming_map(crom::Time now)
 {
   if (!incoming_map_sub_) {return;}
 
@@ -345,14 +345,14 @@ void
 CostmapMapsManager::update(crom::Cycle & cycle)
 {
   // The same instant for everything this update does
-  const std::int64_t now = cycle.now_ns();
+  const crom::Time now = cycle.now();
 
   take_incoming_map(now);
   serve_savemap();
 
   // The costmap of this update: the base map, and what the filters add to it.
   dynamic_map_ = map_base_;
-  CostmapLayers layers{map_base_, dynamic_map_, 0, std::nullopt};
+  CostmapLayers layers{map_base_, dynamic_map_, crom::Time(), std::nullopt};
 
   for (auto & [filter, failed, span] : costmap_filters_) {
     try {
@@ -369,7 +369,7 @@ CostmapMapsManager::update(crom::Cycle & cycle)
   }
 
   // The instant of what it shows: the perceptions it was made with, or this update's.
-  const std::int64_t map_stamp = layers.stamp != 0 ? layers.stamp : now;
+  const crom::Time map_stamp = layers.stamp != crom::Time() ? layers.stamp : now;
   publish_costmap(map_stamp);
 
   // Converting the map is only worth it when somebody looks at it

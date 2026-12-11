@@ -130,10 +130,10 @@ private:
   void publish_dynamic_map();
 
   /// @brief Publishes the costmap with its exact costs; one that cannot be goes out empty.
-  void publish_costmap(std::int64_t stamp);
+  void publish_costmap(crom::Time stamp);
 
   /// @brief Makes the map that arrived on "incoming_map", if any, the base map.
-  void take_incoming_map(std::int64_t now);
+  void take_incoming_map(crom::Time now);
 
   /// @brief Answers the requests to save the map that arrived.
   void serve_savemap();
