@@ -39,7 +39,7 @@
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_maps_manager/filters/ObstacleFilter.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
-#include "nav_msgs/msg/odometry.hpp"
+#include "crom/nav_msgs/msg/odometry.hpp"
 
 using easynav::testing::Parameters;
 
@@ -58,14 +58,14 @@ class Localizer
 public:
   Localizer()
   : node_("localizer_node", "/", easynav::testing::Parameters().arguments()),
-    out_(node_.connect_out<nav_msgs::msg::Odometry>("/odometry/filtered"))
+    out_(node_.connect_out<crom::nav_msgs::msg::Odometry>("/odometry/filtered"))
   {}
 
-  void tell(const nav_msgs::msg::Odometry & pose) {out_.set(pose);}
+  void tell(const crom::nav_msgs::msg::Odometry & pose) {out_.set(pose);}
 
 private:
   crom::Component node_;
-  crom::Out<nav_msgs::msg::Odometry> out_;
+  crom::Out<crom::nav_msgs::msg::Odometry> out_;
 };
 
 class CostmapObstacleFilterTest : public ::testing::Test
@@ -182,7 +182,7 @@ protected:
     std::optional<Localizer> localizer;
     if (robot) {
       localizer.emplace();
-      nav_msgs::msg::Odometry pose;
+      crom::nav_msgs::msg::Odometry pose;
       pose.header.frame_id = "map";
       pose.pose.pose.position.x = robot->first;
       pose.pose.pose.position.y = robot->second;
@@ -458,7 +458,7 @@ TEST_F(CostmapObstacleFilterTest, PointsThatAreNowhereOrOutsideTheMapAreLeftOut)
   // With and without the square around the robot: both ways of going through the points.
   for (const double distance : {5.0, 0.0}) {
     FilterBench bench(Parameters().set("costmap.obstacles.update_distance", distance));
-    nav_msgs::msg::Odometry pose;
+    crom::nav_msgs::msg::Odometry pose;
     pose.pose.pose.position.x = 2.0;
     pose.pose.pose.position.y = 2.0;
     bench.localizer.tell(pose);
@@ -509,7 +509,7 @@ TEST_F(CostmapObstacleFilterTest, TheBoundsAreThoseOfThePointsThatUpdate)
 TEST_F(CostmapObstacleFilterTest, ARobotThatIsNowhereHasNoSquareAroundIt)
 {
   FilterBench bench;
-  nav_msgs::msg::Odometry pose;
+  crom::nav_msgs::msg::Odometry pose;
   pose.pose.pose.position.x = std::numeric_limits<double>::quiet_NaN();
   pose.pose.pose.position.y = std::numeric_limits<double>::infinity();
   bench.localizer.tell(pose);

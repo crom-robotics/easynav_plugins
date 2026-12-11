@@ -17,12 +17,12 @@
 
 #include <cmath>
 
-#include "geometry_msgs/msg/pose.hpp"
-#include "geometry_msgs/msg/pose_stamped.hpp"
-#include "geometry_msgs/msg/point.hpp"
-#include "geometry_msgs/msg/quaternion.hpp"
+#include "crom/geometry_msgs/msg/pose.hpp"
+#include "crom/geometry_msgs/msg/pose_stamped.hpp"
+#include "crom/geometry_msgs/msg/point.hpp"
+#include "crom/geometry_msgs/msg/quaternion.hpp"
 #include "easynav_common/Transforms.hpp"
-#include "nav_msgs/msg/path.hpp"
+#include "crom/nav_msgs/msg/path.hpp"
 
 namespace easynav
 {
@@ -32,7 +32,7 @@ namespace easynav
  * @param angle Yaw angle to generate a quaternion from
  * @return geometry_msgs Quaternion
  */
-inline geometry_msgs::msg::Quaternion orientationAroundZAxis(double angle)
+inline crom::geometry_msgs::msg::Quaternion orientationAroundZAxis(double angle)
 {
   return quaternion_from_yaw(angle);
 }
@@ -45,8 +45,8 @@ inline geometry_msgs::msg::Quaternion orientationAroundZAxis(double angle)
  * @return double L2 distance
  */
 inline double euclidean_distance(
-  const geometry_msgs::msg::Point & pos1,
-  const geometry_msgs::msg::Point & pos2,
+  const crom::geometry_msgs::msg::Point & pos1,
+  const crom::geometry_msgs::msg::Point & pos2,
   const bool is_3d = false)
 {
   double dx = pos1.x - pos2.x;
@@ -68,8 +68,8 @@ inline double euclidean_distance(
  * @return double euclidean distance
  */
 inline double euclidean_distance(
-  const geometry_msgs::msg::Pose & pos1,
-  const geometry_msgs::msg::Pose & pos2,
+  const crom::geometry_msgs::msg::Pose & pos1,
+  const crom::geometry_msgs::msg::Pose & pos2,
   const bool is_3d = false)
 {
   double dx = pos1.position.x - pos2.position.x;
@@ -91,8 +91,8 @@ inline double euclidean_distance(
  * @return double L2 distance
  */
 inline double euclidean_distance(
-  const geometry_msgs::msg::PoseStamped & pos1,
-  const geometry_msgs::msg::PoseStamped & pos2,
+  const crom::geometry_msgs::msg::PoseStamped & pos1,
+  const crom::geometry_msgs::msg::PoseStamped & pos2,
   const bool is_3d = false)
 {
   return euclidean_distance(pos1.pose, pos2.pose, is_3d);
@@ -146,7 +146,7 @@ inline Iter first_after_integrated_distance(Iter begin, Iter end, Getter getComp
  * subset of the path.
  * @return double Path length
  */
-inline double calculate_path_length(const nav_msgs::msg::Path & path, size_t start_index = 0)
+inline double calculate_path_length(const crom::nav_msgs::msg::Path & path, size_t start_index = 0)
 {
   if (start_index + 1 >= path.poses.size()) {
     return 0.0;

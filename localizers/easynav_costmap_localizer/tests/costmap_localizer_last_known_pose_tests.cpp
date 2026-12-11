@@ -26,7 +26,7 @@
 
 #include "gtest/gtest.h"
 
-#include "nav_msgs/msg/odometry.hpp"
+#include "crom/nav_msgs/msg/odometry.hpp"
 
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/Transforms.hpp"
@@ -44,9 +44,9 @@ using easynav::testing::Parameters;
 
 constexpr double kInitX = 1.0, kInitY = 2.0, kInitYaw = 0.3;
 
-nav_msgs::msg::Odometry pose_at(double x, double y, double yaw)
+crom::nav_msgs::msg::Odometry pose_at(double x, double y, double yaw)
 {
-  nav_msgs::msg::Odometry odom;
+  crom::nav_msgs::msg::Odometry odom;
   odom.header.frame_id = easynav::get_tf_info().map_frame;
   odom.pose.pose.position.x = x;
   odom.pose.pose.position.y = y;
@@ -89,10 +89,10 @@ protected:
   }
 
   // The first real-time update of a localizer, as its node runs it: the pose it gives.
-  std::optional<nav_msgs::msg::Odometry> first_update_rt(
+  std::optional<crom::nav_msgs::msg::Odometry> first_update_rt(
     easynav::AMCLLocalizer & localizer)
   {
-    std::optional<nav_msgs::msg::Odometry> given;
+    std::optional<crom::nav_msgs::msg::Odometry> given;
     in_rt_cycles(
       *node_, [&](crom::Cycle & cycle) {given = localizer.internal_update_rt(cycle);});
     return given;
@@ -105,7 +105,7 @@ protected:
   }
 
   static void expect_pose(
-    const nav_msgs::msg::Odometry & odom, double x, double y, double yaw)
+    const crom::nav_msgs::msg::Odometry & odom, double x, double y, double yaw)
   {
     EXPECT_NEAR(odom.pose.pose.position.x, x, 0.05);
     EXPECT_NEAR(odom.pose.pose.position.y, y, 0.05);
@@ -116,7 +116,8 @@ protected:
   std::unique_ptr<crom::Component> node_;
   // What the localizer there was before left: the robot's pose on "/odometry/filtered".
   crom::Component before_ {"localizer_before", "/", Parameters().arguments()};
-  crom::Out<nav_msgs::msg::Odometry> left_ {before_.connect_out<nav_msgs::msg::Odometry>(
+  crom::Out<crom::nav_msgs::msg::Odometry> left_ {before_.connect_out<crom::nav_msgs::msg::Odometry>
+    (
       "/odometry/filtered")};
 };
 
@@ -222,7 +223,7 @@ TEST_F(CostmapLastKnownPoseTest, PublishesItsCovarianceTrace)
   auto localizer = make_localizer(false);
   EXPECT_FALSE(diagnostics.value("covariance_trace"));
 
-  std::optional<nav_msgs::msg::Odometry> given;
+  std::optional<crom::nav_msgs::msg::Odometry> given;
   easynav::testing::in_cycles(
     *node_, [&](crom::Cycle & cycle) {given = localizer->internal_update(cycle);});
   ASSERT_TRUE(given);

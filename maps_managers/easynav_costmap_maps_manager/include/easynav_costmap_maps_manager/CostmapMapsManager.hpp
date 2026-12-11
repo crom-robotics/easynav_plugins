@@ -30,9 +30,9 @@
 
 #include "crom/crom.hpp"
 
-#include "easynav_interfaces/msg/costmap.hpp"
-#include "nav_msgs/msg/occupancy_grid.hpp"
-#include "std_srvs/srv/trigger.hpp"
+#include "crom/easynav_interfaces/msg/costmap.hpp"
+#include "crom/nav_msgs/msg/occupancy_grid.hpp"
+#include "crom/std_srvs/srv/trigger.hpp"
 #include "easynav_core/MapsManagerBase.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_maps_manager/filters/CostmapFilter.hpp"
@@ -100,7 +100,7 @@ public:
    * says, of a resolution that is a length, at an origin that is a place.
    * @param why What is wrong with it, if it is not.
    */
-  static bool valid_grid(const nav_msgs::msg::OccupancyGrid & grid, std::string & why);
+  static bool valid_grid(const crom::nav_msgs::msg::OccupancyGrid & grid, std::string & why);
 
 protected:
   /**
@@ -139,7 +139,7 @@ private:
   void serve_savemap();
 
   /// @brief Saves the base map to map_path_.
-  std_srvs::srv::Trigger::Response save_map();
+  crom::std_srvs::srv::Trigger::Response save_map();
 
   /**
    * @brief Internal base map.
@@ -155,36 +155,36 @@ private:
   std::size_t map_capacity_ {static_cast<std::size_t>(kDefaultMapCapacity)};
 
   /// @brief The base map: "map", latched.
-  std::optional<crom::Out<nav_msgs::msg::OccupancyGrid>> base_occ_pub_;
+  std::optional<crom::Out<crom::nav_msgs::msg::OccupancyGrid>> base_occ_pub_;
 
   /// @brief The costmap for people: "global_costmap/costmap".
-  std::optional<crom::Out<nav_msgs::msg::OccupancyGrid>> dynamic_occ_pub_;
+  std::optional<crom::Out<crom::nav_msgs::msg::OccupancyGrid>> dynamic_occ_pub_;
 
   /// @brief The costmap with its exact costs: "global_costmap/costmap_raw".
-  std::optional<crom::Out<easynav_interfaces::msg::Costmap>> costmap_pub_;
+  std::optional<crom::Out<crom::easynav_interfaces::msg::Costmap>> costmap_pub_;
 
   /**
    * @brief Input of external static maps: read in update().
    */
-  std::optional<crom::In<nav_msgs::msg::OccupancyGrid>> incoming_map_sub_;
+  std::optional<crom::In<crom::nav_msgs::msg::OccupancyGrid>> incoming_map_sub_;
 
   /**
    * @brief Service for saving current map to disk: attended in update().
    */
-  std::optional<crom::Server<std_srvs::srv::Trigger>> savemap_srv_;
+  std::optional<crom::Server<crom::std_srvs::srv::Trigger>> savemap_srv_;
 
   /**
    * @brief Cached occupancy grid message for the base map.
    */
-  nav_msgs::msg::OccupancyGrid base_grid_msg_;
+  crom::nav_msgs::msg::OccupancyGrid base_grid_msg_;
 
   /**
    * @brief Cached occupancy grid message for the dynamic map.
    */
-  nav_msgs::msg::OccupancyGrid dynamic_grid_msg_;
+  crom::nav_msgs::msg::OccupancyGrid dynamic_grid_msg_;
 
   /// @brief Reused message of the costmap with its exact costs.
-  easynav_interfaces::msg::Costmap costmap_msg_;
+  crom::easynav_interfaces::msg::Costmap costmap_msg_;
 
   std::unique_ptr<pluginlib::ClassLoader<CostmapFilter>> costmap_filters_loader_;
 

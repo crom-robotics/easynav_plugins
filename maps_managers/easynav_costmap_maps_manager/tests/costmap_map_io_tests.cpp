@@ -33,9 +33,9 @@
 #include "easynav_common/Transforms.hpp"
 #include "easynav_costmap_maps_manager/map_io.hpp"
 
-#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "crom/nav_msgs/msg/occupancy_grid.hpp"
 
-using nav_msgs::msg::OccupancyGrid;
+using crom::nav_msgs::msg::OccupancyGrid;
 
 class MapIoTest : public ::testing::Test
 {

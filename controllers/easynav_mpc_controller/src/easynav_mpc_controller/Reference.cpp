@@ -33,7 +33,7 @@ constexpr double kBackwardWindow = 1.0;   // how far behind (an overshoot) (m)
 constexpr double kProfileStep = 0.1;      // speed profile resolution (m)
 constexpr double kCollisionStep = 0.25;   // obstacle check resolution along the path (m)
 
-bool same_path(const nav_msgs::msg::Path & a, const nav_msgs::msg::Path & b)
+bool same_path(const crom::nav_msgs::msg::Path & a, const crom::nav_msgs::msg::Path & b)
 {
   if (a.poses.size() != b.poses.size() || a.poses.empty()) {
     return false;
@@ -60,7 +60,7 @@ Reference::Reference(MotionModel model)
 {
 }
 
-void Reference::set_path(const nav_msgs::msg::Path & path)
+void Reference::set_path(const crom::nav_msgs::msg::Path & path)
 {
   if (!pts_.empty() && same_path(path, last_path_)) {
     return;

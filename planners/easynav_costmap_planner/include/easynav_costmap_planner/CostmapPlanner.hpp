@@ -26,11 +26,11 @@
 
 #include "crom/crom.hpp"
 
-#include "geometry_msgs/msg/pose.hpp"
-#include "easynav_interfaces/msg/costmap.hpp"
-#include "nav_msgs/msg/goals.hpp"
-#include "nav_msgs/msg/odometry.hpp"
-#include "nav_msgs/msg/path.hpp"
+#include "crom/geometry_msgs/msg/pose.hpp"
+#include "crom/easynav_interfaces/msg/costmap.hpp"
+#include "crom/nav_msgs/msg/goals.hpp"
+#include "crom/nav_msgs/msg/odometry.hpp"
+#include "crom/nav_msgs/msg/path.hpp"
 
 #include "easynav_core/PlannerMethodBase.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
@@ -75,12 +75,12 @@ protected:
   double inflation_penalty_;  ///< Extra cost penalty for paths near inflated obstacles.
   double heuristic_scale_ {1.0};  ///< Scaling factor applied to the heuristic term in A*.
   bool continuous_replan_ {true};    ///< Wheter replan path at freq time
-  nav_msgs::msg::Path current_path_;  ///< Most recently computed path.
-  std::optional<crom::In<nav_msgs::msg::Goals>> goals_;  ///< Where to go: "goals".
+  crom::nav_msgs::msg::Path current_path_;  ///< Most recently computed path.
+  std::optional<crom::In<crom::nav_msgs::msg::Goals>> goals_;  ///< Where to go: "goals".
   /// Where the robot is: "odometry/filtered".
-  std::optional<crom::In<nav_msgs::msg::Odometry>> robot_pose_;
+  std::optional<crom::In<crom::nav_msgs::msg::Odometry>> robot_pose_;
   /// The costmap, with its exact costs: "global_costmap/costmap_raw".
-  std::optional<crom::In<easynav_interfaces::msg::Costmap>> costmap_in_;
+  std::optional<crom::In<crom::easynav_interfaces::msg::Costmap>> costmap_in_;
   /// The last costmap that arrived, if it made sense; and the instant of what it shows.
   std::optional<Costmap2D> costmap_;
   crom::Time costmap_time_;
@@ -90,12 +90,12 @@ protected:
   /// @brief The costmap, taken again when a new one arrived; nullptr while there is none
   /// that makes sense (then nothing is planned).
   const Costmap2D * costmap();
-  geometry_msgs::msg::Pose current_goal_;  ///< Current goal.
+  crom::geometry_msgs::msg::Pose current_goal_;  ///< Current goal.
 
   /// What the last plan was made from, to skip planning again when nothing changed.
   int last_sx_ {-1};
   int last_sy_ {-1};
-  geometry_msgs::msg::Pose last_goal_pose_;
+  crom::geometry_msgs::msg::Pose last_goal_pose_;
   crom::Time last_plan_time_;
 
   /**
@@ -113,10 +113,10 @@ protected:
    * @param goal The goal pose in world coordinates.
    * @return A vector of poses representing the planned path.
    */
-  std::vector<geometry_msgs::msg::Pose> a_star_path(
+  std::vector<crom::geometry_msgs::msg::Pose> a_star_path(
     const Costmap2D & map,
-    const geometry_msgs::msg::Pose & start,
-    const geometry_msgs::msg::Pose & goal);
+    const crom::geometry_msgs::msg::Pose & start,
+    const crom::geometry_msgs::msg::Pose & goal);
 
   /// @brief Gives an empty path, so a failed plan never keeps the last one.
   void clear_current_path(crom::Time now);

@@ -28,10 +28,10 @@
 
 #include "gtest/gtest.h"
 
-#include "diagnostic_msgs/msg/diagnostic_array.hpp"
-#include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
-#include "nav_msgs/msg/occupancy_grid.hpp"
-#include "nav_msgs/msg/odometry.hpp"
+#include "crom/diagnostic_msgs/msg/diagnostic_array.hpp"
+#include "crom/geometry_msgs/msg/pose_with_covariance_stamped.hpp"
+#include "crom/nav_msgs/msg/occupancy_grid.hpp"
+#include "crom/nav_msgs/msg/odometry.hpp"
 
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/Time.hpp"
@@ -69,7 +69,7 @@ public:
 
   /// An initial pose as the update that is not real-time attends it, at time \p now.
   bool set_initial_pose(
-    const geometry_msgs::msg::PoseWithCovarianceStamped & msg, crom::Time now = crom::Time())
+    const crom::geometry_msgs::msg::PoseWithCovarianceStamped & msg, crom::Time now = crom::Time())
   {
     return on_initial_pose(msg, now, *tf_);
   }
@@ -96,10 +96,10 @@ inline double angle_diff(double a, double b)
   return std::remainder(a - b, 2.0 * M_PI);
 }
 
-inline nav_msgs::msg::Odometry odometry_at(
+inline crom::nav_msgs::msg::Odometry odometry_at(
   double x, double y, double yaw, crom::Time stamp = crom::Time())
 {
-  nav_msgs::msg::Odometry odom;
+  crom::nav_msgs::msg::Odometry odom;
   odom.header.frame_id = easynav::get_tf_info().odom_frame;
   odom.header.stamp = easynav::to_stamp(stamp);
   odom.child_frame_id = easynav::get_tf_info().robot_footprint_frame;
@@ -110,10 +110,10 @@ inline nav_msgs::msg::Odometry odometry_at(
 }
 
 /// A pose in the map with the given deviations (m, rad).
-inline geometry_msgs::msg::PoseWithCovarianceStamped initial_pose_at(
+inline crom::geometry_msgs::msg::PoseWithCovarianceStamped initial_pose_at(
   double x, double y, double yaw, double std_xy = 0.0, double std_yaw = 0.0)
 {
-  geometry_msgs::msg::PoseWithCovarianceStamped msg;
+  crom::geometry_msgs::msg::PoseWithCovarianceStamped msg;
   msg.header.frame_id = easynav::get_tf_info().map_frame;
   msg.pose.pose.position.x = x;
   msg.pose.pose.position.y = y;
@@ -150,18 +150,18 @@ class MapServer
 public:
   MapServer()
   : node_("maps_manager_node", "/", easynav::testing::Parameters().arguments()),
-    out_(node_.connect_out<nav_msgs::msg::OccupancyGrid>("/map", latched()))
+    out_(node_.connect_out<crom::nav_msgs::msg::OccupancyGrid>("/map", latched()))
   {}
 
   void tell(const easynav::Costmap2D & map)
   {
-    nav_msgs::msg::OccupancyGrid grid;
+    crom::nav_msgs::msg::OccupancyGrid grid;
     map.toOccupancyGridMsg(grid);
     grid.header.frame_id = easynav::get_tf_info().map_frame;
     out_.set(grid);
   }
 
-  void tell(const nav_msgs::msg::OccupancyGrid & grid) {out_.set(grid);}
+  void tell(const crom::nav_msgs::msg::OccupancyGrid & grid) {out_.set(grid);}
 
 private:
   static crom::Options latched()
@@ -172,7 +172,7 @@ private:
   }
 
   crom::Component node_;
-  crom::Out<nav_msgs::msg::OccupancyGrid> out_;
+  crom::Out<crom::nav_msgs::msg::OccupancyGrid> out_;
 };
 
 /// What a monitor sees of the localizer on "/diagnostics": its last status.
@@ -181,14 +181,14 @@ class Diagnostics
 public:
   Diagnostics()
   : node_("monitor", "/", easynav::testing::Parameters().arguments()),
-    in_(node_.connect<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics"))
+    in_(node_.connect<crom::diagnostic_msgs::msg::DiagnosticArray>("/diagnostics"))
   {}
 
   /// The last status of the localizer, if it published one.
-  std::optional<diagnostic_msgs::msg::DiagnosticStatus> status()
+  std::optional<crom::diagnostic_msgs::msg::DiagnosticStatus> status()
   {
     in_.drain(
-      [&](const diagnostic_msgs::msg::DiagnosticArray & array, const crom::SampleInfo &) {
+      [&](const crom::diagnostic_msgs::msg::DiagnosticArray & array, const crom::SampleInfo &) {
         for (const auto & status : array.status) {
           if (status.name == "localizer") {last_ = status;}
         }
@@ -209,8 +209,8 @@ public:
 
 private:
   crom::Component node_;
-  crom::In<diagnostic_msgs::msg::DiagnosticArray> in_;
-  std::optional<diagnostic_msgs::msg::DiagnosticStatus> last_;
+  crom::In<crom::diagnostic_msgs::msg::DiagnosticArray> in_;
+  std::optional<crom::diagnostic_msgs::msg::DiagnosticStatus> last_;
 };
 
 /// A localizer in a component of its own. The domain goes first: it must outlive them.
@@ -252,10 +252,10 @@ protected:
   }
 
   /// The last pose the localizer gave (what its node publishes on "/odometry/filtered").
-  nav_msgs::msg::Odometry last_pose() const
+  crom::nav_msgs::msg::Odometry last_pose() const
   {
     EXPECT_TRUE(last_pose_.has_value()) << "the localizer gave no pose";
-    return last_pose_.value_or(nav_msgs::msg::Odometry());
+    return last_pose_.value_or(crom::nav_msgs::msg::Odometry());
   }
 
   /// A component of somebody else: the robot, RViz...
@@ -280,7 +280,7 @@ protected:
   easynav::testing::Domain domain_;
   std::unique_ptr<crom::Component> node_;
   std::shared_ptr<TestAMCLLocalizer> localizer_;
-  std::optional<nav_msgs::msg::Odometry> last_pose_;
+  std::optional<crom::nav_msgs::msg::Odometry> last_pose_;
   MapServer map_server_;
   easynav::testing::Sensors sensors_;
 };

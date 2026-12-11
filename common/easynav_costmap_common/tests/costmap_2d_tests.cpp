@@ -21,8 +21,8 @@
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_common/Time.hpp"
-#include "easynav_interfaces/msg/costmap.hpp"
-#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "crom/easynav_interfaces/msg/costmap.hpp"
+#include "crom/nav_msgs/msg/occupancy_grid.hpp"
 
 using easynav::Costmap2D;
 
@@ -107,7 +107,7 @@ TEST_F(Costmap2DTest, OccupancyGridConversion)
   map.setCost(1, 1, 100);
   map.setCost(3, 2, 100);
 
-  nav_msgs::msg::OccupancyGrid grid;
+  crom::nav_msgs::msg::OccupancyGrid grid;
   map.toOccupancyGridMsg(grid);
 
   EXPECT_EQ(grid.info.width, 4u);
@@ -140,7 +140,7 @@ TEST_F(Costmap2DTest, OccupancyGridConversionPreservesSpecialCostValues)
   map.setCost(5, 0, easynav::LETHAL_OBSTACLE);
   map.setCost(6, 0, easynav::NO_INFORMATION);
 
-  nav_msgs::msg::OccupancyGrid grid;
+  crom::nav_msgs::msg::OccupancyGrid grid;
   map.toOccupancyGridMsg(grid);
 
   EXPECT_EQ(grid.data[0], 0);
@@ -154,7 +154,7 @@ TEST_F(Costmap2DTest, OccupancyGridConversionPreservesSpecialCostValues)
 
 TEST_F(Costmap2DTest, TimestampFromOccupancyGridConstructor)
 {
-  nav_msgs::msg::OccupancyGrid in;
+  crom::nav_msgs::msg::OccupancyGrid in;
   in.header.stamp.sec = 123;
   in.header.stamp.nanosec = 456u;
 
@@ -168,7 +168,7 @@ TEST_F(Costmap2DTest, TimestampFromOccupancyGridConstructor)
   Costmap2D map(in);
   EXPECT_EQ(map.getLastModifiedStamp(), crom::Time::from_nanoseconds(123'000'000'456));
 
-  nav_msgs::msg::OccupancyGrid out;
+  crom::nav_msgs::msg::OccupancyGrid out;
   map.toOccupancyGridMsg(out);
 
   EXPECT_EQ(out.header.stamp.sec, in.header.stamp.sec);
@@ -177,7 +177,7 @@ TEST_F(Costmap2DTest, TimestampFromOccupancyGridConstructor)
 
 TEST_F(Costmap2DTest, TimestampFromCopyConstructor)
 {
-  nav_msgs::msg::OccupancyGrid in;
+  crom::nav_msgs::msg::OccupancyGrid in;
   in.header.stamp.sec = 10;
   in.header.stamp.nanosec = 20u;
   in.info.width = 1u;
@@ -192,7 +192,7 @@ TEST_F(Costmap2DTest, TimestampFromCopyConstructor)
 
   EXPECT_EQ(copy.getLastModifiedStamp(), crom::Time::from_nanoseconds(10'000'000'020));
 
-  nav_msgs::msg::OccupancyGrid out;
+  crom::nav_msgs::msg::OccupancyGrid out;
   copy.toOccupancyGridMsg(out);
   EXPECT_EQ(out.header.stamp.sec, in.header.stamp.sec);
   EXPECT_EQ(out.header.stamp.nanosec, in.header.stamp.nanosec);
@@ -200,7 +200,7 @@ TEST_F(Costmap2DTest, TimestampFromCopyConstructor)
 
 TEST_F(Costmap2DTest, TimestampUpdatedBySetCost)
 {
-  nav_msgs::msg::OccupancyGrid in;
+  crom::nav_msgs::msg::OccupancyGrid in;
   in.header.stamp.sec = 7;
   in.header.stamp.nanosec = 8u;
   in.info.width = 3u;
@@ -221,7 +221,7 @@ TEST_F(Costmap2DTest, TimestampUpdatedBySetCost)
   map.setCost(1, 1, 100);
   EXPECT_EQ(map.getLastModifiedStamp(), expected);
 
-  nav_msgs::msg::OccupancyGrid out;
+  crom::nav_msgs::msg::OccupancyGrid out;
   map.toOccupancyGridMsg(out);
   EXPECT_EQ(easynav::to_time(out.header.stamp), expected);
 }
@@ -236,7 +236,7 @@ TEST_F(Costmap2DTest, EveryCostSurvivesTheTripThroughAMessage)
     map.setCost(i % 16, i / 16, static_cast<unsigned char>(i));
   }
   map.touch();
-  easynav_interfaces::msg::Costmap msg;
+  crom::easynav_interfaces::msg::Costmap msg;
   map.toCostmapMsg(msg);
   EXPECT_EQ(msg.width, 16u);
   EXPECT_EQ(msg.height, 16u);
@@ -267,7 +267,7 @@ TEST_F(Costmap2DTest, EveryCostSurvivesTheTripThroughAMessage)
 TEST_F(Costmap2DTest, AMessageThatIsNoCostmapIsRefused)
 {
   easynav::Costmap2D map(4, 3, 0.1, 0.0, 0.0);
-  easynav_interfaces::msg::Costmap good;
+  crom::easynav_interfaces::msg::Costmap good;
   map.toCostmapMsg(good);
   EXPECT_NO_THROW(easynav::Costmap2D{good});
 
@@ -305,17 +305,17 @@ TEST_F(Costmap2DTest, AMessageThatIsNoCostmapIsRefused)
 
 TEST_F(Costmap2DTest, AnEmptyCostmapIsAMessageAndBack)
 {
-  easynav_interfaces::msg::Costmap empty;
+  crom::easynav_interfaces::msg::Costmap empty;
   empty.resolution = 0.05;
   const easynav::Costmap2D map(empty);
   EXPECT_EQ(map.getSizeInCellsX(), 0u);
   EXPECT_EQ(map.getSizeInCellsY(), 0u);
-  easynav_interfaces::msg::Costmap again;
+  crom::easynav_interfaces::msg::Costmap again;
   map.toCostmapMsg(again);
   EXPECT_TRUE(again.data.empty());
 
   // No map at all (a default costmap, resolution 0): said, and taken, as no cells.
-  easynav_interfaces::msg::Costmap none;
+  crom::easynav_interfaces::msg::Costmap none;
   easynav::Costmap2D().toCostmapMsg(none);
   EXPECT_EQ(none.width, 0u);
   EXPECT_DOUBLE_EQ(none.resolution, 0.0);
@@ -337,7 +337,7 @@ TEST_F(Costmap2DTest, AnEmptyCostmapIsAMessageAndBack)
 TEST_F(Costmap2DTest, TheCostmapMadeFromAMessageIsItsOwn)
 {
   easynav::Costmap2D map(3, 3, 1.0, 0.0, 0.0, easynav::FREE_SPACE);
-  easynav_interfaces::msg::Costmap msg;
+  crom::easynav_interfaces::msg::Costmap msg;
   map.toCostmapMsg(msg);
   easynav::Costmap2D copy(msg);
   msg.data[4] = easynav::LETHAL_OBSTACLE;

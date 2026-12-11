@@ -26,8 +26,8 @@
 
 #include "gtest/gtest.h"
 
-#include "geometry_msgs/msg/pose_array.hpp"
-#include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
+#include "crom/geometry_msgs/msg/pose_array.hpp"
+#include "crom/geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 
 #include "easynav_common/testing/LogCapture.hpp"
 
@@ -137,11 +137,11 @@ Eigen::Isometry3d to_isometry(const Tf2Transform & a)
   return out;
 }
 
-geometry_msgs::msg::Pose pose_msg(
+crom::geometry_msgs::msg::Pose pose_msg(
   double x, double y, double z, double roll, double pitch, double yaw)
 {
   const auto q = tf2_quaternion(roll, pitch, yaw);
-  geometry_msgs::msg::Pose pose;
+  crom::geometry_msgs::msg::Pose pose;
   pose.position.x = x;
   pose.position.y = y;
   pose.position.z = z;
@@ -382,8 +382,8 @@ protected:
     asker_ = std::make_unique<crom::Component>("asker", "/", arguments);
     asker_tf_ = std::make_unique<crom::Tf>(asker_->tf());
     robot_ = std::make_unique<crom::Component>("robot", "/", arguments);
-    odom_pub_ = std::make_unique<crom::Out<nav_msgs::msg::Odometry>>(
-      robot_->connect_out<nav_msgs::msg::Odometry>("odom"));
+    odom_pub_ = std::make_unique<crom::Out<crom::nav_msgs::msg::Odometry>>(
+      robot_->connect_out<crom::nav_msgs::msg::Odometry>("odom"));
   }
 
   // A stamp of now, later at every call: what an odometry source gives.
@@ -394,9 +394,9 @@ protected:
   }
 
   // One odometry message and the real-time update that takes it.
-  void move_to(const geometry_msgs::msg::Pose & pose)
+  void move_to(const crom::geometry_msgs::msg::Pose & pose)
   {
-    nav_msgs::msg::Odometry odom;
+    crom::nav_msgs::msg::Odometry odom;
     odom.header.stamp = easynav::to_stamp(next_stamp());
     odom.header.frame_id = "odom";
     odom.pose.pose = pose;
@@ -427,7 +427,7 @@ protected:
   std::unique_ptr<crom::Component> asker_;
   std::unique_ptr<crom::Tf> asker_tf_;
   std::unique_ptr<crom::Component> robot_;
-  std::unique_ptr<crom::Out<nav_msgs::msg::Odometry>> odom_pub_;
+  std::unique_ptr<crom::Out<crom::nav_msgs::msg::Odometry>> odom_pub_;
   crom::Time stamp_;
 };
 
@@ -448,7 +448,7 @@ TEST_F(AMCLPredictionTest, WithoutOdometryNoTransformIsToldAndThePoseIsStill)
 {
   make(exact("test", 20, 2.0, 1.0, 0.3));
   auto viewer = other("viewer");
-  auto poses = viewer.connect<geometry_msgs::msg::PoseWithCovarianceStamped>(
+  auto poses = viewer.connect<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(
     "localizer_node/test/pose");
   update_rt(5);
   EXPECT_FALSE(map_to_odom());
@@ -619,9 +619,9 @@ TEST_F(AMCLPredictionTest, TheEstimateAndTheParticlesArePublished)
   // More particles than fit in a message of the default size
   make(exact("test", 5000, 2.0, 1.0, -3.0));
   auto viewer = other("viewer");
-  auto poses = viewer.connect<geometry_msgs::msg::PoseWithCovarianceStamped>(
+  auto poses = viewer.connect<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(
     "localizer_node/test/pose");
-  auto particles = viewer.connect<geometry_msgs::msg::PoseArray>(
+  auto particles = viewer.connect<crom::geometry_msgs::msg::PoseArray>(
     "localizer_node/test/particles", crom::Options::with_capacity(1024 * 1024));
   EXPECT_GE(localizer_->particles_pub_->capacity(), 5000u * 56u);
 
@@ -665,7 +665,7 @@ TEST_F(AMCLPredictionTest, TheMostParticlesItAcceptsFitInItsOutput)
 {
   make(Parameters().set("test.num_particles", 100000));
   auto viewer = other("viewer");
-  auto particles = viewer.connect<geometry_msgs::msg::PoseArray>(
+  auto particles = viewer.connect<crom::geometry_msgs::msg::PoseArray>(
     "localizer_node/test/particles", crom::Options::with_capacity(8 * 1024 * 1024));
   LogCapture log;
   update();
@@ -711,12 +711,12 @@ TEST_F(AMCLPredictionTest, AnInitialPoseTellsTheTransformFromTheOtherUpdate)
   auto rviz = other("rviz");
   crom::Options options;
   options.history = 8;
-  auto initial = rviz.connect_out<geometry_msgs::msg::PoseWithCovarianceStamped>(
+  auto initial = rviz.connect_out<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(
     "initialpose", options);
   auto viewer = other("viewer");
-  auto poses = viewer.connect<geometry_msgs::msg::PoseWithCovarianceStamped>(
+  auto poses = viewer.connect<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(
     "localizer_node/test/pose");
-  auto particles = viewer.connect<geometry_msgs::msg::PoseArray>(
+  auto particles = viewer.connect<crom::geometry_msgs::msg::PoseArray>(
     "localizer_node/test/particles");
 
   // Before the odometry is known: the particles move, but there is no transform to tell

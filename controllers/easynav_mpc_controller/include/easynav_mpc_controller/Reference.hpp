@@ -23,7 +23,7 @@
 #include <vector>
 
 #include "Eigen/Core"
-#include "nav_msgs/msg/path.hpp"
+#include "crom/nav_msgs/msg/path.hpp"
 
 #include "easynav_mpc_controller/MotionModel.hpp"
 #include "easynav_mpc_controller/Obstacles.hpp"
@@ -65,7 +65,7 @@ public:
   explicit Reference(MotionModel model = MotionModel::Diff);
 
   /// Uses \p path; progress starts over only if it is a different path.
-  void set_path(const nav_msgs::msg::Path & path);
+  void set_path(const crom::nav_msgs::msg::Path & path);
   bool empty() const {return pts_.size() < 2;}
   void reset() {pts_.clear(); progress_ = 0.0; speed_ = 0.0;}
 
@@ -115,7 +115,7 @@ private:
   /// The reference's own speed (what it planned for now last cycle): the robot slowing down
   /// (e.g. to round a corner) must not slow the reference down with it, or neither moves on.
   double speed_ {0.0};
-  nav_msgs::msg::Path last_path_;
+  crom::nav_msgs::msg::Path last_path_;
 };
 
 /// @brief a - b wrapped to [-pi, pi].

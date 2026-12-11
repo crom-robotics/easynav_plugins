@@ -20,7 +20,7 @@
 #include <string>
 #include <vector>
 
-#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "crom/nav_msgs/msg/occupancy_grid.hpp"
 
 /* Map input part */
 
@@ -110,7 +110,7 @@ LoadParameters loadMapYaml(const std::string & yaml_filename);
  */
 void loadMapFromFile(
   const LoadParameters & load_parameters,
-  nav_msgs::msg::OccupancyGrid & map);
+  crom::nav_msgs::msg::OccupancyGrid & map);
 
 /**
  * @brief Load the map YAML, image from map file and
@@ -121,7 +121,7 @@ void loadMapFromFile(
  */
 LOAD_MAP_STATUS loadMapFromYaml(
   const std::string & yaml_file,
-  nav_msgs::msg::OccupancyGrid & map);
+  crom::nav_msgs::msg::OccupancyGrid & map);
 
 
 /* Map output part */
@@ -142,7 +142,7 @@ struct SaveParameters
  * @return true or false
  */
 bool saveMapToFile(
-  const nav_msgs::msg::OccupancyGrid & map,
+  const crom::nav_msgs::msg::OccupancyGrid & map,
   const SaveParameters & save_parameters);
 
 /**

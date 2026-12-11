@@ -24,7 +24,7 @@
 
 #include "gtest/gtest.h"
 
-#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "crom/nav_msgs/msg/occupancy_grid.hpp"
 
 #include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_common/TFInfo.hpp"
@@ -156,7 +156,7 @@ easynav::Costmap2D walled_map()
   // As maps are published, with the resolution of an occupancy grid (a float). The wall is
   // the two cells on either side of x = 1 m: points right on it fall in one or the other,
   // whatever the rounding.
-  nav_msgs::msg::OccupancyGrid grid;
+  crom::nav_msgs::msg::OccupancyGrid grid;
   easynav::Costmap2D(80, 80, 0.05, -2.0, -2.0).toOccupancyGridMsg(grid);
   easynav::Costmap2D map(grid);
   for (unsigned int cy = 0; cy < 80; ++cy) {
@@ -446,7 +446,7 @@ TEST_F(AMCLScoresTest, TheUpdateTellsTheScoresOnDiagnostics)
   update();
   ASSERT_TRUE(last_pose_.has_value());
   ASSERT_TRUE(diagnostics.status());
-  EXPECT_EQ(diagnostics.status()->level, diagnostic_msgs::msg::DiagnosticStatus::OK);
+  EXPECT_EQ(diagnostics.status()->level, crom::diagnostic_msgs::msg::DiagnosticStatus::OK);
   EXPECT_EQ(diagnostics.status()->hardware_id, "scores");
   EXPECT_EQ(diagnostics.status()->message, "Not weighed against the map yet");
   EXPECT_TRUE(diagnostics.value("covariance_trace"));

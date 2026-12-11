@@ -26,7 +26,7 @@
 
 #include "gtest/gtest.h"
 
-#include "sensor_msgs/msg/point_cloud2.hpp"
+#include "crom/sensor_msgs/msg/point_cloud2.hpp"
 
 #include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_common/testing/Domain.hpp"
@@ -62,7 +62,7 @@ protected:
     mpc_test::Plan plan;
     mpc_test::Pose pose;
     easynav::testing::Sensors sensors_;
-    auto cloud_in = viewer.connect<sensor_msgs::msg::PointCloud2>(
+    auto cloud_in = viewer.connect<crom::sensor_msgs::msg::PointCloud2>(
       "/controller_node/mpc/obstacles");
     EXPECT_EQ(mpc.obstacles_out().readers(), 1u);
 

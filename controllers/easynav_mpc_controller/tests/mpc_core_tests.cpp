@@ -34,14 +34,14 @@ using easynav::mpc::ModelLayout;
 namespace
 {
 
-nav_msgs::msg::Path polyline(const std::vector<Eigen::Vector3d> & pts, double res = 0.05)
+crom::nav_msgs::msg::Path polyline(const std::vector<Eigen::Vector3d> & pts, double res = 0.05)
 {
-  nav_msgs::msg::Path path;
+  crom::nav_msgs::msg::Path path;
   path.header.frame_id = "map";
   for (std::size_t i = 1; i < pts.size(); ++i) {
     const int n = std::max(1, static_cast<int>((pts[i] - pts[i - 1]).norm() / res));
     for (int k = (i == 1 ? 0 : 1); k <= n; ++k) {
-      geometry_msgs::msg::PoseStamped p;
+      crom::geometry_msgs::msg::PoseStamped p;
       const Eigen::Vector3d q = pts[i - 1] + (pts[i] - pts[i - 1]) * k / n;
       p.pose.position.x = q.x();
       p.pose.position.y = q.y();

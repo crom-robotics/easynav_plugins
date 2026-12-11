@@ -47,7 +47,7 @@
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_common/occ_grid_values.hpp"
 
-#include "geometry_msgs/msg/pose.hpp"
+#include "crom/geometry_msgs/msg/pose.hpp"
 
 namespace easynav
 {
@@ -71,7 +71,7 @@ Costmap2D::Costmap2D(
   resetMaps();
 }
 
-Costmap2D::Costmap2D(const nav_msgs::msg::OccupancyGrid & map)
+Costmap2D::Costmap2D(const crom::nav_msgs::msg::OccupancyGrid & map)
 : default_value_(FREE_SPACE), last_modified_(easynav::to_time(map.header.stamp))
 {
   access_ = new mutex_t();
@@ -102,7 +102,7 @@ Costmap2D::Costmap2D(const nav_msgs::msg::OccupancyGrid & map)
   }
 }
 
-Costmap2D::Costmap2D(const easynav_interfaces::msg::Costmap & map)
+Costmap2D::Costmap2D(const crom::easynav_interfaces::msg::Costmap & map)
 : default_value_(FREE_SPACE), last_modified_(easynav::to_time(map.header.stamp))
 {
   const auto & p = map.origin.position;
@@ -129,14 +129,14 @@ Costmap2D::Costmap2D(const easynav_interfaces::msg::Costmap & map)
 }
 
 void
-Costmap2D::toCostmapMsg(easynav_interfaces::msg::Costmap & msg) const
+Costmap2D::toCostmapMsg(crom::easynav_interfaces::msg::Costmap & msg) const
 {
   std::lock_guard<mutex_t> lock(*access_);
   msg.header.stamp = easynav::to_stamp(last_modified_);
   msg.resolution = resolution_;
   msg.width = size_x_;
   msg.height = size_y_;
-  msg.origin = geometry_msgs::msg::Pose();
+  msg.origin = crom::geometry_msgs::msg::Pose();
   msg.origin.position.x = origin_x_;
   msg.origin.position.y = origin_y_;
   msg.origin.orientation.w = 1.0;
@@ -271,7 +271,7 @@ bool Costmap2D::copyWindow(
 }
 
 void
-Costmap2D::toOccupancyGridMsg(nav_msgs::msg::OccupancyGrid & msg) const
+Costmap2D::toOccupancyGridMsg(crom::nav_msgs::msg::OccupancyGrid & msg) const
 {
   std::lock_guard<mutex_t> lock(*access_);
 
@@ -532,7 +532,7 @@ void Costmap2D::updateOrigin(double new_origin_x, double new_origin_y)
 }
 
 bool Costmap2D::setConvexPolygonCost(
-  const std::vector<geometry_msgs::msg::Point> & polygon,
+  const std::vector<crom::geometry_msgs::msg::Point> & polygon,
   unsigned char cost_value)
 {
   std::vector<MapLocation> polygon_map_region;
@@ -564,7 +564,7 @@ void Costmap2D::restoreMapRegionOccupiedByPolygon(
 }
 
 bool Costmap2D::getMapRegionOccupiedByPolygon(
-  const std::vector<geometry_msgs::msg::Point> & polygon,
+  const std::vector<crom::geometry_msgs::msg::Point> & polygon,
   std::vector<MapLocation> & polygon_map_region)
 {
   // we assume the polygon is given in the global_frame...

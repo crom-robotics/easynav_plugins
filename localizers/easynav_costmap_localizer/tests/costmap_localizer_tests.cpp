@@ -35,7 +35,7 @@ using easynav::testing::Parameters;
 using localizer_testing::angle_diff;
 using localizer_testing::initial_pose_at;
 using localizer_testing::yaw_of;
-using PoseWithCovarianceStamped = geometry_msgs::msg::PoseWithCovarianceStamped;
+using PoseWithCovarianceStamped = crom::geometry_msgs::msg::PoseWithCovarianceStamped;
 
 class AMCLLocalizerInitialPoseTest : public localizer_testing::LocalizerTest
 {
@@ -72,7 +72,7 @@ protected:
     EXPECT_NEAR(tf.translation().y(), y, tolerance);
     EXPECT_NEAR(angle_diff(yaw_of(tf), yaw), 0.0, tolerance);
 
-    const nav_msgs::msg::Odometry odom = localizer_->get_pose();
+    const crom::nav_msgs::msg::Odometry odom = localizer_->get_pose();
     EXPECT_NEAR(odom.pose.pose.position.x, x, tolerance);
     EXPECT_NEAR(odom.pose.pose.position.y, y, tolerance);
     EXPECT_NEAR(angle_diff(easynav::get_yaw(odom.pose.pose.orientation), yaw), 0.0, tolerance);

@@ -22,7 +22,7 @@
 #include <string>
 
 #include "crom/crom.hpp"
-#include "nav_msgs/msg/odometry.hpp"
+#include "crom/nav_msgs/msg/odometry.hpp"
 
 #include "easynav_sensors/PointPerceptionsReader.hpp"
 
@@ -54,7 +54,7 @@ protected:
 
   /// One warning per second of each thing that may be missing in every cycle.
   crom::Throttle no_perceptions_ {std::chrono::seconds(1)};
-  std::optional<crom::In<nav_msgs::msg::Odometry>> robot_pose_;  ///< "odometry/filtered".
+  std::optional<crom::In<crom::nav_msgs::msg::Odometry>> robot_pose_;  ///< "odometry/filtered".
   std::optional<PointPerceptionsReader> perceptions_;  ///< "perceptions/points".
 };
 

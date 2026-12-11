@@ -29,8 +29,8 @@
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/Time.hpp"
 
-#include "nav_msgs/msg/goals.hpp"
-#include "nav_msgs/msg/odometry.hpp"
+#include "crom/nav_msgs/msg/goals.hpp"
+#include "crom/nav_msgs/msg/odometry.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
 
@@ -58,7 +58,7 @@ static std::vector<std::pair<int, int>> neighbors8 = {
   {1, -1}, {1, 0}, {1, 1}
 };
 
-static double compute_path_length(const nav_msgs::msg::Path & path)
+static double compute_path_length(const crom::nav_msgs::msg::Path & path)
 {
   double total_length = 0.0;
   for (size_t i = 1; i < path.poses.size(); ++i) {
@@ -73,7 +73,8 @@ static double compute_path_length(const nav_msgs::msg::Path & path)
 // Keeps endpoints unchanged to preserve exact start and goal.
 // Whether the straight segment a-b crosses no cell in collision.
 static bool segment_free(
-  const Costmap2D & map, const geometry_msgs::msg::Point & a, const geometry_msgs::msg::Point & b)
+  const Costmap2D & map, const crom::geometry_msgs::msg::Point & a,
+  const crom::geometry_msgs::msg::Point & b)
 {
   const double step = map.getResolution() / 10.0;  // Fine enough not to skip a cell corner.
   const int n = std::max(1, static_cast<int>(std::ceil(std::hypot(b.x - a.x, b.y - a.y) / step)));
@@ -90,7 +91,7 @@ static bool segment_free(
 }
 
 static void smooth_path(
-  std::vector<geometry_msgs::msg::Pose> & poses, const Costmap2D & map, int window_size = 5)
+  std::vector<crom::geometry_msgs::msg::Pose> & poses, const Costmap2D & map, int window_size = 5)
 {
   if (poses.size() < 3 || window_size <= 1) {
     return;
@@ -106,7 +107,7 @@ static void smooth_path(
 
   const int half = window_size / 2;
   const size_t n = poses.size();
-  std::vector<geometry_msgs::msg::Pose> original = poses;
+  std::vector<crom::geometry_msgs::msg::Pose> original = poses;
 
   // Leave first and last pose untouched
   for (size_t i = 1; i + 1 < n; ++i) {
@@ -126,7 +127,7 @@ static void smooth_path(
     }
 
     if (count > 0) {
-      geometry_msgs::msg::Point smoothed = poses[i].position;
+      crom::geometry_msgs::msg::Point smoothed = poses[i].position;
       smoothed.x = sum_x / static_cast<double>(count);
       smoothed.y = sum_y / static_cast<double>(count);
       // Keep the original pose if smoothing would take the path through an obstacle.
@@ -150,10 +151,10 @@ void CostmapPlanner::on_initialize()
   heuristic_scale_ = parameter("heuristic_scale", 1.0);
   continuous_replan_ = parameter("continuous_replan", true);
 
-  goals_.emplace(get_component().connect<nav_msgs::msg::Goals>("goals"));
-  robot_pose_.emplace(get_component().connect<nav_msgs::msg::Odometry>("odometry/filtered"));
+  goals_.emplace(get_component().connect<crom::nav_msgs::msg::Goals>("goals"));
+  robot_pose_.emplace(get_component().connect<crom::nav_msgs::msg::Odometry>("odometry/filtered"));
   costmap_in_.emplace(
-    get_component().connect<easynav_interfaces::msg::Costmap>("global_costmap/costmap_raw"));
+    get_component().connect<crom::easynav_interfaces::msg::Costmap>("global_costmap/costmap_raw"));
   costmap_.reset();
   costmap_time_ = crom::Time();
 }
@@ -161,7 +162,7 @@ void CostmapPlanner::on_initialize()
 const Costmap2D * CostmapPlanner::costmap()
 {
   if (costmap_in_ && costmap_in_->updated()) {
-    const easynav_interfaces::msg::Costmap * msg = costmap_in_->get();
+    const crom::easynav_interfaces::msg::Costmap * msg = costmap_in_->get();
     // A costmap that makes no sense is not planned on, nor is the old one as if it were new.
     costmap_.reset();
     if (msg != nullptr && msg->header.frame_id == get_tf_info().map_frame) {
@@ -185,8 +186,8 @@ const Costmap2D * CostmapPlanner::costmap()
 
 void CostmapPlanner::update(crom::Cycle & cycle)
 {
-  const nav_msgs::msg::Goals * goals_in = goals_->get();
-  const nav_msgs::msg::Odometry * robot_pose_in = robot_pose_->get();
+  const crom::nav_msgs::msg::Goals * goals_in = goals_->get();
+  const crom::nav_msgs::msg::Odometry * robot_pose_in = robot_pose_->get();
   const Costmap2D * costmap_now = costmap();
   if (goals_in == nullptr || robot_pose_in == nullptr) {
     return;
@@ -278,7 +279,7 @@ void CostmapPlanner::update(crom::Cycle & cycle)
     current_path_.header.stamp = to_stamp(now);
     current_path_.header.frame_id = goals.header.frame_id;
     for (const auto & pose : poses) {
-      geometry_msgs::msg::PoseStamped pose_stamped;
+      crom::geometry_msgs::msg::PoseStamped pose_stamped;
       pose_stamped.header.frame_id = goals.header.frame_id;
       pose_stamped.header.stamp = current_path_.header.stamp;
       pose_stamped.pose = pose;
@@ -308,10 +309,10 @@ void CostmapPlanner::clear_current_path(crom::Time now)
   set_path(current_path_);
 }
 
-std::vector<geometry_msgs::msg::Pose> CostmapPlanner::a_star_path(
+std::vector<crom::geometry_msgs::msg::Pose> CostmapPlanner::a_star_path(
   const Costmap2D & map,
-  const geometry_msgs::msg::Pose & start,
-  const geometry_msgs::msg::Pose & goal)
+  const crom::geometry_msgs::msg::Pose & start,
+  const crom::geometry_msgs::msg::Pose & goal)
 {
   unsigned int sx, sy, gx, gy;
   if (!map.worldToMap(start.position.x, start.position.y, sx, sy)) {return {};}
@@ -385,12 +386,12 @@ std::vector<geometry_msgs::msg::Pose> CostmapPlanner::a_star_path(
     return {};
   }
 
-  std::vector<geometry_msgs::msg::Pose> path;
+  std::vector<crom::geometry_msgs::msg::Pose> path;
   int cx = static_cast<int>(gx), cy = static_cast<int>(gy);
   while (parent_x[idx(cx, cy)] != -1) {
     double wx, wy;
     map.mapToWorld(cx, cy, wx, wy);
-    geometry_msgs::msg::Pose pose;
+    crom::geometry_msgs::msg::Pose pose;
     pose.position.x = wx;
     pose.position.y = wy;
     pose.orientation = goal.orientation;

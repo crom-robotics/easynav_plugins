@@ -91,11 +91,11 @@ This package does not create service servers or clients.
 ## NavState Keys
 | Key | Type | Access | Notes |
 |---|---|---|---|
-| `path` | `nav_msgs::msg::Path` | **Read** | Path to follow; its last pose is the goal. |
-| `robot_pose` | `nav_msgs::msg::Odometry` | **Read** | Current pose (and velocity, with `use_odometry_velocity`). |
+| `path` | `crom::nav_msgs::msg::Path` | **Read** | Path to follow; its last pose is the goal. |
+| `robot_pose` | `crom::nav_msgs::msg::Odometry` | **Read** | Current pose (and velocity, with `use_odometry_velocity`). |
 | `goal_tolerance.position`, `goal_tolerance.yaw` | `double` | **Read** | The current goal's tolerances, if set. |
 | Point perceptions | `PointPerception` | **Read** | Obstacles. |
-| `cmd_vel` | `geometry_msgs::msg::TwistStamped` | **Write** | The command. |
+| `cmd_vel` | `crom::geometry_msgs::msg::TwistStamped` | **Write** | The command. |
 
 ## TF Frames
 The obstacle points are fused in the robot frame (to keep those around the robot) and in the map frame.

@@ -159,7 +159,7 @@ computeYawVariance(
 }
 
 // Position + yaw dispersion (variances x, y, yaw), read by AmclConvergenceEvaluator.
-double covariance_trace(const nav_msgs::msg::Odometry & odom)
+double covariance_trace(const crom::nav_msgs::msg::Odometry & odom)
 {
   return odom.pose.covariance[0] + odom.pose.covariance[7] + odom.pose.covariance[35];
 }
@@ -172,7 +172,7 @@ Eigen::Isometry3d planar_pose(double x, double y, double z, double yaw)
   return pose;
 }
 
-bool is_finite(const geometry_msgs::msg::Pose & pose)
+bool is_finite(const crom::geometry_msgs::msg::Pose & pose)
 {
   const auto & p = pose.position;
   const auto & q = pose.orientation;
@@ -181,13 +181,13 @@ bool is_finite(const geometry_msgs::msg::Pose & pose)
 }
 
 // A rotation: finite and far enough from zero to be normalized.
-bool is_rotation(const geometry_msgs::msg::Quaternion & q)
+bool is_rotation(const crom::geometry_msgs::msg::Quaternion & q)
 {
   const double norm2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
   return std::isfinite(norm2) && norm2 > 1e-12;
 }
 
-bool is_finite(const geometry_msgs::msg::Twist & twist)
+bool is_finite(const crom::geometry_msgs::msg::Twist & twist)
 {
   return std::isfinite(twist.linear.x) && std::isfinite(twist.linear.y) &&
          std::isfinite(twist.linear.z) && std::isfinite(twist.angular.x) &&
@@ -218,11 +218,11 @@ compose_map_to_odom(const Eigen::Isometry3d & map2robot, const Eigen::Isometry3d
   return map2robot * odom2robot.inverse();
 }
 
-geometry_msgs::msg::Twist
+crom::geometry_msgs::msg::Twist
 twist_between(const Eigen::Isometry3d & from, const Eigen::Isometry3d & to, double dt)
 {
   const OdometryDelta delta = odometry_delta(from, to);
-  geometry_msgs::msg::Twist twist;
+  crom::geometry_msgs::msg::Twist twist;
   twist.linear.x = delta.translation.x() / dt;
   twist.linear.y = delta.translation.y() / dt;
   twist.angular.z = delta.yaw / dt;
@@ -328,7 +328,7 @@ AMCLLocalizer::on_initialize()
   // A plugin that is initialized again starts as a new one
   initialized_odom_ = false;
   odom_ = last_odom_ = Eigen::Isometry3d::Identity();
-  odom_twist_ = geometry_msgs::msg::Twist();
+  odom_twist_ = crom::geometry_msgs::msg::Twist();
   odom_tf_stamp_ = crom::Time();
   refining_ = false;
   last_known_pose_.reset();
@@ -337,7 +337,7 @@ AMCLLocalizer::on_initialize()
   tf_.emplace(get_component().tf_broadcaster());
 
   if (!compute_odom_from_tf_) {
-    odom_in_.emplace(get_component().connect<nav_msgs::msg::Odometry>("odom"));
+    odom_in_.emplace(get_component().connect<crom::nav_msgs::msg::Odometry>("odom"));
   } else {
     odom_in_.reset();
   }
@@ -345,27 +345,28 @@ AMCLLocalizer::on_initialize()
   // Room for every particle: a pose is 56 bytes on the wire
   const std::size_t particles_capacity = 1024 + 64 * particles_.size();
   particles_pub_.emplace(
-    get_component().connect_out<geometry_msgs::msg::PoseArray>(
+    get_component().connect_out<crom::geometry_msgs::msg::PoseArray>(
       topic("particles"), crom::Options::with_capacity(particles_capacity).as_fixed()));
   estimate_pub_.emplace(
-    get_component().connect_out<geometry_msgs::msg::PoseWithCovarianceStamped>(topic("pose")));
+    get_component().connect_out<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(topic(
+      "pose")));
 
   // The map, also when it was published before this localizer existed.
   crom::Options map_options;
   map_options.transient_local = true;
-  map_in_.emplace(get_component().connect<nav_msgs::msg::OccupancyGrid>("map", map_options));
+  map_in_.emplace(get_component().connect<crom::nav_msgs::msg::OccupancyGrid>("map", map_options));
   perceptions_.emplace(get_component());
   diagnostics_.emplace(
-    get_component().connect_out<diagnostic_msgs::msg::DiagnosticArray>("diagnostics"));
+    get_component().connect_out<crom::diagnostic_msgs::msg::DiagnosticArray>("diagnostics"));
   base_map_.reset();
 
   init_pose_in_.emplace(
-    get_component().connect<geometry_msgs::msg::PoseWithCovarianceStamped>("initialpose"));
+    get_component().connect<crom::geometry_msgs::msg::PoseWithCovarianceStamped>("initialpose"));
   // An initial pose given before this localizer existed is not for it: the topic keeps its
   // last value, and a localizer made again must not go back to where the robot once was
   try {
     init_pose_in_->drain(
-      [](const geometry_msgs::msg::PoseWithCovarianceStamped &, const crom::SampleInfo &) {});
+      [](const crom::geometry_msgs::msg::PoseWithCovarianceStamped &, const crom::SampleInfo &) {});
   } catch (const std::exception &) {
     // Whatever it was, it could not even be read
   }
@@ -387,17 +388,17 @@ AMCLLocalizer::update_rt(crom::Cycle & cycle)
 }
 
 void
-AMCLLocalizer::publish_diagnostics(crom::Time now, const nav_msgs::msg::Odometry & odom)
+AMCLLocalizer::publish_diagnostics(crom::Time now, const crom::nav_msgs::msg::Odometry & odom)
 {
   if (!diagnostics_) {return;}
   // How sure it is: the spread of its estimate and, once it weighed, how well the scan fits.
-  diagnostic_msgs::msg::DiagnosticStatus status;
+  crom::diagnostic_msgs::msg::DiagnosticStatus status;
   status.name = "localizer";
   status.hardware_id = get_plugin_name();
-  status.level = diagnostic_msgs::msg::DiagnosticStatus::OK;
+  status.level = crom::diagnostic_msgs::msg::DiagnosticStatus::OK;
   status.message = quality_.has_data() ? "Localized" : "Not weighed against the map yet";
   auto value = [&status](const std::string & key, double number) {
-      diagnostic_msgs::msg::KeyValue kv;
+      crom::diagnostic_msgs::msg::KeyValue kv;
       kv.key = key;
       kv.value = std::to_string(number);
       status.values.push_back(kv);
@@ -407,7 +408,7 @@ AMCLLocalizer::publish_diagnostics(crom::Time now, const nav_msgs::msg::Odometry
     value("match_score", quality_.match_score());
     value("quality_ratio", quality_.quality_ratio());
   }
-  diagnostic_msgs::msg::DiagnosticArray array;
+  crom::diagnostic_msgs::msg::DiagnosticArray array;
   array.header.stamp = to_stamp(now);
   array.status.push_back(status);
   diagnostics_->set(array);
@@ -417,7 +418,7 @@ const Costmap2D *
 AMCLLocalizer::base_map()
 {
   if (map_in_ && map_in_->updated()) {
-    const nav_msgs::msg::OccupancyGrid * grid = map_in_->get();
+    const crom::nav_msgs::msg::OccupancyGrid * grid = map_in_->get();
     // A grid whose cells are not its size, or with no length per cell, is no map: the one
     // there was is kept.
     // One with no cells is an empty map, not one that makes no sense.
@@ -478,7 +479,7 @@ AMCLLocalizer::read_odometry()
 }
 
 void
-AMCLLocalizer::on_odometry(const nav_msgs::msg::Odometry & msg)
+AMCLLocalizer::on_odometry(const crom::nav_msgs::msg::Odometry & msg)
 {
   if (compute_odom_from_tf_) {return;}
 
@@ -504,7 +505,7 @@ AMCLLocalizer::on_odometry(const nav_msgs::msg::Odometry & msg)
 }
 
 void
-AMCLLocalizer::on_last_known_pose(const geometry_msgs::msg::PoseWithCovarianceStamped & pose)
+AMCLLocalizer::on_last_known_pose(const crom::geometry_msgs::msg::PoseWithCovarianceStamped & pose)
 {
   if (!use_last_known_pose_) {
     return;
@@ -534,7 +535,7 @@ AMCLLocalizer::read_initial_poses(crom::Time now)
   try {
     init_pose_in_->drain(
       [this, now](
-        const geometry_msgs::msg::PoseWithCovarianceStamped & msg, const crom::SampleInfo &) {
+        const crom::geometry_msgs::msg::PoseWithCovarianceStamped & msg, const crom::SampleInfo &) {
         on_initial_pose(msg, now, *tf_);
       });
   } catch (const std::exception & e) {
@@ -544,7 +545,7 @@ AMCLLocalizer::read_initial_poses(crom::Time now)
 
 bool
 AMCLLocalizer::on_initial_pose(
-  const geometry_msgs::msg::PoseWithCovarianceStamped & msg, crom::Time now,
+  const crom::geometry_msgs::msg::PoseWithCovarianceStamped & msg, crom::Time now,
   crom::TfBroadcaster & tf)
 {
   if (particles_.empty()) {
@@ -1024,7 +1025,7 @@ AMCLLocalizer::publishParticles()
 {
   const auto tf_info = get_tf_info();
 
-  geometry_msgs::msg::PoseArray array_msg;
+  crom::geometry_msgs::msg::PoseArray array_msg;
   array_msg.header.stamp = to_stamp(last_input_time_);
   array_msg.header.frame_id = tf_info.map_frame;
   array_msg.poses.reserve(particles_.size());
@@ -1108,7 +1109,7 @@ AMCLLocalizer::publishEstimatedPose(const Eigen::Isometry3d & est_pose)
   double yaw_variance = computeYawVariance(particles_, 0, N_top);
 
   const auto tf_info = get_tf_info();
-  geometry_msgs::msg::PoseWithCovarianceStamped msg;
+  crom::geometry_msgs::msg::PoseWithCovarianceStamped msg;
   msg.header.stamp = to_stamp(last_input_time_);
   msg.header.frame_id = tf_info.map_frame;
 
@@ -1131,10 +1132,10 @@ AMCLLocalizer::publishEstimatedPose(const Eigen::Isometry3d & est_pose)
   }
 }
 
-nav_msgs::msg::Odometry
+crom::nav_msgs::msg::Odometry
 AMCLLocalizer::get_pose()
 {
-  nav_msgs::msg::Odometry odom_msg;
+  crom::nav_msgs::msg::Odometry odom_msg;
 
   odom_msg.header.stamp = to_stamp(last_input_time_);
   const auto tf_info = get_tf_info();

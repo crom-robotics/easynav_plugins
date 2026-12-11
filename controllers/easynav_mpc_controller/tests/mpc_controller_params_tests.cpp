@@ -254,10 +254,11 @@ TEST_F(MpcParamsTest, TopicsAreUnderTheNodeSoRobotsDoNotShareThem)
 
   // Who looks at another robot's, or at the old global topic, does not look at these
   crom::Component other("viewer", "/", Parameters().arguments());
-  auto elsewhere = other.connect<nav_msgs::msg::Path>("/robot2/controller_node/mpc/predicted");
-  auto global = other.connect<nav_msgs::msg::Path>("/mpc/path");
+  auto elsewhere =
+    other.connect<crom::nav_msgs::msg::Path>("/robot2/controller_node/mpc/predicted");
+  auto global = other.connect<crom::nav_msgs::msg::Path>("/mpc/path");
   EXPECT_EQ(mpc.predicted().readers(), 0u);
-  auto here = other.connect<nav_msgs::msg::Path>("/robot1/controller_node/mpc/predicted");
+  auto here = other.connect<crom::nav_msgs::msg::Path>("/robot1/controller_node/mpc/predicted");
   EXPECT_EQ(mpc.predicted().readers(), 1u);
   EXPECT_EQ(elsewhere.writers(), 0u);
   EXPECT_EQ(global.writers(), 0u);

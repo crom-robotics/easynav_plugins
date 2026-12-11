@@ -26,7 +26,7 @@
 #include <string>
 #include <vector>
 
-#include "nav_msgs/msg/odometry.hpp"
+#include "crom/nav_msgs/msg/odometry.hpp"
 
 #include "easynav_common/InternalTopics.hpp"
 #include "easynav_common/TFInfo.hpp"
@@ -248,19 +248,20 @@ MPCController::on_initialize()
   reference_pub_.reset();
   obstacles_pub_.reset();
   // What EasyNav makes, fed only from this machine (see internal_input()).
-  plan_.emplace(component.connect<nav_msgs::msg::Path>("plan", easynav::internal_input()));
+  plan_.emplace(component.connect<crom::nav_msgs::msg::Path>("plan", easynav::internal_input()));
   robot_pose_.emplace(
-    component.connect<nav_msgs::msg::Odometry>("odometry/filtered", easynav::internal_input()));
+    component.connect<crom::nav_msgs::msg::Odometry>("odometry/filtered",
+      easynav::internal_input()));
   perceptions_.emplace(component);
   navigation_state_.emplace(
-    component.connect<easynav_interfaces::msg::NavigationState>(
+    component.connect<crom::easynav_interfaces::msg::NavigationState>(
       "navigation_state", easynav::internal_input()));
   predicted_pub_.emplace(
-    component.connect_out<nav_msgs::msg::Path>(topic("predicted"), path_capacity));
+    component.connect_out<crom::nav_msgs::msg::Path>(topic("predicted"), path_capacity));
   reference_pub_.emplace(
-    component.connect_out<nav_msgs::msg::Path>(topic("reference"), path_capacity));
+    component.connect_out<crom::nav_msgs::msg::Path>(topic("reference"), path_capacity));
   obstacles_pub_.emplace(
-    component.connect_out<sensor_msgs::msg::PointCloud2>(
+    component.connect_out<crom::sensor_msgs::msg::PointCloud2>(
       topic("obstacles"),
       crom::Options::with_capacity(static_cast<std::size_t>(obstacles_capacity)).as_fixed()));
 }
@@ -402,7 +403,7 @@ MPCController::publish_command(const Eigen::VectorXd & v, crom::Time now)
 {
   cmd_vel_.header.frame_id = tf_info_.robot_frame;
   cmd_vel_.header.stamp = to_stamp(now);
-  cmd_vel_.twist = geometry_msgs::msg::Twist();
+  cmd_vel_.twist = crom::geometry_msgs::msg::Twist();
   cmd_vel_.twist.linear.x = v(0);
   if (layout_.vy >= 0) {cmd_vel_.twist.linear.y = v(layout_.vy);}
   if (layout_.vz >= 0) {cmd_vel_.twist.linear.z = v(layout_.vz);}
@@ -437,12 +438,12 @@ MPCController::publish_paths(
   const std::string & frame, crom::Time now)
 {
   auto to_path = [&](const std::vector<Eigen::VectorXd> & poses) {
-      nav_msgs::msg::Path path;
+      crom::nav_msgs::msg::Path path;
       path.header.frame_id = frame;
       path.header.stamp = to_stamp(now);
       path.poses.reserve(poses.size());
       for (const auto & p : poses) {
-        geometry_msgs::msg::PoseStamped ps;
+        crom::geometry_msgs::msg::PoseStamped ps;
         ps.header = path.header;
         ps.pose.position.x = p(0);
         ps.pose.position.y = p(1);
@@ -453,7 +454,7 @@ MPCController::publish_paths(
       }
       return path;
     };
-  auto publish = [&](crom::Out<nav_msgs::msg::Path> & out, const char * name,
+  auto publish = [&](crom::Out<crom::nav_msgs::msg::Path> & out, const char * name,
     const std::vector<Eigen::VectorXd> & poses) {
       if (out.readers() == 0) {
         return;
@@ -491,15 +492,15 @@ MPCController::update_rt(crom::Cycle & cycle)
   }
 
   // No mission, no motion. Before anybody says, the path alone decides.
-  const easynav_interfaces::msg::NavigationState * navigation = navigation_state_->get();
+  const crom::easynav_interfaces::msg::NavigationState * navigation = navigation_state_->get();
   if (navigation != nullptr &&
-    navigation->state == easynav_interfaces::msg::NavigationState::IDLE)
+    navigation->state == crom::easynav_interfaces::msg::NavigationState::IDLE)
   {
     stop(now);
     return;
   }
-  const nav_msgs::msg::Path * plan = plan_->get();
-  const nav_msgs::msg::Odometry * robot_pose = robot_pose_->get();
+  const crom::nav_msgs::msg::Path * plan = plan_->get();
+  const crom::nav_msgs::msg::Odometry * robot_pose = robot_pose_->get();
   if (plan == nullptr || robot_pose == nullptr) {
     return;
   }

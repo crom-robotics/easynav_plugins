@@ -26,10 +26,10 @@
 #include <string>
 
 #include "crom/crom.hpp"
-#include "easynav_interfaces/msg/navigation_state.hpp"
-#include "geometry_msgs/msg/twist_stamped.hpp"
-#include "nav_msgs/msg/odometry.hpp"
-#include "nav_msgs/msg/path.hpp"
+#include "crom/easynav_interfaces/msg/navigation_state.hpp"
+#include "crom/geometry_msgs/msg/twist_stamped.hpp"
+#include "crom/nav_msgs/msg/odometry.hpp"
+#include "crom/nav_msgs/msg/path.hpp"
 
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/testing/Domain.hpp"
@@ -50,9 +50,12 @@ public:
   const easynav::RobotLimits & limits() const {return limits_;}
   double path_smoothing() const {return reference_.path_smoothing;}
   std::size_t obstacles() const {return obstacles_.size();}
-  const crom::Out<nav_msgs::msg::Path> & predicted() const {return *predicted_pub_;}
-  const crom::Out<nav_msgs::msg::Path> & reference() const {return *reference_pub_;}
-  const crom::Out<sensor_msgs::msg::PointCloud2> & obstacles_out() const {return *obstacles_pub_;}
+  const crom::Out<crom::nav_msgs::msg::Path> & predicted() const {return *predicted_pub_;}
+  const crom::Out<crom::nav_msgs::msg::Path> & reference() const {return *reference_pub_;}
+  const crom::Out<crom::sensor_msgs::msg::PointCloud2> & obstacles_out() const
+  {
+    return *obstacles_pub_;
+  }
 
   /// One update, in a real-time cycle of its component.
   void update()
@@ -68,15 +71,15 @@ public:
   /// Whether the last update() gave a command.
   bool gave() const {return given_.has_value();}
   /// The last command it gave, in this update() or an earlier one.
-  const geometry_msgs::msg::TwistStamped & last_command() const {return last_given_.value();}
+  const crom::geometry_msgs::msg::TwistStamped & last_command() const {return last_given_.value();}
 
   /// The time of the cycle of the last update().
   crom::Time stamp() const {return stamp_;}
 
 private:
   crom::Time stamp_;
-  std::optional<geometry_msgs::msg::TwistStamped> given_;
-  std::optional<geometry_msgs::msg::TwistStamped> last_given_;
+  std::optional<crom::geometry_msgs::msg::TwistStamped> given_;
+  std::optional<crom::geometry_msgs::msg::TwistStamped> last_given_;
 };
 
 /// The owner of the robot limits: what the controller node is for its plugins.
@@ -100,14 +103,15 @@ class Plan
 public:
   Plan()
   : writer_("planner_node", "/", easynav::testing::Parameters().arguments()),
-    out_(writer_.connect_out<nav_msgs::msg::Path>("/plan", crom::Options::with_capacity(1 << 20)))
+    out_(writer_.connect_out<crom::nav_msgs::msg::Path>("/plan",
+      crom::Options::with_capacity(1 << 20)))
   {}
 
-  void set(const nav_msgs::msg::Path & path) {out_.set(path);}
+  void set(const crom::nav_msgs::msg::Path & path) {out_.set(path);}
 
 private:
   crom::Component writer_;
-  crom::Out<nav_msgs::msg::Path> out_;
+  crom::Out<crom::nav_msgs::msg::Path> out_;
 };
 
 /// What a localizer gives: the robot's pose on "/odometry/filtered", by a component of the test.
@@ -116,21 +120,21 @@ class Pose
 public:
   Pose()
   : writer_("localizer_node", "/", easynav::testing::Parameters().arguments()),
-    out_(writer_.connect_out<nav_msgs::msg::Odometry>("/odometry/filtered"))
+    out_(writer_.connect_out<crom::nav_msgs::msg::Odometry>("/odometry/filtered"))
   {}
 
-  void set(const nav_msgs::msg::Odometry & pose) {out_.set(pose);}
+  void set(const crom::nav_msgs::msg::Odometry & pose) {out_.set(pose);}
 
 private:
   crom::Component writer_;
-  crom::Out<nav_msgs::msg::Odometry> out_;
+  crom::Out<crom::nav_msgs::msg::Odometry> out_;
 };
 
 /// What a goal manager tells: "/navigation_state", by a component of the test.
 class Navigation
 {
 public:
-  using State = easynav_interfaces::msg::NavigationState;
+  using State = crom::easynav_interfaces::msg::NavigationState;
 
   Navigation()
   : writer_("system_node", "/", easynav::testing::Parameters().arguments()),
@@ -154,13 +158,13 @@ private:
 };
 
 /// A path along x from the origin, a pose every 0.1 m.
-inline nav_msgs::msg::Path straight_path(double length)
+inline crom::nav_msgs::msg::Path straight_path(double length)
 {
-  nav_msgs::msg::Path path;
+  crom::nav_msgs::msg::Path path;
   path.header.frame_id = easynav::get_tf_info().map_frame;
   const int n = static_cast<int>(std::lround(length / 0.1));
   for (int i = 0; i <= n; ++i) {
-    geometry_msgs::msg::PoseStamped pose;
+    crom::geometry_msgs::msg::PoseStamped pose;
     pose.header.frame_id = path.header.frame_id;
     pose.pose.position.x = 0.1 * i;
     pose.pose.orientation.w = 1.0;
@@ -169,9 +173,9 @@ inline nav_msgs::msg::Path straight_path(double length)
   return path;
 }
 
-inline nav_msgs::msg::Odometry robot_at(double x, double y, double yaw)
+inline crom::nav_msgs::msg::Odometry robot_at(double x, double y, double yaw)
 {
-  nav_msgs::msg::Odometry odom;
+  crom::nav_msgs::msg::Odometry odom;
   odom.header.frame_id = easynav::get_tf_info().map_frame;
   odom.pose.pose.position.x = x;
   odom.pose.pose.position.y = y;
@@ -180,7 +184,7 @@ inline nav_msgs::msg::Odometry robot_at(double x, double y, double yaw)
   return odom;
 }
 
-inline geometry_msgs::msg::Twist command(const TestMpc & mpc)
+inline crom::geometry_msgs::msg::Twist command(const TestMpc & mpc)
 {
   return mpc.last_command().twist;
 }

@@ -45,12 +45,12 @@
 #include "easynav_costmap_maps_manager/map_io.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
 
-#include "nav_msgs/msg/occupancy_grid.hpp"
-#include "std_srvs/srv/trigger.hpp"
+#include "crom/nav_msgs/msg/occupancy_grid.hpp"
+#include "crom/std_srvs/srv/trigger.hpp"
 
 using easynav::testing::Parameters;
-using nav_msgs::msg::OccupancyGrid;
-using std_srvs::srv::Trigger;
+using crom::nav_msgs::msg::OccupancyGrid;
+using crom::std_srvs::srv::Trigger;
 using namespace std::chrono_literals;
 
 namespace
@@ -243,8 +243,8 @@ protected:
   // What the localizer and the planner read.
   crom::Component viewer_ {"viewer_node", "/", Parameters().arguments()};
   crom::In<OccupancyGrid> map_in_ {viewer_.connect<OccupancyGrid>("/map", latched())};
-  crom::In<easynav_interfaces::msg::Costmap> costmap_in_ {
-    viewer_.connect<easynav_interfaces::msg::Costmap>(
+  crom::In<crom::easynav_interfaces::msg::Costmap> costmap_in_ {
+    viewer_.connect<crom::easynav_interfaces::msg::Costmap>(
       "/global_costmap/costmap_raw", crom::Options::with_capacity(kCapacity))};
 };
 

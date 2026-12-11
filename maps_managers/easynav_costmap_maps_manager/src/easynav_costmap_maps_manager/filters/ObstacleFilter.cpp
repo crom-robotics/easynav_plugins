@@ -23,7 +23,7 @@
 
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_common/TFInfo.hpp"
-#include "nav_msgs/msg/odometry.hpp"
+#include "crom/nav_msgs/msg/odometry.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
 
 #include "easynav_costmap_common/cost_values.hpp"
@@ -43,7 +43,7 @@ ObstacleFilter::on_initialize()
 {
   min_height_ = parameter("min_height", min_height_);
   update_distance_ = parameter("update_distance", update_distance_);
-  robot_pose_.emplace(get_component().connect<nav_msgs::msg::Odometry>("odometry/filtered"));
+  robot_pose_.emplace(get_component().connect<crom::nav_msgs::msg::Odometry>("odometry/filtered"));
   perceptions_.emplace(get_component());
 
   for (const auto & [name, value] : {std::pair{"min_height", min_height_},
@@ -88,7 +88,7 @@ ObstacleFilter::update(
 
   auto view = PointPerceptionsOpsView(perceptions);
   bool cropped = false;
-  const nav_msgs::msg::Odometry * robot_pose = robot_pose_->get();
+  const crom::nav_msgs::msg::Odometry * robot_pose = robot_pose_->get();
   if (update_distance_ > 0.0 && robot_pose != nullptr) {
     const auto robot = robot_pose->pose.pose.position;
     // A robot that is nowhere has no square around it

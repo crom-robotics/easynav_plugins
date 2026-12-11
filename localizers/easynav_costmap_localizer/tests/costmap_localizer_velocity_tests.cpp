@@ -97,7 +97,7 @@ TEST_F(AMCLLocalizerVelocityTest, TheOdometryIsReadInTheRealTimeUpdate)
   ASSERT_TRUE(localizer->odom_in_);
   EXPECT_EQ(localizer->odom_in_->topic(), "/odom");
   auto robot = other("robot");
-  auto pub = robot.connect_out<nav_msgs::msg::Odometry>("odom");
+  auto pub = robot.connect_out<crom::nav_msgs::msg::Odometry>("odom");
 
   auto odom = odometry_at(1.0, 2.0, 0.5, crom::Time() + 42s);
   odom.twist.twist.linear.x = 0.3;
@@ -120,7 +120,7 @@ TEST_F(AMCLLocalizerVelocityTest, OfSeveralOdometryMessagesTheLatestCounts)
 {
   auto localizer = make(localizer_testing::exact("test"));
   auto robot = other("robot");
-  auto pub = robot.connect_out<nav_msgs::msg::Odometry>("odom");
+  auto pub = robot.connect_out<crom::nav_msgs::msg::Odometry>("odom");
 
   pub.set(odometry_at(0.0, 0.0, 0.0, crom::Time() + 1s));
   update_rt();

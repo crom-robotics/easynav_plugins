@@ -31,12 +31,12 @@
 
 #include "crom/crom.hpp"
 
-#include "geometry_msgs/msg/pose_array.hpp"
-#include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
-#include "geometry_msgs/msg/twist.hpp"
-#include "diagnostic_msgs/msg/diagnostic_array.hpp"
-#include "nav_msgs/msg/occupancy_grid.hpp"
-#include "nav_msgs/msg/odometry.hpp"
+#include "crom/geometry_msgs/msg/pose_array.hpp"
+#include "crom/geometry_msgs/msg/pose_with_covariance_stamped.hpp"
+#include "crom/geometry_msgs/msg/twist.hpp"
+#include "crom/diagnostic_msgs/msg/diagnostic_array.hpp"
+#include "crom/nav_msgs/msg/occupancy_grid.hpp"
+#include "crom/nav_msgs/msg/odometry.hpp"
 
 #include "easynav_core/LocalizerMethodBase.hpp"
 #include "easynav_sensors/PointPerceptionsReader.hpp"
@@ -71,7 +71,7 @@ Eigen::Isometry3d compose_map_to_odom(
   const Eigen::Isometry3d & map2robot, const Eigen::Isometry3d & odom2robot);
 
 /// \brief Velocity (frame of \p from) that moves \p from to \p to in \p dt seconds.
-geometry_msgs::msg::Twist twist_between(
+crom::geometry_msgs::msg::Twist twist_between(
   const Eigen::Isometry3d & from, const Eigen::Isometry3d & to, double dt);
 
 /// \brief A localization method implementing a simplified AMCL (Adaptive Monte Carlo Localization)
@@ -125,9 +125,9 @@ public:
   /**
    * @brief Gets the current estimated pose as an Odometry message.
    *
-   * @return A nav_msgs::msg::Odometry message containing the estimated pose.
+   * @return A crom::nav_msgs::msg::Odometry message containing the estimated pose.
    */
-  nav_msgs::msg::Odometry get_pose();
+  crom::nav_msgs::msg::Odometry get_pose();
 
 protected:
   /**
@@ -179,7 +179,7 @@ protected:
   void read_odometry();
 
   /// @brief Takes an odometry message. One that makes no sense is refused, with a warning.
-  void on_odometry(const nav_msgs::msg::Odometry & msg);
+  void on_odometry(const crom::nav_msgs::msg::Odometry & msg);
 
   /// @brief Attends every initial pose that arrived, in order. The other update only.
   void read_initial_poses(crom::Time now);
@@ -194,12 +194,13 @@ protected:
    * @return Whether it was taken.
    */
   bool on_initial_pose(
-    const geometry_msgs::msg::PoseWithCovarianceStamped & msg, crom::Time now,
+    const crom::geometry_msgs::msg::PoseWithCovarianceStamped & msg, crom::Time now,
     crom::TfBroadcaster & tf);
 
   /// @brief Keeps the last known pose after a reconfiguration ("initial_pose.use_last_known"):
   /// the update that follows starts from it.
-  void on_last_known_pose(const geometry_msgs::msg::PoseWithCovarianceStamped & pose) override;
+  void on_last_known_pose(
+    const crom::geometry_msgs::msg::PoseWithCovarianceStamped & pose) override;
 
   /// @brief Starts from the last known pose, if one is waiting.
   void apply_last_known_pose(crom::Time now, crom::TfBroadcaster & tf);
@@ -225,22 +226,22 @@ protected:
   std::optional<crom::TfBroadcaster> tf_;
 
   /// The particle cloud, for visualization. Used under particles_mutex_.
-  std::optional<crom::Out<geometry_msgs::msg::PoseArray>> particles_pub_;
+  std::optional<crom::Out<crom::geometry_msgs::msg::PoseArray>> particles_pub_;
 
   /// The estimated robot pose with covariance. Used under particles_mutex_.
-  std::optional<crom::Out<geometry_msgs::msg::PoseWithCovarianceStamped>> estimate_pub_;
+  std::optional<crom::Out<crom::geometry_msgs::msg::PoseWithCovarianceStamped>> estimate_pub_;
 
   /// Odometry messages: read in the real-time update.
-  std::optional<crom::In<nav_msgs::msg::Odometry>> odom_in_;
+  std::optional<crom::In<crom::nav_msgs::msg::Odometry>> odom_in_;
 
   /// Initial poses: read in the update that is not real-time.
-  std::optional<crom::In<geometry_msgs::msg::PoseWithCovarianceStamped>> init_pose_in_;
+  std::optional<crom::In<crom::geometry_msgs::msg::PoseWithCovarianceStamped>> init_pose_in_;
 
   /// The map the particles are weighed against: "map", latched.
-  std::optional<crom::In<nav_msgs::msg::OccupancyGrid>> map_in_;
+  std::optional<crom::In<crom::nav_msgs::msg::OccupancyGrid>> map_in_;
   /// How sure it is, for whoever looks: "diagnostics", from the update that is not real-time.
-  std::optional<crom::Out<diagnostic_msgs::msg::DiagnosticArray>> diagnostics_;
-  void publish_diagnostics(crom::Time now, const nav_msgs::msg::Odometry & odom);
+  std::optional<crom::Out<crom::diagnostic_msgs::msg::DiagnosticArray>> diagnostics_;
+  void publish_diagnostics(crom::Time now, const crom::nav_msgs::msg::Odometry & odom);
   /// What the sensors see, each in its frame: "perceptions/points".
   std::optional<PointPerceptionsReader> perceptions_;
   /// The last map from "map" that made sense, as a costmap; none yet at first.
@@ -254,7 +255,7 @@ protected:
   bool use_last_known_pose_ {true};
 
   /// The last known pose, until an update starts from it.
-  std::optional<geometry_msgs::msg::PoseWithCovarianceStamped> last_known_pose_;
+  std::optional<crom::geometry_msgs::msg::PoseWithCovarianceStamped> last_known_pose_;
 
   /// List of particles representing the belief distribution.
   std::vector<Particle> particles_;
@@ -311,7 +312,7 @@ protected:
   bool initialized_odom_ = false;
 
   /// Robot velocity from the odometry (robot frame), reported in robot_pose.
-  geometry_msgs::msg::Twist odom_twist_;
+  crom::geometry_msgs::msg::Twist odom_twist_;
 
   /// Stamp of odom_ when taken from TF.
   crom::Time odom_tf_stamp_;

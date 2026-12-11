@@ -226,10 +226,10 @@ LoadParameters loadMapYaml(const std::string & yaml_filename)
 
 void loadMapFromFile(
   const LoadParameters & load_parameters,
-  nav_msgs::msg::OccupancyGrid & map)
+  crom::nav_msgs::msg::OccupancyGrid & map)
 {
   Magick::InitializeMagick(nullptr);
-  nav_msgs::msg::OccupancyGrid msg;
+  crom::nav_msgs::msg::OccupancyGrid msg;
 
   MAP_IO_INFO("Loading image_file: " <<
       load_parameters.image_file_name);
@@ -363,7 +363,7 @@ void loadMapFromFile(
 
 LOAD_MAP_STATUS loadMapFromYaml(
   const std::string & yaml_file,
-  nav_msgs::msg::OccupancyGrid & map)
+  crom::nav_msgs::msg::OccupancyGrid & map)
 {
   if (yaml_file.empty()) {
     MAP_IO_ERROR("YAML file name is empty, can't load!");
@@ -503,7 +503,7 @@ void checkSaveParameters(SaveParameters & save_parameters)
  * @throw std::exception in case of problem
  */
 void tryWriteMapToFile(
-  const nav_msgs::msg::OccupancyGrid & map,
+  const crom::nav_msgs::msg::OccupancyGrid & map,
   const SaveParameters & save_parameters)
 {
   MAP_IO_INFO("Received a " << map.info.width << " X " << map.info.height << " map @ " <<
@@ -588,7 +588,7 @@ void tryWriteMapToFile(
   {
     std::ofstream yaml(mapmetadatafile);
 
-    geometry_msgs::msg::Quaternion orientation = map.info.origin.orientation;
+    crom::geometry_msgs::msg::Quaternion orientation = map.info.origin.orientation;
     const double yaw = get_yaw(orientation);
 
     const int file_name_index = mapdatafile.find_last_of("/\\");
@@ -628,7 +628,7 @@ void tryWriteMapToFile(
 }
 
 bool saveMapToFile(
-  const nav_msgs::msg::OccupancyGrid & map,
+  const crom::nav_msgs::msg::OccupancyGrid & map,
   const SaveParameters & save_parameters)
 {
   // Local copy of SaveParameters that might be modified by checkSaveParameters()

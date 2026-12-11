@@ -76,7 +76,7 @@ Downsampling resolution and frame fusion use the costmap's own resolution and `m
 
 | Key | Type | Access | Description |
 |---|---|---|---|
-| `points` | `sensor_msgs::msg::PointCloud2` | **Read** | Input point clouds to detect obstacles. |
+| `points` | `crom::sensor_msgs::msg::PointCloud2` | **Read** | Input point clouds to detect obstacles. |
 | `map` | `Costmap2D` | **Write** | Marks cells as `LETHAL_OBSTACLE` (254). |
 | `map.obstacle_bounds` | `ObstacleBounds` | **Write** | Bounding box of updated obstacles for incremental inflation. |
 

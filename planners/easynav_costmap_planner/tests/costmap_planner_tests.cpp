@@ -27,10 +27,10 @@
 
 #include "gtest/gtest.h"
 
-#include "easynav_interfaces/msg/costmap.hpp"
-#include "nav_msgs/msg/goals.hpp"
-#include "nav_msgs/msg/odometry.hpp"
-#include "nav_msgs/msg/path.hpp"
+#include "crom/easynav_interfaces/msg/costmap.hpp"
+#include "crom/nav_msgs/msg/goals.hpp"
+#include "crom/nav_msgs/msg/odometry.hpp"
+#include "crom/nav_msgs/msg/path.hpp"
 
 #include "easynav_common/Time.hpp"
 #include "easynav_common/testing/Domain.hpp"
@@ -56,7 +56,7 @@ public:
     }
   }
 
-  std::optional<nav_msgs::msg::Path> given;  // The last path it gave.
+  std::optional<crom::nav_msgs::msg::Path> given;  // The last path it gave.
 };
 
 class CostmapPlannerTest : public ::testing::Test
@@ -73,7 +73,7 @@ protected:
     map_ = easynav::Costmap2D(kCells, kCells, kResolution, 0.0, 0.0, easynav::FREE_SPACE);
     send_map();
 
-    nav_msgs::msg::Odometry robot;
+    crom::nav_msgs::msg::Odometry robot;
     robot.header.frame_id = "map";
     robot.pose.pose.position.x = 0.55;
     robot.pose.pose.position.y = 0.55;
@@ -85,7 +85,7 @@ protected:
   // Returns the instant it is stamped with.
   crom::Time send_map(const std::string & frame = "map")
   {
-    easynav_interfaces::msg::Costmap msg;
+    crom::easynav_interfaces::msg::Costmap msg;
     map_.toCostmapMsg(msg);
     msg.header.frame_id = frame;
     const crom::Time stamp = node_->now();
@@ -95,7 +95,7 @@ protected:
   }
 
   // What the localizer does: the robot's pose on "/odometry/filtered".
-  void send_pose(const nav_msgs::msg::Odometry & pose)
+  void send_pose(const crom::nav_msgs::msg::Odometry & pose)
   {
     pose_out_.set(pose);
     pose_sent_ = pose;
@@ -113,10 +113,10 @@ protected:
 
   void set_goal(double x, double y)
   {
-    nav_msgs::msg::Goals goals;
+    crom::nav_msgs::msg::Goals goals;
     goals.header.frame_id = "map";
     goals.header.stamp = easynav::to_stamp(node_->now());
-    geometry_msgs::msg::PoseStamped goal;
+    crom::geometry_msgs::msg::PoseStamped goal;
     goal.header = goals.header;
     goal.pose.position.x = x;
     goal.pose.position.y = y;
@@ -126,7 +126,7 @@ protected:
   }
 
   // What the goal manager does: the goals on "/goals".
-  void send_goals(const nav_msgs::msg::Goals & goals)
+  void send_goals(const crom::nav_msgs::msg::Goals & goals)
   {
     goals_out_.set(goals);
     goals_sent_ = goals;
@@ -170,7 +170,7 @@ protected:
   }
 
   // Every point along the path's segments, not just its poses, is out of collision.
-  void expect_path_clear(const nav_msgs::msg::Path & p) const
+  void expect_path_clear(const crom::nav_msgs::msg::Path & p) const
   {
     for (std::size_t i = 1; i < p.poses.size(); ++i) {
       const auto & a = p.poses[i - 1].pose.position;
@@ -218,30 +218,30 @@ protected:
     send_map();
   }
 
-  unsigned char cost_at(const geometry_msgs::msg::Pose & pose) const
+  unsigned char cost_at(const crom::geometry_msgs::msg::Pose & pose) const
   {
     unsigned int cx, cy;
     EXPECT_TRUE(map_.worldToMap(pose.position.x, pose.position.y, cx, cy));
     return map_.getCost(cx, cy);
   }
 
-  nav_msgs::msg::Path path() const
+  crom::nav_msgs::msg::Path path() const
   {
     EXPECT_TRUE(planner_->given.has_value());
-    return planner_->given.value_or(nav_msgs::msg::Path());
+    return planner_->given.value_or(crom::nav_msgs::msg::Path());
   }
 
   easynav::testing::Domain domain_;
   crom::Component goal_manager_ {"system_node", "/", easynav::testing::Parameters().arguments()};
-  crom::Out<nav_msgs::msg::Goals> goals_out_ {goal_manager_.connect_out<nav_msgs::msg::Goals>(
-      "/goals")};
-  nav_msgs::msg::Goals goals_sent_;
+  crom::Out<crom::nav_msgs::msg::Goals> goals_out_ {
+    goal_manager_.connect_out<crom::nav_msgs::msg::Goals>("/goals")};
+  crom::nav_msgs::msg::Goals goals_sent_;
   crom::Component localizer_ {"localizer_node", "/", easynav::testing::Parameters().arguments()};
-  crom::Out<nav_msgs::msg::Odometry> pose_out_ {localizer_.connect_out<nav_msgs::msg::Odometry>(
-      "/odometry/filtered")};
-  nav_msgs::msg::Odometry pose_sent_;
-  crom::Out<easynav_interfaces::msg::Costmap> costmap_out_ {
-    goal_manager_.connect_out<easynav_interfaces::msg::Costmap>(
+  crom::Out<crom::nav_msgs::msg::Odometry> pose_out_ {
+    localizer_.connect_out<crom::nav_msgs::msg::Odometry>("/odometry/filtered")};
+  crom::nav_msgs::msg::Odometry pose_sent_;
+  crom::Out<crom::easynav_interfaces::msg::Costmap> costmap_out_ {
+    goal_manager_.connect_out<crom::easynav_interfaces::msg::Costmap>(
       "/global_costmap/costmap_raw", crom::Options::with_capacity(1024 * 1024))};
   std::unique_ptr<crom::Component> node_;
   std::shared_ptr<TestableCostmapPlanner> planner_;
@@ -314,10 +314,10 @@ TEST_F(CostmapPlannerTest, LowInflationCostDoesNotOutweighASingleCellDetour)
 {
   set_cell(2.05, 0.55, 1);
 
-  geometry_msgs::msg::Pose start;
+  crom::geometry_msgs::msg::Pose start;
   start.position.x = 0.55;
   start.position.y = 0.55;
-  geometry_msgs::msg::Pose goal;
+  crom::geometry_msgs::msg::Pose goal;
   goal.position.x = 3.45;
   goal.position.y = 0.55;
   goal.orientation.w = 1.0;
@@ -328,7 +328,7 @@ TEST_F(CostmapPlannerTest, LowInflationCostDoesNotOutweighASingleCellDetour)
   unsigned int low_cost_x, low_cost_y;
   ASSERT_TRUE(map_.worldToMap(2.05, 0.55, low_cost_x, low_cost_y));
   const bool traverses_low_cost_cell = std::any_of(
-    poses.begin(), poses.end(), [&](const geometry_msgs::msg::Pose & pose) {
+    poses.begin(), poses.end(), [&](const crom::geometry_msgs::msg::Pose & pose) {
       unsigned int x, y;
       const bool in_map = map_.worldToMap(pose.position.x, pose.position.y, x, y);
       return in_map && x == low_cost_x && y == low_cost_y;
@@ -490,7 +490,7 @@ TEST_F(CostmapPlannerTest, NoGoalClearsThePath)
   planner_->update();
   ASSERT_FALSE(path().poses.empty());
 
-  send_goals(nav_msgs::msg::Goals());
+  send_goals(crom::nav_msgs::msg::Goals());
   planner_->update();
   EXPECT_TRUE(path().poses.empty());
 
@@ -659,7 +659,7 @@ TEST_F(CostmapPlannerTest, WithoutAMapThatMakesSenseNothingIsPlannedNorFollowed)
   EXPECT_FALSE(path().poses.empty());
 
   // A costmap whose cells are not its size: no map either.
-  easynav_interfaces::msg::Costmap broken;
+  crom::easynav_interfaces::msg::Costmap broken;
   map_.toCostmapMsg(broken);
   broken.header.frame_id = "map";
   broken.data.pop_back();

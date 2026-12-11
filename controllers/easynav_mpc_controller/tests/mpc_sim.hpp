@@ -32,11 +32,11 @@
 
 #include "Eigen/Core"
 #include "crom/crom.hpp"
-#include "geometry_msgs/msg/twist_stamped.hpp"
+#include "crom/geometry_msgs/msg/twist_stamped.hpp"
 #include "easynav_sensors/testing/Sensors.hpp"
-#include "easynav_interfaces/msg/navigation_state.hpp"
-#include "nav_msgs/msg/odometry.hpp"
-#include "nav_msgs/msg/path.hpp"
+#include "crom/easynav_interfaces/msg/navigation_state.hpp"
+#include "crom/nav_msgs/msg/odometry.hpp"
+#include "crom/nav_msgs/msg/path.hpp"
 
 #include "easynav_common/RobotGeometry.hpp"
 #include "easynav_common/TFInfo.hpp"
@@ -82,14 +82,16 @@ struct Result
   double max_linear_jump {0.0};        ///< Largest change of the linear command per cycle.
 };
 
-inline nav_msgs::msg::Path polyline(const std::vector<Eigen::Vector3d> & pts, double res = 0.05)
+inline crom::nav_msgs::msg::Path polyline(
+  const std::vector<Eigen::Vector3d> & pts,
+  double res = 0.05)
 {
-  nav_msgs::msg::Path path;
+  crom::nav_msgs::msg::Path path;
   path.header.frame_id = easynav::get_tf_info().map_frame;
   for (std::size_t i = 1; i < pts.size(); ++i) {
     const int n = std::max(1, static_cast<int>((pts[i] - pts[i - 1]).norm() / res));
     for (int k = (i == 1 ? 0 : 1); k <= n; ++k) {
-      geometry_msgs::msg::PoseStamped p;
+      crom::geometry_msgs::msg::PoseStamped p;
       p.header.frame_id = path.header.frame_id;
       const Eigen::Vector3d q = pts[i - 1] + (pts[i] - pts[i - 1]) * k / n;
       p.pose.position.x = q.x();
@@ -138,20 +140,20 @@ inline Result run(const Scenario & sc)
   }
   // What a planner gives, on "/plan".
   crom::Component planner("planner_node", "/", easynav::testing::Parameters().arguments());
-  auto plan = planner.connect_out<nav_msgs::msg::Path>(
+  auto plan = planner.connect_out<crom::nav_msgs::msg::Path>(
     "/plan", crom::Options::with_capacity(1 << 20));
   plan.set(polyline(path_pts));
   // What a localizer gives, on "/odometry/filtered".
   crom::Component localizer("localizer_node", "/", easynav::testing::Parameters().arguments());
-  auto robot_pose = localizer.connect_out<nav_msgs::msg::Odometry>("/odometry/filtered");
+  auto robot_pose = localizer.connect_out<crom::nav_msgs::msg::Odometry>("/odometry/filtered");
   // What the sensors see.
   easynav::testing::Sensors sensors_;
   // What a goal manager tells: a mission, with the tolerances of the scenario.
   crom::Component system("system_node", "/", easynav::testing::Parameters().arguments());
-  auto navigation = system.connect_out<easynav_interfaces::msg::NavigationState>(
+  auto navigation = system.connect_out<crom::easynav_interfaces::msg::NavigationState>(
     "/navigation_state");
-  easynav_interfaces::msg::NavigationState mission;
-  mission.state = easynav_interfaces::msg::NavigationState::ACTIVE;
+  crom::easynav_interfaces::msg::NavigationState mission;
+  mission.state = crom::easynav_interfaces::msg::NavigationState::ACTIVE;
   mission.position_tolerance = sc.goal_tolerance;
   mission.height_tolerance = 100.0;
   mission.angle_tolerance = 2.0 * M_PI;
@@ -162,8 +164,8 @@ inline Result run(const Scenario & sc)
   if (!aerial) {pos.z() = 0.0;}
   double yaw = sc.yaw;
   Eigen::Vector4d vel = Eigen::Vector4d::Zero();  // vx, vy, vz, wz (body)
-  geometry_msgs::msg::Twist last_cmd;
-  geometry_msgs::msg::Twist held;
+  crom::geometry_msgs::msg::Twist last_cmd;
+  crom::geometry_msgs::msg::Twist held;
 
   const double dt = 1.0 / 30.0;
   Result r;
@@ -176,7 +178,7 @@ inline Result run(const Scenario & sc)
         cycle.stop();
         return;
       }
-      nav_msgs::msg::Odometry odom;
+      crom::nav_msgs::msg::Odometry odom;
       odom.header.frame_id = tf_info.map_frame;
       odom.pose.pose.position.x = pos.x();
       odom.pose.pose.position.y = pos.y();

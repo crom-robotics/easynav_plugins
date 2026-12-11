@@ -29,7 +29,7 @@
 
 #include "gtest/gtest.h"
 
-#include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
+#include "crom/geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 
 #include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_common/TFInfo.hpp"
@@ -91,7 +91,7 @@ TEST_F(CostmapAMCLReseedTest, PredictAndReseedOnTwoThreadsKeepEveryParticleOnThe
   sensors_.tell("scan", perception);
 
   auto robot = other("robot");
-  auto odom_pub = robot.connect_out<nav_msgs::msg::Odometry>("odom");
+  auto odom_pub = robot.connect_out<crom::nav_msgs::msg::Odometry>("odom");
 
   // The component is active before its two kinds of cycles run at once
   easynav::testing::in_cycles(*node_, [](crom::Cycle &) {});
@@ -116,7 +116,7 @@ TEST_F(CostmapAMCLReseedTest, PredictAndReseedOnTwoThreadsKeepEveryParticleOnThe
   int k = 0;
   easynav::testing::in_rt_cycles(
     *node_, [&](crom::Cycle & cycle) {
-      nav_msgs::msg::Odometry odom;
+      crom::nav_msgs::msg::Odometry odom;
       odom.header.stamp = easynav::to_stamp(cycle.now());
       odom.pose.pose.position.x = k * kStep;
       odom.pose.pose.orientation.w = 1.0;
@@ -211,9 +211,9 @@ namespace
 {
 
 // RViz2's "2D Pose Estimate" at (1, 2, 0)
-geometry_msgs::msg::PoseWithCovarianceStamped rviz_pose()
+crom::geometry_msgs::msg::PoseWithCovarianceStamped rviz_pose()
 {
-  geometry_msgs::msg::PoseWithCovarianceStamped msg;
+  crom::geometry_msgs::msg::PoseWithCovarianceStamped msg;
   msg.header.frame_id = "map";
   msg.pose.pose.position.x = 1.0;
   msg.pose.pose.position.y = 2.0;

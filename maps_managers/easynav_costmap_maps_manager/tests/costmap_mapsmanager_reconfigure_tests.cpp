@@ -24,7 +24,7 @@
 
 #include "gtest/gtest.h"
 
-#include "easynav_interfaces/msg/costmap.hpp"
+#include "crom/easynav_interfaces/msg/costmap.hpp"
 
 #include "easynav_common/testing/Domain.hpp"
 #include "easynav_costmap_maps_manager/CostmapMapsManager.hpp"
@@ -64,7 +64,8 @@ TEST_F(CostmapMapsManagerReconfigureTest, InitializeAgainAfterTheFirstOneIsGone)
 {
   crom::Component node("costmap_maps_manager_reconfigure_test", "/", with_filters().arguments());
   crom::Component planner("planner_node", "/", Parameters().arguments());
-  auto costmap = planner.connect<easynav_interfaces::msg::Costmap>("/global_costmap/costmap_raw");
+  auto costmap =
+    planner.connect<crom::easynav_interfaces::msg::Costmap>("/global_costmap/costmap_raw");
   for (int round = 0; round < 3; ++round) {
     auto plugin = std::make_shared<easynav::CostmapMapsManager>();
     ASSERT_NO_THROW(plugin->initialize(node, "test_maps_manager")) << "round " << round;

@@ -127,7 +127,7 @@ TEST_F(CostmapAMCLMinHeightTest, AMapOnMapThatMakesNoSenseIsNotTakenAndTheOneThe
   ASSERT_TRUE(localizer->quality_.has_data()) << "the map is taken";
 
   // Fewer cells than its size says, a resolution that is no length, an origin nowhere.
-  std::vector<nav_msgs::msg::OccupancyGrid> nonsense(3);
+  std::vector<crom::nav_msgs::msg::OccupancyGrid> nonsense(3);
   for (auto & grid : nonsense) {
     easynav::Costmap2D(10, 10, 0.05, 0.0, 0.0).toOccupancyGridMsg(grid);
     grid.header.frame_id = "map";

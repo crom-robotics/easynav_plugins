@@ -20,8 +20,8 @@
 
 #include "gtest/gtest.h"
 
-#include "nav_msgs/msg/odometry.hpp"
-#include "nav_msgs/msg/path.hpp"
+#include "crom/nav_msgs/msg/odometry.hpp"
+#include "crom/nav_msgs/msg/path.hpp"
 
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/testing/Domain.hpp"
@@ -87,10 +87,10 @@ TEST_F(MpcLegacyParamsFileTest, TheControllerItLoadsCommandsTheRobotWithinThoseL
   ASSERT_TRUE(easynav::make_transition(node, crom::Transition::Activate));
 
   const auto map_frame = easynav::get_tf_info().map_frame;
-  nav_msgs::msg::Path path;
+  crom::nav_msgs::msg::Path path;
   path.header.frame_id = map_frame;
   for (int i = 0; i <= 60; ++i) {
-    geometry_msgs::msg::PoseStamped pose;
+    crom::geometry_msgs::msg::PoseStamped pose;
     pose.header.frame_id = map_frame;
     pose.pose.position.x = 0.1 * i;
     pose.pose.orientation.w = 1.0;
@@ -98,14 +98,14 @@ TEST_F(MpcLegacyParamsFileTest, TheControllerItLoadsCommandsTheRobotWithinThoseL
   }
   // What a planner gives, on "/plan".
   crom::Component planner("planner_node", "/", easynav::testing::Parameters().arguments());
-  auto plan = planner.connect_out<nav_msgs::msg::Path>("/plan");
+  auto plan = planner.connect_out<crom::nav_msgs::msg::Path>("/plan");
   plan.set(path);
-  nav_msgs::msg::Odometry robot_pose;
+  crom::nav_msgs::msg::Odometry robot_pose;
   robot_pose.header.frame_id = map_frame;
   robot_pose.pose.pose.orientation.w = 1.0;
   // What a localizer gives, on "/odometry/filtered".
   crom::Component localizer("localizer_node", "/", easynav::testing::Parameters().arguments());
-  auto pose = localizer.connect_out<nav_msgs::msg::Odometry>("/odometry/filtered");
+  auto pose = localizer.connect_out<crom::nav_msgs::msg::Odometry>("/odometry/filtered");
   pose.set(robot_pose);
 
   easynav::testing::LogCapture log;

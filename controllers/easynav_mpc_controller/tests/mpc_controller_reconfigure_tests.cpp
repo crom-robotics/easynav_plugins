@@ -20,7 +20,7 @@
 
 #include "gtest/gtest.h"
 
-#include "nav_msgs/msg/path.hpp"
+#include "crom/nav_msgs/msg/path.hpp"
 
 #include "easynav_common/testing/Domain.hpp"
 #include "easynav_mpc_controller/MPCController.hpp"
@@ -77,7 +77,7 @@ TEST_F(MPCControllerReconfigureTest, TheSamePluginInitializedAgainStartsOver)
     EXPECT_EQ(plugin.last_result().variables, 0);
   }
   // Its outputs are still there, and read
-  auto reader = node.connect<nav_msgs::msg::Path>(plugin.predicted_topic());
+  auto reader = node.connect<crom::nav_msgs::msg::Path>(plugin.predicted_topic());
   EXPECT_EQ(reader.writers(), 1u);
 }
 

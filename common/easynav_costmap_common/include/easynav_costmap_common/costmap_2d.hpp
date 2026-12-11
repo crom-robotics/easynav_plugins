@@ -45,9 +45,9 @@
 #include <vector>
 #include <mutex>
 #include "easynav_common/Time.hpp"
-#include "geometry_msgs/msg/point.hpp"
-#include "easynav_interfaces/msg/costmap.hpp"
-#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "crom/geometry_msgs/msg/point.hpp"
+#include "crom/easynav_interfaces/msg/costmap.hpp"
+#include "crom/nav_msgs/msg/occupancy_grid.hpp"
 
 namespace easynav
 {
@@ -92,7 +92,7 @@ public:
    * @brief  Constructor for a costmap from an OccupancyGrid map
    * @param  map The OccupancyGrid map to create costmap from
    */
-  explicit Costmap2D(const nav_msgs::msg::OccupancyGrid & map);
+  explicit Costmap2D(const crom::nav_msgs::msg::OccupancyGrid & map);
 
   /**
    * @brief  Constructor for a costmap from a Costmap message: the same costs, exactly
@@ -101,7 +101,7 @@ public:
    * having cells, its resolution or origin are not finite numbers or the resolution is not
    * positive. One with no cells says that there is no map.
    */
-  explicit Costmap2D(const easynav_interfaces::msg::Costmap & map);
+  explicit Costmap2D(const crom::easynav_interfaces::msg::Costmap & map);
 
   /**
    * @brief  Overloaded assignment operator
@@ -132,7 +132,7 @@ public:
     double win_size_y);
 
   /**
-   * @brief  Converts the current costmap into a nav_msgs::msg::OccupancyGrid message
+   * @brief  Converts the current costmap into a crom::nav_msgs::msg::OccupancyGrid message
    * @param  msg A reference to the OccupancyGrid message that will be filled
    *
    * The resulting OccupancyGrid message contains metadata such as resolution, size, and origin,
@@ -141,13 +141,13 @@ public:
    * and NO_INFORMATION to -1. The output message header stamp is set to the internal
    * last-modified timestamp.
    */
-  void toOccupancyGridMsg(nav_msgs::msg::OccupancyGrid & msg) const;
+  void toOccupancyGridMsg(crom::nav_msgs::msg::OccupancyGrid & msg) const;
 
   /**
    * @brief  The costmap as a Costmap message, every cost exactly as it is (0-255). The header
    * stamp is the last-modified timestamp; its frame is left to the caller.
    */
-  void toCostmapMsg(easynav_interfaces::msg::Costmap & msg) const;
+  void toCostmapMsg(crom::easynav_interfaces::msg::Costmap & msg) const;
 
   /**
    * @brief Get timestamp of last costmap modification.
@@ -369,7 +369,7 @@ public:
    * @return True if the polygon was filled... false if it could not be filled
    */
   bool setConvexPolygonCost(
-    const std::vector<geometry_msgs::msg::Point> & polygon,
+    const std::vector<crom::geometry_msgs::msg::Point> & polygon,
     unsigned char cost_value);
 
   /**
@@ -379,7 +379,7 @@ public:
    * @return True if the polygon_map_region was filled... false if it could not be filled
    */
   bool getMapRegionOccupiedByPolygon(
-    const std::vector<geometry_msgs::msg::Point> & polygon,
+    const std::vector<crom::geometry_msgs::msg::Point> & polygon,
     std::vector<MapLocation> & polygon_map_region);
 
   /**

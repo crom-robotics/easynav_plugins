@@ -50,7 +50,7 @@ CostmapMapsManager::~CostmapMapsManager()
 }
 
 bool
-CostmapMapsManager::valid_grid(const nav_msgs::msg::OccupancyGrid & grid, std::string & why)
+CostmapMapsManager::valid_grid(const crom::nav_msgs::msg::OccupancyGrid & grid, std::string & why)
 {
   const auto & info = grid.info;
   const std::uint64_t cells = static_cast<std::uint64_t>(info.width) * info.height;
@@ -137,20 +137,21 @@ CostmapMapsManager::on_initialize()
   crom::Options base_options = crom::Options::with_capacity(map_capacity_).as_fixed();
   base_options.depth = 1;
   base_options.transient_local = true;
-  base_occ_pub_.emplace(component.connect_out<nav_msgs::msg::OccupancyGrid>("map", base_options));
+  base_occ_pub_.emplace(component.connect_out<crom::nav_msgs::msg::OccupancyGrid>("map",
+      base_options));
 
   dynamic_occ_pub_.emplace(
-    component.connect_out<nav_msgs::msg::OccupancyGrid>(
+    component.connect_out<crom::nav_msgs::msg::OccupancyGrid>(
       "global_costmap/costmap", crom::Options::with_capacity(map_capacity_).as_fixed()));
   costmap_pub_.emplace(
-    component.connect_out<easynav_interfaces::msg::Costmap>(
+    component.connect_out<crom::easynav_interfaces::msg::Costmap>(
       "global_costmap/costmap_raw", crom::Options::with_capacity(map_capacity_).as_fixed()));
 
   const auto tf_info = get_tf_info();
 
   map_base_ = Costmap2D();
   dynamic_map_ = Costmap2D();
-  base_grid_msg_ = nav_msgs::msg::OccupancyGrid();
+  base_grid_msg_ = crom::nav_msgs::msg::OccupancyGrid();
 
   map_path_ = "/tmp/default.map.yaml";
   if (!package_name.empty() && !map_path_file.empty()) {
@@ -161,7 +162,7 @@ CostmapMapsManager::on_initialize()
       throw std::runtime_error("Package " + package_name + " not found. Error: " + ex.what());
     }
 
-    nav_msgs::msg::OccupancyGrid loaded;
+    crom::nav_msgs::msg::OccupancyGrid loaded;
     const auto ret = loadMapFromYaml(map_path_, loaded);
     if (ret != LOAD_MAP_SUCCESS) {
       throw std::runtime_error(
@@ -183,9 +184,9 @@ CostmapMapsManager::on_initialize()
 
   crom::Options incoming_options = base_options;
   incoming_map_sub_.emplace(
-    component.connect<nav_msgs::msg::OccupancyGrid>(topic("incoming_map"), incoming_options));
+    component.connect<crom::nav_msgs::msg::OccupancyGrid>(topic("incoming_map"), incoming_options));
 
-  savemap_srv_.emplace(component.serve<std_srvs::srv::Trigger>(topic("savemap")));
+  savemap_srv_.emplace(component.serve<crom::std_srvs::srv::Trigger>(topic("savemap")));
 }
 
 void
@@ -238,7 +239,7 @@ CostmapMapsManager::publish_costmap(crom::Time stamp)
         "one instead: nothing is planned", get_plugin_name().c_str(), costmap_msg_.width,
         costmap_msg_.height, map_capacity_, e.what());
     }
-    easynav_interfaces::msg::Costmap empty;
+    crom::easynav_interfaces::msg::Costmap empty;
     empty.header = costmap_msg_.header;
     empty.resolution = costmap_msg_.resolution;
     empty.origin = costmap_msg_.origin;
@@ -277,10 +278,10 @@ CostmapMapsManager::take_incoming_map(crom::Time now)
   }
 }
 
-std_srvs::srv::Trigger::Response
+crom::std_srvs::srv::Trigger::Response
 CostmapMapsManager::save_map()
 {
-  std_srvs::srv::Trigger::Response response;
+  crom::std_srvs::srv::Trigger::Response response;
 
   std::string why;
   if (!valid_grid(base_grid_msg_, why)) {
@@ -312,12 +313,12 @@ CostmapMapsManager::serve_savemap()
   if (!savemap_srv_) {return;}
   try {
     savemap_srv_->serve(
-      [this](const std_srvs::srv::Trigger::Request &) {
+      [this](const crom::std_srvs::srv::Trigger::Request &) {
         try {
           return save_map();
         } catch (const std::exception & e) {
           // Whoever asked is told, whatever happened
-          std_srvs::srv::Trigger::Response response;
+          crom::std_srvs::srv::Trigger::Response response;
           response.success = false;
           response.message = "Failed to save map to: " + map_path_ + ": " + e.what();
           return response;
