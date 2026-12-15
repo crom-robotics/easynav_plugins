@@ -176,7 +176,9 @@ CostmapMapsManager::on_initialize()
 
     base_grid_msg_ = loaded;
     base_grid_msg_.header.frame_id = tf_info.map_frame;
+    // Loaded, by the clock of the domain (map_io has no component: the system's).
     base_grid_msg_.header.stamp = to_stamp(component.now());
+    base_grid_msg_.info.map_load_time = base_grid_msg_.header.stamp;
 
     map_base_ = Costmap2D(base_grid_msg_);
     publish_base_map();

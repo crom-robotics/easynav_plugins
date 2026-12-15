@@ -732,6 +732,8 @@ TEST_F(CostmapMapsManagerTest, TheMapOfAPackageIsLoadedAndPublished)
   EXPECT_EQ(seen->header.frame_id, "map");
   EXPECT_GE(easynav::to_time(seen->header.stamp), before);
   EXPECT_LE(easynav::to_time(seen->header.stamp), node_->now());
+  // Its load time too is by the clock of the domain, not the system's.
+  EXPECT_EQ(seen->info.map_load_time, seen->header.stamp);
   EXPECT_EQ(seen->info.width, 12u);
   EXPECT_EQ(seen->info.height, 9u);
   EXPECT_EQ(seen->data, grid.data);
