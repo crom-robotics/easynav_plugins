@@ -186,6 +186,8 @@ const Costmap2D * CostmapPlanner::costmap()
 
 void CostmapPlanner::update(crom::Cycle & cycle)
 {
+  // The time started again (a simulator, a recording): the window of plans starts afresh.
+  if (cycle.time_reset()) {last_plan_time_ = crom::Time();}
   const crom::nav_msgs::msg::Goals * goals_in = goals_->get();
   const crom::nav_msgs::msg::Odometry * robot_pose_in = robot_pose_->get();
   const Costmap2D * costmap_now = costmap();

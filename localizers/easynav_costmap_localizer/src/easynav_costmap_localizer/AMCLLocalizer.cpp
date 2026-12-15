@@ -379,6 +379,8 @@ void
 AMCLLocalizer::update_rt(crom::Cycle & cycle)
 {
   std::lock_guard<std::mutex> lock(particles_mutex_);
+  // The odometry from TF was stamped by the time before.
+  if (cycle.time_reset()) {odom_tf_stamp_ = crom::Time();}
   apply_last_known_pose(cycle.now(), *tf_rt_);
   read_odometry();
   predict();
@@ -443,6 +445,11 @@ AMCLLocalizer::update(crom::Cycle & cycle)
   const crom::Time now = cycle.now();
 
   std::lock_guard<std::mutex> lock(particles_mutex_);
+  // The time started again (a simulator, a recording): what was timed is timed afresh.
+  if (cycle.time_reset()) {
+    last_reseed_ = now;
+    last_input_time_ = now;
+  }
   apply_last_known_pose(now, *tf_);
   read_initial_poses(now);
   correct(now);
