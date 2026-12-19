@@ -248,13 +248,13 @@ MPCController::on_initialize()
   reference_pub_.reset();
   obstacles_pub_.reset();
   // What EasyNav makes, fed only from this machine (see internal_input()).
-  plan_.emplace(component.connect<crom::nav_msgs::msg::Path>("plan", easynav::internal_input()));
+  plan_.emplace(component.connect_in<crom::nav_msgs::msg::Path>("plan", easynav::internal_input()));
   robot_pose_.emplace(
-    component.connect<crom::nav_msgs::msg::Odometry>("odometry/filtered",
+    component.connect_in<crom::nav_msgs::msg::Odometry>("odometry/filtered",
       easynav::internal_input()));
   perceptions_.emplace(component);
   navigation_state_.emplace(
-    component.connect<crom::easynav_interfaces::msg::NavigationState>(
+    component.connect_in<crom::easynav_interfaces::msg::NavigationState>(
       "navigation_state", easynav::internal_input()));
   predicted_pub_.emplace(
     component.connect_out<crom::nav_msgs::msg::Path>(topic("predicted"), path_capacity));

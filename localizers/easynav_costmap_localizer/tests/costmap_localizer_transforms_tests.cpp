@@ -448,7 +448,7 @@ TEST_F(AMCLPredictionTest, WithoutOdometryNoTransformIsToldAndThePoseIsStill)
 {
   make(exact("test", 20, 2.0, 1.0, 0.3));
   auto viewer = other("viewer");
-  auto poses = viewer.connect<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(
+  auto poses = viewer.connect_in<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(
     "localizer_node/test/pose");
   update_rt(5);
   EXPECT_FALSE(map_to_odom());
@@ -619,9 +619,9 @@ TEST_F(AMCLPredictionTest, TheEstimateAndTheParticlesArePublished)
   // More particles than fit in a message of the default size
   make(exact("test", 5000, 2.0, 1.0, -3.0));
   auto viewer = other("viewer");
-  auto poses = viewer.connect<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(
+  auto poses = viewer.connect_in<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(
     "localizer_node/test/pose");
-  auto particles = viewer.connect<crom::geometry_msgs::msg::PoseArray>(
+  auto particles = viewer.connect_in<crom::geometry_msgs::msg::PoseArray>(
     "localizer_node/test/particles", crom::Options::with_capacity(1024 * 1024));
   EXPECT_GE(localizer_->particles_pub_->capacity(), 5000u * 56u);
 
@@ -665,7 +665,7 @@ TEST_F(AMCLPredictionTest, TheMostParticlesItAcceptsFitInItsOutput)
 {
   make(Parameters().set("test.num_particles", 100000));
   auto viewer = other("viewer");
-  auto particles = viewer.connect<crom::geometry_msgs::msg::PoseArray>(
+  auto particles = viewer.connect_in<crom::geometry_msgs::msg::PoseArray>(
     "localizer_node/test/particles", crom::Options::with_capacity(8 * 1024 * 1024));
   LogCapture log;
   update();
@@ -714,9 +714,9 @@ TEST_F(AMCLPredictionTest, AnInitialPoseTellsTheTransformFromTheOtherUpdate)
   auto initial = rviz.connect_out<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(
     "initialpose", options);
   auto viewer = other("viewer");
-  auto poses = viewer.connect<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(
+  auto poses = viewer.connect_in<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(
     "localizer_node/test/pose");
-  auto particles = viewer.connect<crom::geometry_msgs::msg::PoseArray>(
+  auto particles = viewer.connect_in<crom::geometry_msgs::msg::PoseArray>(
     "localizer_node/test/particles");
 
   // Before the odometry is known: the particles move, but there is no transform to tell

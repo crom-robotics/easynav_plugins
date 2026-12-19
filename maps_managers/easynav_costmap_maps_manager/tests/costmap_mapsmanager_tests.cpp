@@ -200,7 +200,7 @@ protected:
   // A reader of an occupancy grid the manager publishes: "/map" or "/global_costmap/costmap".
   crom::In<OccupancyGrid> reader_of(crom::Component & viewer, const std::string & topic)
   {
-    return viewer.connect<OccupancyGrid>(topic, crom::Options::with_capacity(kCapacity));
+    return viewer.connect_in<OccupancyGrid>(topic, crom::Options::with_capacity(kCapacity));
   }
 
   crom::Out<OccupancyGrid> incoming_from(crom::Component & mapper)
@@ -242,9 +242,9 @@ protected:
   easynav::testing::Sensors sensors_;
   // What the localizer and the planner read.
   crom::Component viewer_ {"viewer_node", "/", Parameters().arguments()};
-  crom::In<OccupancyGrid> map_in_ {viewer_.connect<OccupancyGrid>("/map", latched())};
+  crom::In<OccupancyGrid> map_in_ {viewer_.connect_in<OccupancyGrid>("/map", latched())};
   crom::In<crom::easynav_interfaces::msg::Costmap> costmap_in_ {
-    viewer_.connect<crom::easynav_interfaces::msg::Costmap>(
+    viewer_.connect_in<crom::easynav_interfaces::msg::Costmap>(
       "/global_costmap/costmap_raw", crom::Options::with_capacity(kCapacity))};
 };
 
@@ -399,7 +399,7 @@ TEST_F(CostmapMapsManagerTest, TheBaseMapIsThereForWhoeverArrivesLater)
   manager_->set_base_map(easynav::Costmap2D(make_grid(10, 8, 1, 2, stamp)));
 
   crom::Component viewer("viewer", "/", Parameters().arguments());
-  auto maps = viewer.connect<OccupancyGrid>("/map", latched());
+  auto maps = viewer.connect_in<OccupancyGrid>("/map", latched());
   const auto * seen = maps.get();
   ASSERT_TRUE(seen);
   EXPECT_EQ(seen->header.frame_id, "robot1/map");

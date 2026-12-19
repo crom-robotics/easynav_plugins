@@ -77,7 +77,7 @@ TEST_F(MPCControllerReconfigureTest, TheSamePluginInitializedAgainStartsOver)
     EXPECT_EQ(plugin.last_result().variables, 0);
   }
   // Its outputs are still there, and read
-  auto reader = node.connect<crom::nav_msgs::msg::Path>(plugin.predicted_topic());
+  auto reader = node.connect_in<crom::nav_msgs::msg::Path>(plugin.predicted_topic());
   EXPECT_EQ(reader.writers(), 1u);
 }
 

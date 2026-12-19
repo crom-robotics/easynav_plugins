@@ -428,7 +428,7 @@ TEST_F(MpcUpdateTest, ItPublishesItsHorizonOnlyForWhoLooks)
   mpc.update();
   mpc.update();
 
-  auto predicted = viewer_.connect<crom::nav_msgs::msg::Path>("/controller_node/mpc/predicted");
+  auto predicted = viewer_.connect_in<crom::nav_msgs::msg::Path>("/controller_node/mpc/predicted");
   EXPECT_EQ(predicted.get(), nullptr) << "nothing was published while nobody looked";
   EXPECT_EQ(mpc.predicted().readers(), 1u);
   EXPECT_EQ(mpc.reference().readers(), 0u);
@@ -449,7 +449,7 @@ TEST_F(MpcUpdateTest, ItPublishesItsHorizonOnlyForWhoLooks)
   EXPECT_GT(path->poses.back().pose.position.x, 0.0);
 
   // The reference too, once somebody looks at it
-  auto reference = viewer_.connect<crom::nav_msgs::msg::Path>("/controller_node/mpc/reference");
+  auto reference = viewer_.connect_in<crom::nav_msgs::msg::Path>("/controller_node/mpc/reference");
   EXPECT_EQ(reference.get(), nullptr);
   mpc.update();
   const auto * ref = reference.get();
@@ -463,7 +463,7 @@ TEST_F(MpcUpdateTest, ItPublishesItsHorizonOnlyForWhoLooks)
 TEST_F(MpcUpdateTest, NothingOfTheHorizonIsPublishedWhenItDoesNotSolve)
 {
   auto & mpc = make();
-  auto predicted = viewer_.connect<crom::nav_msgs::msg::Path>("/controller_node/mpc/predicted");
+  auto predicted = viewer_.connect_in<crom::nav_msgs::msg::Path>("/controller_node/mpc/predicted");
   plan_.set(crom::nav_msgs::msg::Path());
   pose_.set(robot_at(0.0, 0.0, 0.0));
   mpc.update();
@@ -476,8 +476,8 @@ TEST_F(MpcUpdateTest, NothingOfTheHorizonIsPublishedWhenItDoesNotSolve)
 TEST_F(MpcUpdateTest, AHorizonThatDoesNotFitIsNotPublishedAndTheRobotIsStillCommanded)
 {
   auto & mpc = make();
-  auto predicted = viewer_.connect<crom::nav_msgs::msg::Path>("/controller_node/mpc/predicted");
-  auto reference = viewer_.connect<crom::nav_msgs::msg::Path>("/controller_node/mpc/reference");
+  auto predicted = viewer_.connect_in<crom::nav_msgs::msg::Path>("/controller_node/mpc/predicted");
+  auto reference = viewer_.connect_in<crom::nav_msgs::msg::Path>("/controller_node/mpc/reference");
   plan_.set(straight_path(5.0));
   pose_.set(robot_at(0.0, 0.0, 0.0));
 
@@ -507,9 +507,9 @@ TEST_F(MpcUpdateTest, AHorizonThatDoesNotFitIsNotPublishedAndTheRobotIsStillComm
 TEST_F(MpcUpdateTest, TheLongestHorizonFitsInItsOutputs)
 {
   auto & mpc = make(Parameters().set("mpc.horizon_steps", 500).set("mpc.dt", 0.02));
-  auto predicted = viewer_.connect<crom::nav_msgs::msg::Path>(
+  auto predicted = viewer_.connect_in<crom::nav_msgs::msg::Path>(
     "/controller_node/mpc/predicted", crom::Options::with_capacity(1024 * 1024));
-  auto reference = viewer_.connect<crom::nav_msgs::msg::Path>(
+  auto reference = viewer_.connect_in<crom::nav_msgs::msg::Path>(
     "/controller_node/mpc/reference", crom::Options::with_capacity(1024 * 1024));
   easynav::TFInfo tf_info;
   tf_info.tf_prefix = "a_fleet_of_robots/robot_number_seventeen";
@@ -535,7 +535,7 @@ TEST_F(MpcUpdateTest, ObstaclesArePublishedOnlyForWhoLooks)
   EXPECT_EQ(mpc.obstacles(), 24u) << "avoided, looked at or not";
 
   auto cloud =
-    viewer_.connect<crom::sensor_msgs::msg::PointCloud2>("/controller_node/mpc/obstacles");
+    viewer_.connect_in<crom::sensor_msgs::msg::PointCloud2>("/controller_node/mpc/obstacles");
   EXPECT_EQ(cloud.get(), nullptr) << "nothing was published while nobody looked";
   mpc.update();
   ASSERT_NE(cloud.get(), nullptr);
@@ -549,7 +549,7 @@ TEST_F(MpcUpdateTest, ObstaclesThatDoNotFitAreNotPublishedAndStillAvoided)
   auto & mpc = make(Parameters().set("mpc.obstacles_capacity", 1024));
   robot_at_origin();
   auto cloud =
-    viewer_.connect<crom::sensor_msgs::msg::PointCloud2>("/controller_node/mpc/obstacles");
+    viewer_.connect_in<crom::sensor_msgs::msg::PointCloud2>("/controller_node/mpc/obstacles");
   plan_.set(straight_path(5.0));
   pose_.set(robot_at(0.0, 0.0, 0.0));
   const auto map_frame = easynav::get_tf_info().map_frame;
@@ -578,7 +578,7 @@ TEST_F(MpcUpdateTest, APerceptionWhoseFrameIsNotKnownIsLeftOut)
 {
   auto & mpc = make();
   auto cloud =
-    viewer_.connect<crom::sensor_msgs::msg::PointCloud2>("/controller_node/mpc/obstacles");
+    viewer_.connect_in<crom::sensor_msgs::msg::PointCloud2>("/controller_node/mpc/obstacles");
   plan_.set(straight_path(5.0));
   pose_.set(robot_at(0.0, 0.0, 0.0));
   const auto tf_info = easynav::get_tf_info();
@@ -654,7 +654,7 @@ TEST_F(MpcUpdateTest, ObstaclesAreSeenWhereTheFramesSayTheSensorIs)
   mpc.get_rt_tf().set_static(
     tf_info.robot_frame, "laser", crom::Transform::from_translation(0.2, 0.0, 0.3));
   auto cloud =
-    viewer_.connect<crom::sensor_msgs::msg::PointCloud2>("/controller_node/mpc/obstacles");
+    viewer_.connect_in<crom::sensor_msgs::msg::PointCloud2>("/controller_node/mpc/obstacles");
 
   easynav::PointPerception perception;
   perception.frame_id = "laser";

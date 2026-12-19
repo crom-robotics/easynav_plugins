@@ -181,7 +181,7 @@ class Diagnostics
 public:
   Diagnostics()
   : node_("monitor", "/", easynav::testing::Parameters().arguments()),
-    in_(node_.connect<crom::diagnostic_msgs::msg::DiagnosticArray>("/diagnostics"))
+    in_(node_.connect_in<crom::diagnostic_msgs::msg::DiagnosticArray>("/diagnostics"))
   {}
 
   /// The last status of the localizer, if it published one.

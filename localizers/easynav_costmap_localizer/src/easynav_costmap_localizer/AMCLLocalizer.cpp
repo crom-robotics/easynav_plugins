@@ -337,7 +337,7 @@ AMCLLocalizer::on_initialize()
   tf_.emplace(get_component().tf_broadcaster());
 
   if (!compute_odom_from_tf_) {
-    odom_in_.emplace(get_component().connect<crom::nav_msgs::msg::Odometry>("odom"));
+    odom_in_.emplace(get_component().connect_in<crom::nav_msgs::msg::Odometry>("odom"));
   } else {
     odom_in_.reset();
   }
@@ -354,14 +354,15 @@ AMCLLocalizer::on_initialize()
   // The map, also when it was published before this localizer existed.
   crom::Options map_options;
   map_options.transient_local = true;
-  map_in_.emplace(get_component().connect<crom::nav_msgs::msg::OccupancyGrid>("map", map_options));
+  map_in_.emplace(get_component().connect_in<crom::nav_msgs::msg::OccupancyGrid>("map",
+      map_options));
   perceptions_.emplace(get_component());
   diagnostics_.emplace(
     get_component().connect_out<crom::diagnostic_msgs::msg::DiagnosticArray>("diagnostics"));
   base_map_.reset();
 
   init_pose_in_.emplace(
-    get_component().connect<crom::geometry_msgs::msg::PoseWithCovarianceStamped>("initialpose"));
+    get_component().connect_in<crom::geometry_msgs::msg::PoseWithCovarianceStamped>("initialpose"));
   // An initial pose given before this localizer existed is not for it: the topic keeps its
   // last value, and a localizer made again must not go back to where the robot once was
   try {

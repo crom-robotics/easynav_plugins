@@ -186,7 +186,8 @@ CostmapMapsManager::on_initialize()
 
   crom::Options incoming_options = base_options;
   incoming_map_sub_.emplace(
-    component.connect<crom::nav_msgs::msg::OccupancyGrid>(topic("incoming_map"), incoming_options));
+    component.connect_in<crom::nav_msgs::msg::OccupancyGrid>(topic("incoming_map"),
+      incoming_options));
 
   savemap_srv_.emplace(component.serve<crom::std_srvs::srv::Trigger>(topic("savemap")));
 }
