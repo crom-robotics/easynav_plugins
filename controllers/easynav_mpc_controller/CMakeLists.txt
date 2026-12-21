@@ -46,7 +46,7 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
   crom::easynav_interfaces
   easynav_sensors::easynav_sensors
   pluginlib::pluginlib
-  crom_cpp::crom_cpp
+  crom::crom
   crom::geometry_msgs
   crom::nav_msgs
   crom::sensor_msgs

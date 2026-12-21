@@ -41,7 +41,7 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
   pluginlib::pluginlib
   ament_index_cpp::ament_index_cpp
   easynav_costmap_common::easynav_costmap_common
-  crom_cpp::crom_cpp
+  crom::crom
   crom::nav_msgs
   crom::std_srvs
   Eigen3::Eigen
