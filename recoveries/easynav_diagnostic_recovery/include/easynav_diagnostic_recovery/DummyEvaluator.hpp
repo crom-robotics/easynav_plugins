@@ -41,7 +41,7 @@ public:
   [[nodiscard]] std::uint64_t get_update_count() const {return updates_;}
 
 protected:
-  void update(Situation & situation) override;
+  void update(easynav::NavState & nav_state) override;
 
 private:
   DiagnosticStatus status_;

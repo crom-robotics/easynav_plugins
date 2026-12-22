@@ -38,17 +38,16 @@ bool any_valid(const easynav::PointPerceptions & perceptions)
 }  // namespace
 
 ObstacleProximity compute_nearest_obstacle(
-  const Situation & situation, double z_min, double z_max)
+  const easynav::PointPerceptions & perceptions, crom::Tf & tf, double z_min, double z_max)
 {
   ObstacleProximity result;
-  const auto & perceptions = *situation.perceptions;
   result.perceived = any_valid(perceptions);
   if (!result.perceived) {
     return result;
   }
 
   auto view = easynav::PointPerceptionsOpsView(perceptions);
-  view.fuse(*situation.tf, easynav::get_tf_info().robot_frame);
+  view.fuse(tf, easynav::get_tf_info().robot_frame);
   const auto & cloud = view.as_points();
 
   double min_dist_sq = std::numeric_limits<double>::infinity();
@@ -72,16 +71,23 @@ ObstacleProximity compute_nearest_obstacle(
   return result;
 }
 
-double free_distance_along_x(
-  const Situation & situation, int direction, double robot_radius, double z_min, double z_max)
+ObstacleProximity compute_nearest_obstacle(
+  const easynav::NavState & nav_state, crom::Tf & tf, double z_min, double z_max)
 {
-  const auto & perceptions = *situation.perceptions;
+  return compute_nearest_obstacle(
+    easynav::get_by_type<easynav::PointPerception>(nav_state), tf, z_min, z_max);
+}
+
+double free_distance_along_x(
+  const easynav::PointPerceptions & perceptions, crom::Tf & tf, int direction,
+  double robot_radius, double z_min, double z_max)
+{
   if (!any_valid(perceptions)) {
     return 0.0;
   }
 
   auto view = easynav::PointPerceptionsOpsView(perceptions);
-  view.fuse(*situation.tf, easynav::get_tf_info().robot_frame);
+  view.fuse(tf, easynav::get_tf_info().robot_frame);
   const auto & cloud = view.as_points();
 
   double free = std::numeric_limits<double>::infinity();
@@ -96,6 +102,15 @@ double free_distance_along_x(
     free = std::min(free, std::max(0.0, ahead - reach));
   }
   return free;
+}
+
+double free_distance_along_x(
+  const easynav::NavState & nav_state, crom::Tf & tf, int direction, double robot_radius,
+  double z_min, double z_max)
+{
+  return free_distance_along_x(
+    easynav::get_by_type<easynav::PointPerception>(nav_state), tf, direction, robot_radius,
+    z_min, z_max);
 }
 
 }  // namespace easynav_diagnostic_recovery

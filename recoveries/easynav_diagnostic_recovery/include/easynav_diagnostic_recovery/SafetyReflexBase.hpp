@@ -27,8 +27,8 @@
 #include "crom/crom.hpp"
 #include "crom/geometry_msgs/msg/twist_stamped.hpp"
 
-#include "easynav_core/MethodBase.hpp"
-#include "easynav_diagnostic_recovery/Situation.hpp"
+#include "easynav_common/types/NavState.hpp"
+#include "easynav_diagnostic_recovery/RecoveryPluginBase.hpp"
 
 namespace easynav_diagnostic_recovery
 {
@@ -38,12 +38,13 @@ namespace easynav_diagnostic_recovery
  * @brief A safety reflex: in every real-time cycle, whoever commands the robot, it checks
  * the command about to go out and overrides it if it must.
  *
- * Its diagnostic (hardware_id "safety_reflex", the name of the plugin) is said when its
- * level changes: OK "not triggered", WARN "triggered", ERROR if its code failed (the robot
- * is stopped then). Each cycle is traced: "<plugin>.reflex", and its check inside it,
- * "<plugin>.check".
+ * It runs with the view of the navigation state of the real-time loop. Its diagnostic
+ * ("diagnostics.<plugin>", hardware_id "safety_reflex", the name of the plugin) is written
+ * when its level changes: OK "not triggered", WARN "triggered", ERROR if its code failed
+ * (the robot is stopped then). Each cycle is traced: "<plugin>.reflex", and its check inside
+ * it, "<plugin>.check".
  */
-class SafetyReflexBase : public easynav::MethodBase
+class SafetyReflexBase : public RecoveryPluginBase
 {
 public:
   static constexpr char kHardwareId[] = "safety_reflex";
@@ -53,29 +54,35 @@ public:
 
   /// @brief Runs check() and, if it triggers, mitigate(); failing safe if either throws.
   /// @return Whether it commanded the robot.
-  bool internal_check_and_mitigate(Situation & situation);
+  bool internal_check_and_mitigate(easynav::NavState & nav_state);
 
 protected:
   /// @brief Whether the reflex triggers in this cycle.
-  virtual bool check(Situation & situation) = 0;
+  virtual bool check(easynav::NavState & nav_state) = 0;
 
   /// @brief What it does when it triggers (override_velocity(), stop_robot()).
-  virtual void mitigate(Situation & situation) = 0;
+  virtual void mitigate(easynav::NavState & nav_state) = 0;
 
-  /// @brief The command about to move the robot: what a mitigation commanded in this cycle,
-  /// or else what the controller commands, if recent.
+  /// @brief The command about to move the robot in this cycle, before any reflex: what a
+  /// mitigation proposed ("cmd_vel.proposal.takeover"), or else what the controller did
+  /// ("cmd_vel.proposal.controller"). None if nobody proposed in this cycle.
   [[nodiscard]] std::optional<crom::geometry_msgs::msg::TwistStamped> commanded_velocity(
-    const Situation & situation) const;
+    const easynav::NavState & nav_state) const;
 
-  /// @brief Emergency override in this cycle: published as it is, above everything else.
-  void override_velocity(Situation & situation, const crom::geometry_msgs::msg::TwistStamped & cmd);
+  /// @brief Emergency override in this cycle ("cmd_vel.proposal.override"): published as it
+  /// is, above everything else.
+  void override_velocity(
+    easynav::NavState & nav_state, const crom::geometry_msgs::msg::TwistStamped & cmd);
 
   /// @brief Overrides the command with a stop in this cycle.
-  void stop_robot(Situation & situation);
+  void stop_robot(easynav::NavState & nav_state);
+
+  [[nodiscard]] bool runs_in_real_time() const final {return true;}
 
 private:
-  bool check_and_mitigate(Situation & situation);
-  void report_diagnostic(Situation & situation, std::uint8_t level, const std::string & message);
+  bool check_and_mitigate(easynav::NavState & nav_state);
+  void report_diagnostic(
+    easynav::NavState & nav_state, std::uint8_t level, const std::string & message);
 
   std::optional<std::uint8_t> last_reported_level_;
   // "<plugin>.reflex" (all of it) and "<plugin>.check" in `crom trace`.

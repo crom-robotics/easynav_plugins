@@ -21,34 +21,34 @@
 
 #include <chrono>
 #include <optional>
-#include <string>
 
 #include "crom/crom.hpp"
 
-#include "easynav_core/MethodBase.hpp"
-#include "easynav_diagnostic_recovery/Situation.hpp"
+#include "easynav_common/types/NavState.hpp"
+#include "easynav_diagnostic_recovery/RecoveryPluginBase.hpp"
 
 namespace easynav_diagnostic_recovery
 {
 
 /**
  * @class RecoveryEvaluatorBase
- * @brief An evaluator: it looks at the situation and says a diagnostic, OK included, in
+ * @brief An evaluator: it reads the navigation state and says a diagnostic, OK included, in
  * every update.
  *
  * It runs in the loop that is not real-time, at "<plugin>.freq" (10 Hz by default; never
- * more often than the recovery manager itself). Its diagnostic has its plugin name
+ * more often than the recovery manager itself). Its diagnostic is "diagnostics.<plugin>" in
+ * the navigation state, a member of the group "diagnostics", with the name of the plugin
  * ("recovery_manager.<type>"); mitigations tell which ones they handle by its hardware_id.
+ * An evaluator only reads the navigation state and says its diagnostic: it never acts.
  */
-class RecoveryEvaluatorBase : public easynav::MethodBase
+class RecoveryEvaluatorBase : public RecoveryPluginBase
 {
 public:
   RecoveryEvaluatorBase() = default;
   virtual ~RecoveryEvaluatorBase() = default;
 
-  /// @brief Runs update() if it is time to, without letting it escape.
-  /// @param cycle The cycle it runs in: its time, and whether the time started again.
-  void internal_update(crom::Cycle & cycle, Situation & situation);
+  /// @brief Runs update() if it is time to, without letting it escape. In a cycle.
+  void internal_update(easynav::NavState & nav_state);
 
   /// @brief Called when EasyNav is activated.
   virtual void on_activate() {}
@@ -62,13 +62,19 @@ public:
 protected:
   /// @brief Whether update() runs in this cycle: by default, at "<plugin>.freq", without
   /// drift. An evaluator that measures another time (the wall clock) says its own.
-  virtual bool is_time_to_update(crom::Cycle & cycle);
+  virtual bool is_time_to_update();
 
-  /// @brief Looks at the situation and says its diagnostic (publish_diagnostic()).
-  virtual void update(Situation & situation) = 0;
+  /// @brief Reads the navigation state and says its diagnostic (publish_diagnostic()).
+  virtual void update(easynav::NavState & nav_state) = 0;
 
-  /// @brief Says the diagnostic of this evaluator. Its name is set to the plugin's.
-  void publish_diagnostic(Situation & situation, DiagnosticStatus status);
+  /// @brief Says the diagnostic of this evaluator: "diagnostics.<plugin>" in the navigation
+  /// state. Its name is set to the plugin's.
+  void publish_diagnostic(easynav::NavState & nav_state, const DiagnosticStatus & status)
+  {
+    set_diagnostic(nav_state, status);
+  }
+
+  [[nodiscard]] bool runs_in_real_time() const final {return false;}
 
 private:
   std::optional<crom::Time> next_update_;

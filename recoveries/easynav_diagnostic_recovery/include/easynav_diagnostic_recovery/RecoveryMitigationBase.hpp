@@ -26,8 +26,8 @@
 #include "crom/crom.hpp"
 #include "crom/geometry_msgs/msg/twist_stamped.hpp"
 
-#include "easynav_core/MethodBase.hpp"
-#include "easynav_diagnostic_recovery/Situation.hpp"
+#include "easynav_common/types/NavState.hpp"
+#include "easynav_diagnostic_recovery/RecoveryPluginBase.hpp"
 
 namespace easynav_diagnostic_recovery
 {
@@ -46,14 +46,15 @@ enum class RecoveryStatus
  * it succeeds or gives up.
  *
  * One that requires_control() commands the robot: it is started, cycled and stopped in the
- * real-time loop, right before the velocity command is published, and must command in every
- * cycle (a command lasts one). One that does not runs in the loop that is not real-time and
- * never commands the robot. can_handle() and requires_control() are asked from the loop
- * that decides whichever the mitigation runs in: they must only read what on_initialize()
- * set. Its start, each of its cycles and its stop are traced ("<plugin>.start", ".cycle",
- * ".stop").
+ * real-time loop, with the view of the navigation state of that loop, right before the
+ * velocity command is published, and must command in every cycle (a command lasts one). One
+ * that does not runs in the loop that is not real-time and never commands the robot. Either
+ * way all its hooks run in one loop. can_handle() and requires_control() are asked from the
+ * loop that decides whichever the mitigation runs in: they must only read what
+ * on_initialize() set. Its start, each of its cycles and its stop are traced
+ * ("<plugin>.start", ".cycle", ".stop").
  */
-class RecoveryMitigationBase : public easynav::MethodBase
+class RecoveryMitigationBase : public RecoveryPluginBase
 {
 public:
   RecoveryMitigationBase() = default;
@@ -66,44 +67,51 @@ public:
   [[nodiscard]] virtual bool requires_control() const {return false;}
 
   /// @brief Runs on_start() without letting it escape.
-  void internal_start(Situation & situation);
+  void internal_start(easynav::NavState & nav_state);
 
   /// @brief Runs on_cycle(); if it throws, the robot is stopped and it has failed.
-  RecoveryStatus internal_cycle(Situation & situation);
+  RecoveryStatus internal_cycle(easynav::NavState & nav_state);
 
   /// @brief Runs on_stop() without letting it escape.
-  void internal_stop(Situation & situation);
+  void internal_stop(easynav::NavState & nav_state);
 
 protected:
   /// @brief Called once when the manager selects it.
-  virtual void on_start([[maybe_unused]] Situation & situation) {}
+  virtual void on_start([[maybe_unused]] easynav::NavState & nav_state) {}
 
   /// @brief One cycle of work.
-  virtual RecoveryStatus on_cycle(Situation & situation) = 0;
+  virtual RecoveryStatus on_cycle(easynav::NavState & nav_state) = 0;
 
   /// @brief Called once when it ends, whatever the result.
-  virtual void on_stop([[maybe_unused]] Situation & situation) {}
+  virtual void on_stop([[maybe_unused]] easynav::NavState & nav_state) {}
 
-  /// @brief Takes over the motion of the robot in this cycle: smoothed within the robot
-  /// limits, preferred over the controller. Only with requires_control().
-  void command_velocity(Situation & situation, const crom::geometry_msgs::msg::TwistStamped & cmd);
+  /// @brief Takes over the motion of the robot in this cycle ("cmd_vel.proposal.takeover"):
+  /// smoothed within the robot limits, preferred over the controller.
+  /// @throws std::logic_error Without requires_control().
+  void command_velocity(
+    easynav::NavState & nav_state, const crom::geometry_msgs::msg::TwistStamped & cmd);
 
   /// @brief Commands the robot to stop in this cycle. Only with requires_control().
-  void stop_robot(Situation & situation);
+  void stop_robot(easynav::NavState & nav_state);
 
-  /// @brief Tells people what it does: in the log at \p level (rcl_interfaces/msg/Log) and
-  /// on "mitigation", where the TUI shows it.
-  void report(Situation & situation, std::uint8_t level, const std::string & msg);
+  /// @brief Tells people what it does: in the log at `level` (rcl_interfaces/msg/Log) and,
+  /// through "mitigation.pending_report", on "mitigation", where the TUI shows it. Only the
+  /// latest report between two cycles of the manager reaches "mitigation": one that would
+  /// report in every cycle must not.
+  void report(easynav::NavState & nav_state, std::uint8_t level, const std::string & msg);
 
-  /// @brief Asks for the mission to be aborted, telling its client the diagnostics in error.
-  void cancel_mission(Situation & situation);
+  /// @brief Asks for the mission to be aborted ("mission_cancel_requested"): the manager
+  /// tells its client the diagnostics in error.
+  void cancel_mission(easynav::NavState & nav_state);
 
-  /// @brief Asks for EasyNav to terminate, because of \p reason.
-  void request_shutdown(Situation & situation, const std::string & reason);
+  /// @brief Asks for EasyNav to terminate ("system_shutdown_requested"), because of
+  /// `reason` ("system_shutdown_reason").
+  void request_shutdown(easynav::NavState & nav_state, const std::string & reason);
+
+  [[nodiscard]] bool runs_in_real_time() const final {return requires_control();}
 
 private:
-  // "<plugin>.start", ".cycle" and ".stop" in `crom trace`: made once, nothing copied later.
-  const crom::SpanName & span_name(std::optional<crom::SpanName> & name, const char * what);
+  // "<plugin>.start", ".cycle" and ".stop" in `crom trace`.
   std::optional<crom::SpanName> start_span_;
   std::optional<crom::SpanName> cycle_span_;
   std::optional<crom::SpanName> stop_span_;

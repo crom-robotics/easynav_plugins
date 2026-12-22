@@ -22,6 +22,7 @@ add_library(${PROJECT_NAME} SHARED
   src/easynav_diagnostic_recovery/DiagnosticRecoveryManager.cpp
   src/easynav_diagnostic_recovery/ObstacleProximity.cpp
   src/easynav_diagnostic_recovery/RecoveryEvaluatorBase.cpp
+  src/easynav_diagnostic_recovery/RecoveryPluginBase.cpp
   src/easynav_diagnostic_recovery/RecoveryMitigationBase.cpp
   src/easynav_diagnostic_recovery/SafetyReflexBase.cpp
 )
@@ -58,10 +59,13 @@ add_library(dummy_safety_reflex SHARED
 )
 target_link_libraries(dummy_safety_reflex PUBLIC ${PROJECT_NAME})
 
-# The evaluators, mitigations and safety reflexes, each kind in a library of its own.
+# The evaluators, mitigations and safety reflexes, each kind in a library of its own
+# (cmake/<kind>.cmake) with its tests (tests/<kind>). A kind is built when it is listed here.
+# Not yet on the navigation state, so left out: evaluators mitigations reflexes
+set(recovery_plugin_kinds)
 set(recovery_plugin_libraries)
-foreach(kind evaluators mitigations reflexes)
-  include(cmake/${kind}.cmake OPTIONAL)
+foreach(kind ${recovery_plugin_kinds})
+  include(cmake/${kind}.cmake)
 endforeach()
 
 install(

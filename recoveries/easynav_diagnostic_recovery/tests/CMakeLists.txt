@@ -13,8 +13,6 @@ ament_add_gtest(obstacle_proximity_tests obstacle_proximity_tests.cpp)
 target_link_libraries(obstacle_proximity_tests ${PROJECT_NAME})
 
 # The tests of each kind of plugin, next to them.
-foreach(kind evaluators mitigations reflexes)
-  if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${kind}/CMakeLists.txt)
-    add_subdirectory(${kind})
-  endif()
+foreach(kind ${recovery_plugin_kinds})
+  add_subdirectory(${kind})
 endforeach()

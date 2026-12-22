@@ -46,9 +46,9 @@ public:
   [[nodiscard]] bool requires_control() const override {return requires_control_;}
 
 protected:
-  void on_start(Situation & situation) override;
-  RecoveryStatus on_cycle(Situation & situation) override;
-  void on_stop(Situation & situation) override;
+  void on_start(easynav::NavState & nav_state) override;
+  RecoveryStatus on_cycle(easynav::NavState & nav_state) override;
+  void on_stop(easynav::NavState & nav_state) override;
 
 private:
   bool requires_control_ {false};

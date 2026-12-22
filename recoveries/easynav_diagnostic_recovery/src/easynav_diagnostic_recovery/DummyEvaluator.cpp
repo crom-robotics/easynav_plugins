@@ -34,10 +34,10 @@ void DummyEvaluator::on_initialize()
   status_.hardware_id = parameter("hardware_id", "");
 }
 
-void DummyEvaluator::update(Situation & situation)
+void DummyEvaluator::update(easynav::NavState & nav_state)
 {
   ++updates_;
-  publish_diagnostic(situation, status_);
+  publish_diagnostic(nav_state, status_);
 }
 
 }  // namespace easynav_diagnostic_recovery

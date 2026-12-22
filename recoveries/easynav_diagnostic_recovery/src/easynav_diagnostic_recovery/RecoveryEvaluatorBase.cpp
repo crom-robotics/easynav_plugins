@@ -15,21 +15,17 @@
 
 #include "easynav_diagnostic_recovery/RecoveryEvaluatorBase.hpp"
 
-#include <chrono>
 #include <exception>
-#include <utility>
 
 namespace easynav_diagnostic_recovery
 {
 
-using namespace std::chrono_literals;
-
 bool
-RecoveryEvaluatorBase::is_time_to_update(crom::Cycle & cycle)
+RecoveryEvaluatorBase::is_time_to_update()
 {
-  const crom::Time now = cycle.now();
+  const crom::Time now = this->now();
   // The time started again (a simulator, a recording): what was timed is timed afresh.
-  if (cycle.time_reset() || !next_update_) {
+  if ((easynav::in_cycle() && cycle().time_reset()) || !next_update_) {
     next_update_ = now;
   }
   if (now < *next_update_) {
@@ -45,27 +41,19 @@ RecoveryEvaluatorBase::is_time_to_update(crom::Cycle & cycle)
 }
 
 void
-RecoveryEvaluatorBase::internal_update(crom::Cycle & cycle, Situation & situation)
+RecoveryEvaluatorBase::internal_update(easynav::NavState & nav_state)
 {
-  if (!is_time_to_update(cycle)) {
+  if (!is_time_to_update()) {
     return;
   }
   try {
-    auto span = cycle.span(update_span());
-    update(situation);
+    traced(update_span(), [&] {update(nav_state);});
   } catch (const std::exception & e) {
     if (rarely_()) {
       get_component().error(
         "Exception in update() of evaluator [%s]: %s", get_plugin_name().c_str(), e.what());
     }
   }
-}
-
-void
-RecoveryEvaluatorBase::publish_diagnostic(Situation & situation, DiagnosticStatus status)
-{
-  status.name = get_plugin_name();
-  situation.actions->say(status);
 }
 
 }  // namespace easynav_diagnostic_recovery

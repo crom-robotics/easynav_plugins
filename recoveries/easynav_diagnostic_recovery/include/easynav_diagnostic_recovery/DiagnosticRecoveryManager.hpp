@@ -19,7 +19,7 @@
 #ifndef EASYNAV_DIAGNOSTIC_RECOVERY__DIAGNOSTICRECOVERYMANAGER_HPP_
 #define EASYNAV_DIAGNOSTIC_RECOVERY__DIAGNOSTICRECOVERYMANAGER_HPP_
 
-#include <chrono>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -31,31 +31,59 @@
 #include "pluginlib/class_loader.hpp"
 
 #include "crom/crom.hpp"
-#include "crom/diagnostic_msgs/msg/diagnostic_array.hpp"
-#include "crom/easynav_interfaces/msg/recovery_notice.hpp"
-#include "crom/easynav_interfaces/msg/recovery_status.hpp"
 #include "crom/rcl_interfaces/msg/log.hpp"
 
 #include "easynav_common/Diagnostics.hpp"
-#include "easynav_common/TextView.hpp"
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_core/RecoveryManagerBase.hpp"
-#include "easynav_sensors/PointPerceptionsReader.hpp"
 
 #include "easynav_diagnostic_recovery/RecoveryEvaluatorBase.hpp"
 #include "easynav_diagnostic_recovery/RecoveryMitigationBase.hpp"
+#include "easynav_diagnostic_recovery/RecoveryState.hpp"
 #include "easynav_diagnostic_recovery/SafetyReflexBase.hpp"
-#include "easynav_diagnostic_recovery/Situation.hpp"
 
 namespace easynav_diagnostic_recovery
 {
 
-/// @brief Where the recovery system says what it is doing (a RecoveryStatus).
-constexpr char kRecoveryStatusTopic[] = "recovery_status";
 /// @brief Where mitigations tell people what they do (rcl_interfaces/msg/Log).
 constexpr char kMitigationTopic[] = "mitigation";
 
-/// @brief What a RecoveryStatus says, for people.
-std::string to_text(const crom::easynav_interfaces::msg::RecoveryStatus & status);
+namespace keys
+{
+/// Which recovery manager works on the navigation state (std::uint64_t): a new one finds
+/// what the one before left.
+inline const std::string kManagerInstance {"recovery.diagnostic_manager.instance"};
+/// What the manager works on (ActiveMitigation): from the loop that decides.
+inline const std::string kActiveMitigation {"recovery.diagnostic_manager.mitigation"};
+/// How the mitigation that commanded the robot ended (MitigationEnd): from the real-time
+/// loop.
+inline const std::string kMitigationEnded {"recovery.diagnostic_manager.ended"};
+}  // namespace keys
+
+/**
+ * @struct ActiveMitigation
+ * @brief The mitigation at work, as the loop that decides says it in the navigation state:
+ * what people see, and the order the real-time loop starts one that commands the robot by.
+ */
+struct ActiveMitigation
+{
+  std::uint64_t instance {0};  ///< The manager that says it.
+  std::uint64_t episode {0};   ///< Counts the mitigations it selected: two runs are told apart.
+  std::string mitigation;      ///< Its plugin name; empty: none at work.
+  std::string diagnostic;      ///< The name of the diagnostic it handles.
+  bool requires_control {false};  ///< Whether the real-time loop runs it.
+};
+
+/// @brief How a mitigation run by the real-time loop ended.
+struct MitigationEnd
+{
+  std::uint64_t instance {0};
+  std::uint64_t episode {0};
+  bool failed {false};
+};
+
+/// @brief What an ActiveMitigation says, for people.
+std::string to_text(const ActiveMitigation & active);
 
 /**
  * @class DiagnosticRecoveryManager
@@ -66,26 +94,28 @@ std::string to_text(const crom::easynav_interfaces::msg::RecoveryStatus & status
  * ".evaluator_types" and ".mitigation_types" (each "<type>.plugin"; mitigations also
  * "<type>.priority", the lower the sooner, 100 by default):
  *
- * - Evaluators say a diagnostic in every update. With those of the rest of EasyNav (all on
- *   "diagnostics") they are what the manager decides on.
- * - Mitigations: for the first diagnostic that is not OK, in the order their names were
- *   first heard, the first mitigation by priority that can_handle() it and has not failed
- *   on it is started. At most one works at a time and nothing preempts it. One that fails
- *   is not tried again on that diagnostic until it is OK again.
+ * - Evaluators write a diagnostic in every update ("diagnostics.<plugin>"). With those of
+ *   the rest of EasyNav (the group "diagnostics" of the navigation state) they are what the
+ *   manager decides on.
+ * - Mitigations: for the first diagnostic that is not OK, in the order of the group, the
+ *   first mitigation by priority that can_handle() it and has not failed on it is started.
+ *   At most one works at a time and nothing preempts it. One that fails is not tried again
+ *   on that diagnostic until it is OK again.
  * - Safety reflexes run in every real-time cycle, whoever commands the robot.
  *
- * Two loops and no lock between them. The loop that is not real-time evaluates and
- * decides; a mitigation that commands the robot is run by the real-time one, which is
- * told which (a crom::Shared) and tells how it ended (a crom::Mailbox). The real-time loop
- * never waits.
+ * Two loops, each with its view of the navigation state, and no lock between them: what one
+ * tells the other is a key of the state, read without waiting. The loop that is not
+ * real-time evaluates and decides; a mitigation that commands the robot is run by the
+ * real-time one, which finds which in "recovery.diagnostic_manager.mitigation" and says how
+ * it ended in "recovery.diagnostic_manager.ended". Each is the latest value, told apart by
+ * its episode: one mitigation works at a time, so none is waiting when the next is written.
  *
- * While a mitigation works, or any diagnostic is an error, the progress of the mission is
- * held. What it is doing is on "recovery_status"; what mitigations tell people, on
- * "mitigation", with a last message of level DEBUG when the diagnostic is OK again.
- *
- * Other parameters: "recovery_manager.perception_topics" (the topics with the points of the
- * sensors; ["perceptions/points"]) and ".command_max_age" (s, 0.5: the oldest a command of
- * the controller may be for a reflex to take it as what moves the robot).
+ * What mitigations ask through the navigation state becomes an action on the system:
+ * "mission_cancel_requested" aborts the mission, "system_shutdown_requested" terminates
+ * EasyNav. While a mitigation works, or any diagnostic is an error, the progress of the
+ * mission is held. Who commands the robot is in "control_owner". The diagnostics of its
+ * plugins are also said on "diagnostics", and what mitigations tell people on "mitigation",
+ * with a last message of level DEBUG when the diagnostic is OK again.
  */
 class DiagnosticRecoveryManager : public easynav::RecoveryManagerBase
 {
@@ -103,59 +133,37 @@ public:
 
   /// @brief The mitigation at work, as the loop that decides knows it ("" for none). Not
   /// while that loop runs.
-  [[nodiscard]] std::string get_active_mitigation_name() const {return status_.active_mitigation;}
+  [[nodiscard]] std::string get_active_mitigation_name() const {return active_.mitigation;}
 
-  /// @brief What it says on "recovery_status". Not while the loop that decides runs.
-  [[nodiscard]] const crom::easynav_interfaces::msg::RecoveryStatus & get_status() const
-  {
-    return status_;
-  }
+  /// @brief What it works on, as it says it in the navigation state. Not while the loop that
+  /// decides runs.
+  [[nodiscard]] const ActiveMitigation & get_active() const {return active_;}
+
+  /// @brief Whether it holds the progress of the mission. Not while the loop that decides
+  /// runs.
+  [[nodiscard]] bool is_mission_held() const {return mission_held_;}
 
 protected:
-  void update(crom::Cycle & cycle) override;
-  bool update_rt(crom::Cycle & cycle) override;
+  void update(easynav::NavState & nav_state) override;
+  bool update_rt(easynav::NavState & nav_state) override;
 
 private:
-  using Notice = crom::easynav_interfaces::msg::RecoveryNotice;
-  using Status = crom::easynav_interfaces::msg::RecoveryStatus;
   using Log = crom::rcl_interfaces::msg::Log;
-
-  // What a loop reads of EasyNav: its own inputs, each read once per cycle.
-  struct Inputs
-  {
-    Inputs(crom::Component & component, const std::vector<std::string> & perception_topics);
-    void read(Situation & situation);
-
-    crom::In<crom::nav_msgs::msg::Odometry> robot_pose;
-    crom::In<crom::nav_msgs::msg::Goals> goals;
-    crom::In<crom::nav_msgs::msg::Path> path;
-    crom::In<crom::easynav_interfaces::msg::NavigationState> navigation;
-    crom::In<crom::geometry_msgs::msg::TwistStamped> controller_command;
-    std::vector<easynav::PointPerceptionsReader> perception_readers;
-    easynav::PointPerceptions perceptions;
-  };
-
-  class Deciding;
-  class RealTime;
-  friend class Deciding;
-  friend class RealTime;
 
   void load_reflexes();
   void load_evaluators();
   void load_mitigations();
 
   // The loop that decides.
-  void hear_the_real_time_loop();
-  void end_active_mitigation(bool failed, Situation & situation);
-  void try_select_mitigation(Situation & situation);
-  void handle_system_requests();
-  void update_mission_hold();
-  void tell(crom::Time now);
-  void publish_mitigation_resolved(crom::Time now, const std::string & name);
-  void log(std::uint8_t level, const std::string & text);
-
-  // The real-time loop.
-  void send_pending_end();
+  void reset_shared_state_on_first_cycle(easynav::NavState & nav_state);
+  void hear_the_real_time_loop(easynav::NavState & nav_state);
+  void end_active_mitigation(bool failed, easynav::NavState & nav_state);
+  void try_select_mitigation(easynav::NavState & nav_state);
+  void handle_system_requests(easynav::NavState & nav_state);
+  void update_mission_hold(easynav::NavState & nav_state);
+  void publish_diagnostics(easynav::NavState & nav_state);
+  void publish_mitigation_log(easynav::NavState & nav_state);
+  void publish_mitigation_resolved(const std::string & name);
 
   std::unique_ptr<pluginlib::ClassLoader<SafetyReflexBase>> safety_reflex_loader_;
   std::unique_ptr<pluginlib::ClassLoader<RecoveryEvaluatorBase>> evaluator_loader_;
@@ -166,62 +174,34 @@ private:
   // By priority.
   std::vector<std::shared_ptr<RecoveryMitigationBase>> mitigations_;
 
-  crom::Duration command_max_age_;
-
-  // ---- Between the loops, without locks.
-  // Which mitigation works, and who commands: from the loop that decides.
-  std::optional<crom::Shared<Status>> order_;
-  // The diagnostics of all of EasyNav: from the loop that decides.
-  std::optional<crom::Shared<DiagnosticArray>> table_for_rt_;
-  // How a mitigation ended, and what only the other loop can do: from the real-time one.
-  std::optional<crom::Mailbox<Notice>> notices_;
-  // What mitigations and reflexes say in real time, written by the other loop.
-  std::optional<crom::Mailbox<Log>> reports_;
-  std::optional<crom::Mailbox<DiagnosticStatus>> said_in_rt_;
+  // Which manager this is, of those of the process.
+  const std::uint64_t instance_id_ {next_instance_id_++};
+  static inline std::atomic<std::uint64_t> next_instance_id_ {1};
 
   // ---- Only the loop that decides.
-  std::unique_ptr<Deciding> deciding_;
-  std::optional<Inputs> inputs_;
-  std::optional<crom::In<DiagnosticArray>> diagnostics_in_;
+  bool first_cycle_ {true};
+  DiagnosticsReader diagnostics_;
+  // The keys of the diagnostics of its own plugins: what it says on "diagnostics".
+  std::vector<std::string> own_diagnostics_;
   std::optional<easynav::Diagnostics> said_;
-  DiagnosticsTable table_;
-  bool table_changed_ {false};
-  std::optional<crom::SharedWriter<Status>> order_writer_;
-  std::optional<crom::SharedWriter<DiagnosticArray>> table_writer_;
-  std::optional<crom::MailboxReceiver<Notice>> notice_receiver_;
-  std::optional<crom::MailboxReceiver<Log>> report_receiver_;
-  std::optional<crom::MailboxReceiver<DiagnosticStatus>> said_receiver_;
-  std::optional<crom::Out<Status>> status_out_;
-  std::optional<easynav::TextView> status_view_;
   std::optional<crom::Out<Log>> mitigation_out_;
-  Status status_;
-  std::optional<Status> told_;
+  std::uint64_t last_published_report_seq_ {0};
+  ActiveMitigation active_;
   std::shared_ptr<RecoveryMitigationBase> active_mitigation_;
-  // A mitigation that fails on a diagnostic is not tried on it again until it is OK.
+  // The key of the diagnostic the active mitigation was selected for.
+  std::string active_diagnostic_key_;
+  // By key of diagnostic: a mitigation that fails on one is not tried on it again until it
+  // is OK.
   std::unordered_map<std::string, std::unordered_set<std::string>> excluded_mitigations_;
-  std::unordered_set<std::string> names_with_mitigation_history_;
-  bool cancel_requested_ {false};
-  std::optional<std::string> shutdown_reason_;
+  std::unordered_set<std::string> keys_with_mitigation_history_;
   bool shutdown_requested_ {false};
+  bool mission_held_ {false};
   bool first_hold_update_ {true};
-  crom::Throttle rarely_ {std::chrono::seconds(1)};
 
   // ---- Only the real-time loop.
-  std::unique_ptr<RealTime> real_time_;
-  std::optional<Inputs> rt_inputs_;
-  std::optional<crom::SharedReader<Status>> order_reader_;
-  std::optional<crom::SharedReader<DiagnosticArray>> table_reader_;
-  DiagnosticsTable rt_table_;
-  std::uint64_t rt_table_seq_ {0};
-  std::optional<crom::MailboxSender<Notice>> notice_sender_;
-  std::optional<crom::MailboxSender<Log>> report_sender_;
-  std::optional<crom::MailboxSender<DiagnosticStatus>> said_sender_;
   std::shared_ptr<RecoveryMitigationBase> running_mitigation_;
   std::uint64_t running_episode_ {0};
   std::uint64_t seen_episode_ {0};
-  std::optional<Notice> pending_end_;
-  std::optional<crom::geometry_msgs::msg::TwistStamped> takeover_command_;
-  crom::Throttle rt_rarely_ {std::chrono::seconds(1)};
 };
 
 }  // namespace easynav_diagnostic_recovery

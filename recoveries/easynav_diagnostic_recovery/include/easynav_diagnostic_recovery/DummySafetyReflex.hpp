@@ -35,8 +35,8 @@ public:
   void on_initialize() override;
 
 protected:
-  bool check(Situation & situation) override;
-  void mitigate(Situation & situation) override;
+  bool check(easynav::NavState & nav_state) override;
+  void mitigate(easynav::NavState & nav_state) override;
 
 private:
   bool trigger_ {false};

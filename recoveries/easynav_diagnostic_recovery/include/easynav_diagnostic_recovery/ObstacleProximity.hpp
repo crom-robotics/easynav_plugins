@@ -21,7 +21,10 @@
 
 #include <limits>
 
-#include "easynav_diagnostic_recovery/Situation.hpp"
+#include "crom/crom.hpp"
+
+#include "easynav_common/types/NavState.hpp"
+#include "easynav_sensors/types/PointPerception.hpp"
 
 namespace easynav_diagnostic_recovery
 {
@@ -48,14 +51,22 @@ struct ObstacleProximity
  * mitigations that reason about proximity apart from the current motion: whether it is safe
  * to resume, or which way to retreat.
  *
- * @param situation The situation of the cycle: its perceptions and its transforms.
+ * @param perceptions The points of the sensors (RecoveryPluginBase::point_perceptions()).
+ * @param tf The transforms of who asks, as its loop sees them (RecoveryPluginBase::tf()).
  * @param z_min Points below this height (robot frame) are ignored, e.g. the ground.
  * @param z_max Points above this height (robot frame) are ignored, e.g. above the robot.
  * @return Distance and bearing of the nearest point; distance = +infinity if no point is in
  * range (see ObstacleProximity::perceived).
  */
 ObstacleProximity compute_nearest_obstacle(
-  const Situation & situation,
+  const easynav::PointPerceptions & perceptions, crom::Tf & tf,
+  double z_min = -std::numeric_limits<double>::infinity(),
+  double z_max = std::numeric_limits<double>::infinity());
+
+/// @brief The same, with every point perception of the navigation state. It looks the
+/// perceptions up (a lock, a list): not for a real-time step, which keeps a reader.
+ObstacleProximity compute_nearest_obstacle(
+  const easynav::NavState & nav_state, crom::Tf & tf,
   double z_min = -std::numeric_limits<double>::infinity(),
   double z_max = std::numeric_limits<double>::infinity());
 
@@ -67,7 +78,8 @@ ObstacleProximity compute_nearest_obstacle(
  * it moves towards count. Used to check that a straight escape (forward or backward) is
  * clear.
  *
- * @param situation The situation of the cycle: its perceptions and its transforms.
+ * @param perceptions The points of the sensors (RecoveryPluginBase::point_perceptions()).
+ * @param tf The transforms of who asks, as its loop sees them (RecoveryPluginBase::tf()).
  * @param direction +1 to move forward, -1 backward.
  * @param robot_radius The circumscribed radius of the robot (m).
  * @param z_min Points below this height (robot frame) are ignored.
@@ -76,7 +88,15 @@ ObstacleProximity compute_nearest_obstacle(
  * Without any valid perception, 0 (nothing says it is clear).
  */
 double free_distance_along_x(
-  const Situation & situation, int direction, double robot_radius,
+  const easynav::PointPerceptions & perceptions, crom::Tf & tf, int direction,
+  double robot_radius,
+  double z_min = -std::numeric_limits<double>::infinity(),
+  double z_max = std::numeric_limits<double>::infinity());
+
+/// @brief The same, with every point perception of the navigation state. Not for a
+/// real-time step.
+double free_distance_along_x(
+  const easynav::NavState & nav_state, crom::Tf & tf, int direction, double robot_radius,
   double z_min = -std::numeric_limits<double>::infinity(),
   double z_max = std::numeric_limits<double>::infinity());
 

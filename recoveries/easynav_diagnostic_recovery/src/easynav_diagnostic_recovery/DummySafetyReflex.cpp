@@ -26,7 +26,7 @@ void DummySafetyReflex::on_initialize()
   throw_in_check_ = parameter("throw_in_check", false);
 }
 
-bool DummySafetyReflex::check([[maybe_unused]] Situation & situation)
+bool DummySafetyReflex::check([[maybe_unused]] easynav::NavState & nav_state)
 {
   if (throw_in_check_) {
     throw std::runtime_error("dummy reflex told to throw");
@@ -34,9 +34,9 @@ bool DummySafetyReflex::check([[maybe_unused]] Situation & situation)
   return trigger_;
 }
 
-void DummySafetyReflex::mitigate(Situation & situation)
+void DummySafetyReflex::mitigate(easynav::NavState & nav_state)
 {
-  stop_robot(situation);
+  stop_robot(nav_state);
 }
 
 }  // namespace easynav_diagnostic_recovery

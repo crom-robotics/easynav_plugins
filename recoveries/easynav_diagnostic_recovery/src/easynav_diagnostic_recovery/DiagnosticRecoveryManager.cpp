@@ -16,8 +16,6 @@
 #include "easynav_diagnostic_recovery/DiagnosticRecoveryManager.hpp"
 
 #include <algorithm>
-#include <atomic>
-#include <cmath>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -25,9 +23,7 @@
 #include <utility>
 #include <vector>
 
-#include "easynav_common/InternalTopics.hpp"
 #include "easynav_common/Time.hpp"
-#include "easynav_core/VelocityCommand.hpp"
 
 namespace easynav_diagnostic_recovery
 {
@@ -35,9 +31,8 @@ namespace easynav_diagnostic_recovery
 namespace
 {
 
-// Room for what crosses the loops: taken once, when the manager is made.
-constexpr std::size_t kNotices = 16;
-constexpr std::size_t kSaid = 32;
+// "control_owner" while the mitigation <name> commands: "recovery:<name>".
+const char kRecoveryOwner[] = "recovery:";
 
 // A plugin unloaded with its library still referenced by a loader crashes at exit: the
 // loaders are kept for the life of the process.
@@ -47,13 +42,6 @@ void keep_libraries_loaded(std::shared_ptr<void> loader)
   static std::mutex holder_mutex;
   std::lock_guard<std::mutex> lock(holder_mutex);
   holder->push_back(std::move(loader));
-}
-
-// What is between the loops has a name of its own in the process.
-std::string instance_name(const std::string & plugin, const char * what)
-{
-  static std::atomic<std::uint64_t> next {1};
-  return plugin + "." + what + "." + std::to_string(next++);
 }
 
 template<typename PluginT>
@@ -77,185 +65,69 @@ std::shared_ptr<PluginT> load_plugin(
   return instance;
 }
 
-}  // namespace
+// What a diagnostic is called for people: its name, or its key if it has none.
+const std::string & name_of(const DiagnosticEntry & entry)
+{
+  return entry.status->name.empty() ? *entry.key : entry.status->name;
+}
 
-std::string to_text(const crom::easynav_interfaces::msg::RecoveryStatus & status)
+std::string to_text(const DiagnosticStatus & status)
 {
   std::ostringstream ret;
-  ret << "Control: " << status.control_owner;
-  if (status.active_mitigation.empty()) {
-    ret << ", no mitigation at work";
-  } else {
-    ret << ", mitigation [" << status.active_mitigation << "] at work for [" <<
-      status.active_diagnostic << "] (#" << status.episode << ")";
+  switch (status.level) {
+    case DiagnosticStatus::OK: ret << "OK"; break;
+    case DiagnosticStatus::WARN: ret << "WARN"; break;
+    case DiagnosticStatus::ERROR: ret << "ERROR"; break;
+    case DiagnosticStatus::STALE: ret << "STALE"; break;
+    default: ret << "UNKNOWN(" << static_cast<int>(status.level) << ")"; break;
   }
-  ret << ", mission " << (status.mission_held ? "held" : "not held");
-  if (!status.reconfigured_parameters.empty()) {
-    ret << ", changed:";
-    for (const auto & parameter : status.reconfigured_parameters) {
-      ret << " " << parameter;
+  ret << " [" << status.name << "]";
+  if (!status.hardware_id.empty()) {
+    ret << " (" << status.hardware_id << ")";
+  }
+  ret << ": " << status.message;
+  if (!status.values.empty()) {
+    ret << " {";
+    for (std::size_t i = 0; i < status.values.size(); ++i) {
+      ret << (i > 0 ? ", " : "") << status.values[i].key << "=" << status.values[i].value;
     }
+    ret << "}";
   }
   return ret.str();
 }
 
-// ---------------------------------------------------------------------------------------
-// What each loop reads
-
-DiagnosticRecoveryManager::Inputs::Inputs(
-  crom::Component & component, const std::vector<std::string> & perception_topics)
-: robot_pose(component.connect_in<crom::nav_msgs::msg::Odometry>(
-      "odometry/filtered", easynav::internal_input())),
-  goals(component.connect_in<crom::nav_msgs::msg::Goals>("goals", easynav::internal_input())),
-  path(component.connect_in<crom::nav_msgs::msg::Path>("plan", easynav::internal_input())),
-  navigation(component.connect_in<crom::easynav_interfaces::msg::NavigationState>(
-      "navigation_state", easynav::internal_input())),
-  controller_command(component.connect_in<crom::geometry_msgs::msg::TwistStamped>(
-      easynav::kControllerVelocityTopic, easynav::internal_input()))
+// How the keys of the recovery system are shown by NavState::debug_string().
+void register_printers()
 {
-  for (const auto & topic : perception_topics) {
-    perception_readers.emplace_back(component, topic);
-  }
+  easynav::NavState::register_printer<DiagnosticStatus>(
+    [](const DiagnosticStatus & status) {return to_text(status);});
+  easynav::NavState::register_printer<ActiveMitigation>(
+    [](const ActiveMitigation & active) {return to_text(active);});
+  easynav::NavState::register_printer<MitigationEnd>(
+    [](const MitigationEnd & end) {
+      return "#" + std::to_string(end.episode) + (end.failed ? " failed" : " succeeded");
+    });
+  easynav::NavState::register_printer<MitigationReport>(
+    [](const MitigationReport & report) {
+      return "#" + std::to_string(report.seq) + " [" + report.log.name + "] " + report.log.msg;
+    });
 }
 
-void
-DiagnosticRecoveryManager::Inputs::read(Situation & situation)
+}  // namespace
+
+std::string to_text(const ActiveMitigation & active)
 {
-  situation.robot_pose = robot_pose.get();
-  situation.goals = goals.get();
-  situation.path = path.get();
-  situation.navigation = navigation.get();
-  situation.controller_command = controller_command.get();
-  perceptions.clear();
-  for (auto & reader : perception_readers) {
-    const auto & read = reader.read();
-    perceptions.insert(perceptions.end(), read.begin(), read.end());
+  if (active.mitigation.empty()) {
+    return "no mitigation at work";
   }
-  situation.perceptions = &perceptions;
+  std::ostringstream ret;
+  ret << "mitigation [" << active.mitigation << "] at work for [" << active.diagnostic <<
+    "] (#" << active.episode << ")";
+  if (active.requires_control) {
+    ret << ", commanding the robot";
+  }
+  return ret.str();
 }
-
-// ---------------------------------------------------------------------------------------
-// What a plugin can do from each loop
-
-class DiagnosticRecoveryManager::Deciding : public Actions
-{
-public:
-  explicit Deciding(DiagnosticRecoveryManager & manager)
-  : manager_(manager) {}
-
-  void say(const DiagnosticStatus & status) override
-  {
-    manager_.said_->report(status);
-    manager_.table_changed_ = manager_.table_.set(status) || manager_.table_changed_;
-  }
-
-  void command_velocity(const crom::geometry_msgs::msg::TwistStamped &) override
-  {
-    throw std::logic_error(
-            "only a mitigation that requires control commands the robot (requires_control())");
-  }
-
-  void override_velocity(const crom::geometry_msgs::msg::TwistStamped &) override
-  {
-    throw std::logic_error("only a safety reflex overrides the velocity command");
-  }
-
-  void report(
-    crom::Time now, std::uint8_t level, const std::string & name,
-    const std::string & text) override
-  {
-    manager_.log(level, text);
-    Log entry;
-    entry.stamp = easynav::to_stamp(now);
-    entry.level = level;
-    entry.name = name;
-    entry.msg = text;
-    manager_.mitigation_out_->set(entry);
-  }
-
-  void cancel_mission() override {manager_.cancel_requested_ = true;}
-
-  void shutdown(const std::string & reason) override
-  {
-    if (!manager_.shutdown_reason_) {
-      manager_.shutdown_reason_ = reason;
-    }
-  }
-
-private:
-  DiagnosticRecoveryManager & manager_;
-};
-
-class DiagnosticRecoveryManager::RealTime : public Actions
-{
-public:
-  explicit RealTime(DiagnosticRecoveryManager & manager)
-  : manager_(manager) {}
-
-  void say(const DiagnosticStatus & status) override
-  {
-    send(*manager_.said_sender_, status, "a diagnostic");
-  }
-
-  void command_velocity(const crom::geometry_msgs::msg::TwistStamped & cmd) override
-  {
-    manager_.command_velocity(cmd);
-    manager_.takeover_command_ = cmd;
-  }
-
-  void override_velocity(const crom::geometry_msgs::msg::TwistStamped & cmd) override
-  {
-    manager_.override_velocity(cmd);
-  }
-
-  void report(
-    crom::Time now, std::uint8_t level, const std::string & name,
-    const std::string & text) override
-  {
-    // Written by the other loop: the log and "mitigation" are no work for this one.
-    Log entry;
-    entry.stamp = easynav::to_stamp(now);
-    entry.level = level;
-    entry.name = name;
-    entry.msg = text;
-    send(*manager_.report_sender_, entry, "a report");
-  }
-
-  void cancel_mission() override
-  {
-    Notice notice;
-    notice.kind = Notice::CANCEL_MISSION;
-    send(*manager_.notice_sender_, notice, "a request to cancel the mission");
-  }
-
-  void shutdown(const std::string & reason) override
-  {
-    Notice notice;
-    notice.kind = Notice::SHUTDOWN;
-    notice.text = reason;
-    send(*manager_.notice_sender_, notice, "a request to shut down");
-  }
-
-private:
-  template<typename T>
-  void send(crom::MailboxSender<T> & sender, const T & message, const char * what)
-  {
-    bool sent = false;
-    try {
-      sent = sender.send(message);
-    } catch (const crom::Error &) {
-      // Too large for its place: lost, and said below.
-    }
-    if (!sent && manager_.rt_rarely_()) {
-      manager_.get_component().error(
-        "The real-time loop of the recovery system could not hand over %s: lost", what);
-    }
-  }
-
-  DiagnosticRecoveryManager & manager_;
-};
-
-// ---------------------------------------------------------------------------------------
 
 DiagnosticRecoveryManager::DiagnosticRecoveryManager() = default;
 
@@ -283,50 +155,14 @@ DiagnosticRecoveryManager::on_initialize()
   mitigation_loader_ = std::make_unique<pluginlib::ClassLoader<RecoveryMitigationBase>>(
     "easynav_diagnostic_recovery", "easynav_diagnostic_recovery::RecoveryMitigationBase");
 
-  const double command_max_age = parameter("command_max_age", 0.5);
-  if (!std::isfinite(command_max_age) || command_max_age <= 0.0) {
-    throw std::runtime_error(
-            "Invalid parameter: " + get_plugin_name() + ".command_max_age = " +
-            std::to_string(command_max_age) + " (> 0)");
-  }
-  command_max_age_ = crom::Duration::from_seconds(command_max_age);
-  const auto perception_topics = parameter(
-    "perception_topics", std::vector<std::string>{easynav::kPointPerceptionsTopic});
+  register_printers();
 
-  // Between the loops.
-  const auto & name = get_plugin_name();
-  order_.emplace(instance_name(name, "order"));
-  table_for_rt_.emplace(instance_name(name, "diagnostics"));
-  notices_.emplace(instance_name(name, "notices"), kNotices);
-  reports_.emplace(instance_name(name, "reports"), kSaid);
-  said_in_rt_.emplace(instance_name(name, "said"), kSaid);
-
-  // The loop that decides.
-  deciding_ = std::make_unique<Deciding>(*this);
-  inputs_.emplace(component, perception_topics);
-  diagnostics_in_.emplace(component.connect_in<DiagnosticArray>(easynav::kDiagnosticsTopic));
   said_.emplace(component);
-  order_writer_.emplace(order_->writer());
-  table_writer_.emplace(table_for_rt_->writer());
-  notice_receiver_.emplace(notices_->receiver());
-  report_receiver_.emplace(reports_->receiver());
-  said_receiver_.emplace(said_in_rt_->receiver());
-  status_out_.emplace(component.connect_out<Status>(kRecoveryStatusTopic));
-  status_view_.emplace(component, kRecoveryStatusTopic);
   crom::Options kept;
-  kept.history = 32;  // Every report reaches who reads, not only the last one.
+  kept.history = 32;  // Whoever reads gets the last ones, not only the latest.
   mitigation_out_.emplace(component.connect_out<Log>(kMitigationTopic, kept));
-  status_ = Status{};
-  status_.control_owner = kControllerOwner;
-
-  // The real-time loop.
-  real_time_ = std::make_unique<RealTime>(*this);
-  rt_inputs_.emplace(component, perception_topics);
-  order_reader_.emplace(order_->reader());
-  table_reader_.emplace(table_for_rt_->reader());
-  notice_sender_.emplace(notices_->sender());
-  report_sender_.emplace(reports_->sender());
-  said_sender_.emplace(said_in_rt_->sender());
+  active_ = ActiveMitigation{};
+  active_.instance = instance_id_;
 
   load_reflexes();
   load_evaluators();
@@ -343,6 +179,7 @@ DiagnosticRecoveryManager::load_reflexes()
     safety_reflexes_.push_back(
       load_plugin(*safety_reflex_loader_, get_component(), "SafetyReflexBase", prefix + type,
       plugin));
+    own_diagnostics_.push_back(keys::kDiagnostics + "." + prefix + type);
   }
 }
 
@@ -356,6 +193,7 @@ DiagnosticRecoveryManager::load_evaluators()
     evaluators_.push_back(
       load_plugin(*evaluator_loader_, get_component(), "RecoveryEvaluatorBase", prefix + type,
       plugin));
+    own_diagnostics_.push_back(keys::kDiagnostics + "." + prefix + type);
   }
 }
 
@@ -405,67 +243,97 @@ DiagnosticRecoveryManager::on_deactivate()
 // The loop that decides
 
 void
-DiagnosticRecoveryManager::log(std::uint8_t level, const std::string & text)
+DiagnosticRecoveryManager::reset_shared_state_on_first_cycle(easynav::NavState & nav_state)
 {
-  auto & component = get_component();
-  switch (level) {
-    case Log::DEBUG: component.debug(text); break;
-    case Log::WARN: component.warn(text); break;
-    case Log::ERROR: component.error(text); break;
-    case Log::FATAL: component.fatal(text); break;
-    case Log::INFO:
-    default: component.info(text); break;
+  if (!first_cycle_) {
+    return;
+  }
+  first_cycle_ = false;
+
+  // Another manager worked on this state before (EasyNav was configured again): what it
+  // left is of plugins that are gone.
+  const bool replaces_another = nav_state.has(keys::kManagerInstance) &&
+    nav_state.get<std::uint64_t>(keys::kManagerInstance) != instance_id_;
+  nav_state.set(keys::kManagerInstance, instance_id_);
+  if (replaces_another || !nav_state.has(keys::kControlOwner)) {
+    nav_state.set(keys::kControlOwner, kControllerOwner);
+  }
+  nav_state.set(keys::kActiveMitigation, active_);
+  if (!replaces_another) {
+    return;
+  }
+
+  // The diagnostics of the plugins of the manager before are not errors any more. Those of
+  // the rest of EasyNav stay, and so does the group: its members are added once. Evaluators
+  // write theirs again in this cycle, and safety reflexes when they see theirs changed.
+  const std::string own = keys::kDiagnostics + "." + get_plugin_name() + ".";
+  for (const std::string & key : nav_state.get_group_keys(keys::kDiagnostics)) {
+    if (key.rfind(own, 0) != 0 || !nav_state.has(key)) {continue;}
+    DiagnosticStatus status = nav_state.get<DiagnosticStatus>(key);
+    if (status.level == DiagnosticStatus::OK) {continue;}
+    status.level = DiagnosticStatus::OK;
+    status.message = "cleared: the recovery system started again";
+    status.values.clear();
+    nav_state.set(key, status);
+  }
+  // What a mitigation of the manager before told was already told.
+  if (nav_state.has(keys::kPendingReport)) {
+    last_published_report_seq_ = nav_state.get<MitigationReport>(keys::kPendingReport).seq;
   }
 }
 
 void
-DiagnosticRecoveryManager::hear_the_real_time_loop()
+DiagnosticRecoveryManager::hear_the_real_time_loop(easynav::NavState & nav_state)
 {
-  // What reflexes said: theirs are diagnostics of this manager as the evaluators' are.
-  said_receiver_->drain(
-    [this](const DiagnosticStatus & status) {
-      said_->report(status);
-      table_changed_ = table_.set(status) || table_changed_;
-    });
-  // What mitigations told people while they commanded the robot.
-  report_receiver_->drain(
-    [this](const Log & entry) {
-      log(entry.level, entry.msg);
-      mitigation_out_->set(entry);
-    });
+  // How the mitigation that commands the robot ended. The latest value, told apart by its
+  // episode: heard once, and never taken for the end of another.
+  if (!active_mitigation_ || !active_mitigation_->requires_control() ||
+    !nav_state.has(keys::kMitigationEnded))
+  {
+    return;
+  }
+  const auto & ended = nav_state.get<MitigationEnd>(keys::kMitigationEnded);
+  if (ended.instance == instance_id_ && ended.episode == active_.episode) {
+    end_active_mitigation(ended.failed, nav_state);
+  }
 }
 
 void
-DiagnosticRecoveryManager::end_active_mitigation(bool failed, Situation & situation)
+DiagnosticRecoveryManager::end_active_mitigation(bool failed, easynav::NavState & nav_state)
 {
   if (!active_mitigation_) {return;}
   if (failed) {
-    excluded_mitigations_[status_.active_diagnostic].insert(
-      active_mitigation_->get_plugin_name());
+    excluded_mitigations_[active_diagnostic_key_].insert(active_mitigation_->get_plugin_name());
   }
+  // One that commands the robot was stopped where it ran: in the real-time loop.
   if (!active_mitigation_->requires_control()) {
-    active_mitigation_->internal_stop(situation);
+    active_mitigation_->internal_stop(nav_state);
+    publish_mitigation_log(nav_state);
   }
   active_mitigation_.reset();
-  status_.active_mitigation.clear();
-  status_.active_diagnostic.clear();
-  status_.control_owner = kControllerOwner;
+  active_diagnostic_key_.clear();
+  active_.mitigation.clear();
+  active_.diagnostic.clear();
+  active_.requires_control = false;
+  nav_state.set(keys::kActiveMitigation, active_);
 }
 
 void
-DiagnosticRecoveryManager::try_select_mitigation(Situation & situation)
+DiagnosticRecoveryManager::try_select_mitigation(easynav::NavState & nav_state)
 {
-  for (const auto & status : table_.all()) {
+  for (const DiagnosticEntry & entry : diagnostics_.read(nav_state).entries()) {
+    const std::string & key = *entry.key;
+    const DiagnosticStatus & status = *entry.status;
     if (status.level == DiagnosticStatus::OK) {
       // Resolved: whatever failed on it gets another chance if it comes back.
-      excluded_mitigations_.erase(status.name);
-      if (names_with_mitigation_history_.erase(status.name) > 0) {
-        publish_mitigation_resolved(situation.now, status.name);
+      excluded_mitigations_.erase(key);
+      if (keys_with_mitigation_history_.erase(key) > 0) {
+        publish_mitigation_resolved(name_of(entry));
       }
       continue;
     }
 
-    const auto & excluded = excluded_mitigations_[status.name];
+    const auto & excluded = excluded_mitigations_[key];
     for (auto & mitigation : mitigations_) {
       if (!mitigation->can_handle(status)) {
         continue;
@@ -476,64 +344,105 @@ DiagnosticRecoveryManager::try_select_mitigation(Situation & situation)
 
       get_component().info(
         "Selecting mitigation [%s] for diagnostic [%s]: %s", mitigation->get_plugin_name().c_str(),
-        status.name.c_str(), status.message.c_str());
+        name_of(entry).c_str(), status.message.c_str());
       active_mitigation_ = mitigation;
-      status_.active_mitigation = mitigation->get_plugin_name();
-      status_.active_diagnostic = status.name;
-      status_.episode += 1;
-      names_with_mitigation_history_.insert(status.name);
-      if (mitigation->requires_control()) {
-        // The real-time loop starts it when it is told: it is who commands the robot.
-        status_.control_owner = std::string("recovery:") + mitigation->get_plugin_name();
+      active_diagnostic_key_ = key;
+      active_.mitigation = mitigation->get_plugin_name();
+      active_.diagnostic = name_of(entry);
+      active_.requires_control = mitigation->requires_control();
+      active_.episode += 1;
+      keys_with_mitigation_history_.insert(key);
+      if (active_.requires_control) {
+        // Who commands first, then the order: the real-time loop, which starts it and gives
+        // the control back when it ends, never does so before this is written.
+        nav_state.set(keys::kControlOwner, kRecoveryOwner + active_.mitigation);
       } else {
-        mitigation->internal_start(situation);
+        mitigation->internal_start(nav_state);
+        publish_mitigation_log(nav_state);
       }
+      nav_state.set(keys::kActiveMitigation, active_);
       return;
     }
   }
 }
 
 void
-DiagnosticRecoveryManager::handle_system_requests()
+DiagnosticRecoveryManager::handle_system_requests(easynav::NavState & nav_state)
 {
-  if (cancel_requested_) {
+  // A mitigation asked for the mission to be aborted.
+  if (nav_state.has(keys::kMissionCancelRequested) &&
+    nav_state.get<bool>(keys::kMissionCancelRequested))
+  {
     std::string reason;
-    for (const auto & status : table_.all()) {
-      if (status.level >= DiagnosticStatus::ERROR) {
+    for (const DiagnosticEntry & entry : diagnostics_.read(nav_state).entries()) {
+      if (entry.status->level >= DiagnosticStatus::ERROR) {
         if (!reason.empty()) {reason += "; ";}
-        reason += status.name + " (" + status.message + ")";
+        reason += name_of(entry) + " (" + entry.status->message + ")";
       }
     }
     if (reason.empty()) {reason = "mission cancelled by recovery escalation";}
     abort_mission(reason);
-    cancel_requested_ = false;
+    nav_state.set(keys::kMissionCancelRequested, false);
   }
 
-  if (!shutdown_requested_ && shutdown_reason_) {
+  // A mitigation asked for EasyNav to terminate: asked of the system once.
+  if (!shutdown_requested_ && nav_state.has(keys::kSystemShutdownRequested) &&
+    nav_state.get<bool>(keys::kSystemShutdownRequested))
+  {
     shutdown_requested_ = true;
-    request_shutdown(shutdown_reason_->empty() ? "unrecoverable diagnostic" : *shutdown_reason_);
+    const std::string reason = nav_state.has(keys::kSystemShutdownReason) ?
+      nav_state.get<std::string>(keys::kSystemShutdownReason) : std::string();
+    request_shutdown(reason.empty() ? "unrecoverable diagnostic" : reason);
   }
 }
 
 void
-DiagnosticRecoveryManager::update_mission_hold()
+DiagnosticRecoveryManager::update_mission_hold(easynav::NavState & nav_state)
 {
   // Held while a mitigation works and while any diagnostic is an error: the robot pose may
   // not be trustworthy enough to take a goal as reached.
-  const bool hold = static_cast<bool>(active_mitigation_) || table_.any_error();
-  if (hold != status_.mission_held || first_hold_update_) {
+  const bool hold =
+    static_cast<bool>(active_mitigation_) || diagnostics_.read(nav_state).any_error();
+  if (hold != mission_held_ || first_hold_update_) {
     hold_mission_progress(hold);
-    status_.mission_held = hold;
+    mission_held_ = hold;
     first_hold_update_ = false;
   }
 }
 
 void
-DiagnosticRecoveryManager::publish_mitigation_resolved(crom::Time now, const std::string & name)
+DiagnosticRecoveryManager::publish_diagnostics(easynav::NavState & nav_state)
+{
+  // Those of its own plugins: each part of EasyNav says its own on "diagnostics".
+  for (const std::string & key : own_diagnostics_) {
+    if (nav_state.has(key)) {
+      said_->report(nav_state.get<DiagnosticStatus>(key));
+    }
+  }
+  said_->publish(cycle_now());
+}
+
+void
+DiagnosticRecoveryManager::publish_mitigation_log(easynav::NavState & nav_state)
+{
+  if (!nav_state.has(keys::kPendingReport)) {
+    return;
+  }
+  // One slot, not a queue: its number tells a new report from the one already published.
+  const auto & report = nav_state.get<MitigationReport>(keys::kPendingReport);
+  if (report.seq == last_published_report_seq_) {
+    return;
+  }
+  last_published_report_seq_ = report.seq;
+  mitigation_out_->set(report.log);
+}
+
+void
+DiagnosticRecoveryManager::publish_mitigation_resolved(const std::string & name)
 {
   // Level DEBUG, which no report has: who shows the reports clears them with it.
   Log entry;
-  entry.stamp = easynav::to_stamp(now);
+  entry.stamp = easynav::to_stamp(cycle_now());
   entry.level = Log::DEBUG;
   entry.name = get_component().name();
   entry.msg = name + " resolved: mitigation finished";
@@ -541,193 +450,85 @@ DiagnosticRecoveryManager::publish_mitigation_resolved(crom::Time now, const std
 }
 
 void
-DiagnosticRecoveryManager::tell(crom::Time now)
+DiagnosticRecoveryManager::update(easynav::NavState & nav_state)
 {
-  said_->publish(now);
+  reset_shared_state_on_first_cycle(nav_state);
 
-  if (table_changed_) {
-    table_changed_ = false;
-    auto & array = table_writer_->write();
-    array.status = table_.all();
-    try {
-      table_writer_->publish();
-    } catch (const crom::Error & e) {
-      if (rarely_()) {
-        get_component().error(
-          "The diagnostics do not fit where the real-time loop reads them (%s): it goes on "
-          "with the ones it had", e.what());
-      }
-    }
-  }
-
-  if (!told_ || !(told_->control_owner == status_.control_owner &&
-    told_->active_mitigation == status_.active_mitigation &&
-    told_->active_diagnostic == status_.active_diagnostic &&
-    told_->episode == status_.episode && told_->mission_held == status_.mission_held &&
-    told_->reconfigured_parameters == status_.reconfigured_parameters))
-  {
-    status_.header.stamp = easynav::to_stamp(now);
-    order_writer_->write() = status_;
-    order_writer_->publish();
-    status_out_->set(status_);
-    told_ = status_;
-  }
-  status_view_->show(
-    [this](bool) {return std::optional<std::string>(to_text(status_));});
-}
-
-void
-DiagnosticRecoveryManager::update(crom::Cycle & cycle)
-{
-  Situation situation;
-  situation.now = cycle.now();
-  situation.cycle = &cycle;
-  situation.command_max_age = command_max_age_;
-  situation.diagnostics = &table_;
-  situation.tf = &get_tf();
-  situation.actions = deciding_.get();
-  inputs_->read(situation);
-
-  // What the rest of EasyNav said since the last cycle, each writer its own.
-  diagnostics_in_->drain(
-    [this](const DiagnosticArray & array, const crom::SampleInfo &) {
-      table_changed_ = table_.merge(array) || table_changed_;
-    });
-  hear_the_real_time_loop();
-
-  // How the mitigation that commanded the robot ended, and what it asked for.
-  bool was_active = static_cast<bool>(active_mitigation_);
-  notice_receiver_->drain(
-    [&](const Notice & notice) {
-      switch (notice.kind) {
-        case Notice::MITIGATION_ENDED:
-          if (active_mitigation_ && notice.episode == status_.episode) {
-            end_active_mitigation(notice.result == Notice::FAILED, situation);
-          }
-          break;
-        case Notice::CANCEL_MISSION:
-          cancel_requested_ = true;
-          break;
-        case Notice::SHUTDOWN:
-          if (!shutdown_reason_) {shutdown_reason_ = notice.text;}
-          break;
-        default:
-          break;
-      }
-    });
-  situation.control_owner = status_.control_owner;
+  const bool was_active = static_cast<bool>(active_mitigation_);
+  hear_the_real_time_loop(nav_state);
 
   for (auto & evaluator : evaluators_) {
-    evaluator->internal_update(cycle, situation);
+    evaluator->internal_update(nav_state);
   }
 
   if (active_mitigation_) {
     // One that commands the robot is run by the real-time loop, which tells how it ended.
     if (!active_mitigation_->requires_control()) {
-      const RecoveryStatus result = active_mitigation_->internal_cycle(situation);
+      const RecoveryStatus result = active_mitigation_->internal_cycle(nav_state);
+      publish_mitigation_log(nav_state);
       if (result != RecoveryStatus::RUNNING) {
-        end_active_mitigation(result == RecoveryStatus::FAILED, situation);
+        end_active_mitigation(result == RecoveryStatus::FAILED, nav_state);
       }
     }
   } else if (!was_active) {
-    // Never in a cycle in which a mitigation was at work.
-    try_select_mitigation(situation);
+    // Never in a cycle in which a mitigation was at work: its diagnostic may not have been
+    // evaluated again yet.
+    try_select_mitigation(nav_state);
   }
 
-  handle_system_requests();
-  update_mission_hold();
-  // What the system changed at the request of a recovery system, until it is restored.
-  status_.reconfigured_parameters = get_reconfigured_parameters();
-  tell(situation.now);
+  handle_system_requests(nav_state);
+  update_mission_hold(nav_state);
+  publish_diagnostics(nav_state);
+  publish_mitigation_log(nav_state);
 }
 
 // ---------------------------------------------------------------------------------------
 // The real-time loop
 
-void
-DiagnosticRecoveryManager::send_pending_end()
-{
-  if (!pending_end_) {return;}
-  bool sent = false;
-  try {
-    sent = notice_sender_->send(*pending_end_);
-  } catch (const crom::Error &) {
-  }
-  if (sent) {
-    pending_end_.reset();
-  } else if (rt_rarely_()) {
-    // Tried again in the next cycle: the other loop waits for it.
-    get_component().error(
-      "The real-time loop of the recovery system could not tell how a mitigation ended yet");
-  }
-}
-
 bool
-DiagnosticRecoveryManager::update_rt(crom::Cycle & cycle)
+DiagnosticRecoveryManager::update_rt(easynav::NavState & nav_state)
 {
-  takeover_command_.reset();
-
-  Situation situation;
-  situation.now = cycle.now();
-  situation.cycle = &cycle;
-  situation.command_max_age = command_max_age_;
-  situation.tf = &get_rt_tf();
-  situation.actions = real_time_.get();
-  rt_inputs_->read(situation);
-
-  // The diagnostics, as the loop that decides last gave them.
-  if (const auto * table = table_reader_->get()) {
-    if (table_reader_->seq() != rt_table_seq_) {
-      rt_table_seq_ = table_reader_->seq();
-      rt_table_.clear();
-      rt_table_.merge(*table);
-    }
-  }
-  situation.diagnostics = &rt_table_;
-
-  // A mitigation that commands the robot was selected: started here, where it runs.
-  const Status * order = order_reader_->get();
-  if (order != nullptr && order->episode != seen_episode_) {
-    seen_episode_ = order->episode;
-    for (auto & mitigation : mitigations_) {
-      if (mitigation->requires_control() &&
-        mitigation->get_plugin_name() == order->active_mitigation)
-      {
-        running_mitigation_ = mitigation;
-        running_episode_ = order->episode;
-        situation.control_owner = std::string("recovery:") + mitigation->get_plugin_name();
-        mitigation->internal_start(situation);
-        break;
+  // A mitigation that commands the robot was selected: started here, where it runs. An
+  // order is acted on once (its episode), and only that of this manager.
+  if (nav_state.has(keys::kActiveMitigation)) {
+    const auto & order = nav_state.get<ActiveMitigation>(keys::kActiveMitigation);
+    if (order.instance == instance_id_ && order.episode != seen_episode_) {
+      seen_episode_ = order.episode;
+      if (order.requires_control) {
+        for (auto & mitigation : mitigations_) {
+          if (mitigation->requires_control() &&
+            mitigation->get_plugin_name() == order.mitigation)
+          {
+            running_mitigation_ = mitigation;
+            running_episode_ = order.episode;
+            mitigation->internal_start(nav_state);
+            break;
+          }
+        }
       }
     }
   }
 
   bool commanded = false;
   if (running_mitigation_) {
-    situation.control_owner =
-      std::string("recovery:") + running_mitigation_->get_plugin_name();
-    const RecoveryStatus result = running_mitigation_->internal_cycle(situation);
+    const RecoveryStatus result = running_mitigation_->internal_cycle(nav_state);
     if (result != RecoveryStatus::RUNNING) {
-      running_mitigation_->internal_stop(situation);
+      running_mitigation_->internal_stop(nav_state);
       running_mitigation_.reset();
-      Notice notice;
-      notice.kind = Notice::MITIGATION_ENDED;
-      notice.episode = running_episode_;
-      notice.result = result == RecoveryStatus::FAILED ? Notice::FAILED : Notice::SUCCEEDED;
-      pending_end_ = notice;
-      situation.control_owner = kControllerOwner;
+      // The control back first, then how it ended: the loop that decides writes
+      // "control_owner" again only after it heard this.
+      nav_state.set(keys::kControlOwner, kControllerOwner);
+      nav_state.set(
+        keys::kMitigationEnded,
+        MitigationEnd{instance_id_, running_episode_, result == RecoveryStatus::FAILED});
     }
     commanded = true;
   }
-  send_pending_end();
 
   // Reflexes run in every cycle, whoever commands the robot: they see what a mitigation
-  // just commanded, or else what the controller does.
-  if (takeover_command_) {
-    situation.takeover_command = &*takeover_command_;
-  }
+  // just proposed, or else what the controller did.
   for (auto & reflex : safety_reflexes_) {
-    if (reflex->internal_check_and_mitigate(situation)) {
+    if (reflex->internal_check_and_mitigate(nav_state)) {
       commanded = true;
     }
   }

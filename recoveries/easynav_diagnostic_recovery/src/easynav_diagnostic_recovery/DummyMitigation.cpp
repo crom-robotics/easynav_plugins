@@ -51,19 +51,19 @@ bool DummyMitigation::can_handle(const DiagnosticStatus & status) const
          (hardware_id_.empty() || status.hardware_id == hardware_id_);
 }
 
-void DummyMitigation::on_start(Situation & situation)
+void DummyMitigation::on_start(easynav::NavState & nav_state)
 {
   done_ = 0;
-  report(situation, Log::WARN, "DummyMitigation [" + get_plugin_name() + "]: started");
+  report(nav_state, Log::WARN, "DummyMitigation [" + get_plugin_name() + "]: started");
   if (cancel_mission_) {
-    cancel_mission(situation);
+    cancel_mission(nav_state);
   }
   if (!shutdown_reason_.empty()) {
-    request_shutdown(situation, shutdown_reason_);
+    request_shutdown(nav_state, shutdown_reason_);
   }
 }
 
-RecoveryStatus DummyMitigation::on_cycle(Situation & situation)
+RecoveryStatus DummyMitigation::on_cycle(easynav::NavState & nav_state)
 {
   if (throw_in_cycle_) {
     throw std::runtime_error("dummy mitigation told to throw");
@@ -71,22 +71,22 @@ RecoveryStatus DummyMitigation::on_cycle(Situation & situation)
   if (done_++ < cycles_) {
     if (requires_control_) {
       crom::geometry_msgs::msg::TwistStamped cmd;
-      cmd.header.stamp = easynav::to_stamp(situation.now);
+      cmd.header.stamp = easynav::to_stamp(now());
       cmd.header.frame_id = easynav::get_tf_info().robot_frame;
       cmd.twist.linear.x = linear_speed_;
-      command_velocity(situation, cmd);
+      command_velocity(nav_state, cmd);
     }
     return RecoveryStatus::RUNNING;
   }
   if (requires_control_) {
-    stop_robot(situation);
+    stop_robot(nav_state);
   }
   return should_fail_ ? RecoveryStatus::FAILED : RecoveryStatus::SUCCEEDED;
 }
 
-void DummyMitigation::on_stop(Situation & situation)
+void DummyMitigation::on_stop(easynav::NavState & nav_state)
 {
-  report(situation, Log::INFO, "DummyMitigation [" + get_plugin_name() + "]: stopped");
+  report(nav_state, Log::INFO, "DummyMitigation [" + get_plugin_name() + "]: stopped");
 }
 
 }  // namespace easynav_diagnostic_recovery
