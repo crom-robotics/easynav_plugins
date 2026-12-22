@@ -33,8 +33,6 @@ namespace easynav
 
 using easynav_diagnostic_recovery::DiagnosticStatus;
 using easynav_diagnostic_recovery::RecoveryStatus;
-using easynav_diagnostic_recovery::Situation;
-using easynav_diagnostic_recovery::value_of;
 using Log = crom::rcl_interfaces::msg::Log;
 
 namespace
@@ -46,6 +44,16 @@ constexpr double kInitialVarianceYaw = 0.06853891945200942;
 
 // The scores of the old pose may still be there: an attempt is checked after this (s)
 constexpr double kSettleTime = 1.0;
+
+// What AMCLLocalizer leaves in the navigation state (double), once it has computed it.
+// Made once: no string is made in a cycle.
+struct Keys
+{
+  std::string covariance_trace {"localizer.amcl.covariance_trace"};
+  std::string match_score {"localizer.amcl.match_score"};
+  std::string quality_ratio {"localizer.amcl.quality_ratio"};
+};
+const Keys kKeys;
 
 // The largest initial pose written: the message with a frame name of up to ~600 characters
 constexpr std::size_t kInitialPoseCapacity = 1024;
@@ -89,31 +97,32 @@ bool AmclRelocalizeMitigation::can_handle(const DiagnosticStatus & status) const
   return status.hardware_id == "localizer.amcl" && status.level >= DiagnosticStatus::ERROR;
 }
 
-void AmclRelocalizeMitigation::on_start(Situation & situation)
+void AmclRelocalizeMitigation::on_start(NavState & nav_state)
 {
   attempt_ = 0;
   // Selected on a diagnostic evaluated before AMCL converged: resetting it would lose it again
-  converged_at_start_ = converged(situation);
+  converged_at_start_ = converged(nav_state);
   if (converged_at_start_) {
     return;
   }
-  has_lost_pose_ = situation.robot_pose != nullptr;
+  const auto * robot_pose = easynav_diagnostic_recovery::robot_pose(nav_state);
+  has_lost_pose_ = robot_pose != nullptr;
   if (!has_lost_pose_) {
     report(
-      situation, Log::ERROR,
+      nav_state, Log::ERROR,
       "AmclRelocalizeMitigation [" + get_plugin_name() + "]: no robot pose to reset to");
     return;
   }
   lost_pose_ = PoseMsg();
-  lost_pose_.pose.pose = situation.robot_pose->pose.pose;
-  start_attempt(situation);
+  lost_pose_.pose.pose = robot_pose->pose.pose;
+  start_attempt(nav_state);
 }
 
-void AmclRelocalizeMitigation::start_attempt(Situation & situation)
+void AmclRelocalizeMitigation::start_attempt(NavState & nav_state)
 {
   auto pose = lost_pose_;
   pose.header.frame_id = get_tf_info().map_frame;
-  pose.header.stamp = to_stamp(situation.now);
+  pose.header.stamp = to_stamp(now());
   if (attempt_ > 0) {
     // Uniform over the disc of radius max_offset
     std::uniform_real_distribution<double> unit(0.0, 1.0);
@@ -126,37 +135,33 @@ void AmclRelocalizeMitigation::start_attempt(Situation & situation)
   pose.pose.covariance[7] = kInitialVarianceXY;
   pose.pose.covariance[35] = kInitialVarianceYaw;
   initial_pose_out_->set(pose);
-  attempt_start_ = situation.now;
+  attempt_start_ = now();
 
   const auto & p = pose.pose.pose.position;
   report(
-    situation, Log::WARN,
+    nav_state, Log::WARN,
     "AmclRelocalizeMitigation [" + get_plugin_name() + "]: localization lost, resetting the " +
     "pose to (" + std::to_string(p.x) + ", " + std::to_string(p.y) + "), attempt " +
     std::to_string(attempt_ + 1) + " of " + std::to_string(attempts_));
 }
 
-bool AmclRelocalizeMitigation::converged(const Situation & situation) const
+bool AmclRelocalizeMitigation::converged(const NavState & nav_state) const
 {
-  // What AMCLLocalizer says of itself: the values of its diagnostic "localizer".
-  const DiagnosticStatus * localizer = situation.diagnostics->find("localizer");
-  double trace = 0.0;
-  if (localizer == nullptr || !value_of(*localizer, "covariance_trace", trace)) {
+  if (!nav_state.has(kKeys.covariance_trace)) {
     return false;
   }
+  const double trace = nav_state.get<double>(kKeys.covariance_trace);
   // A compact cloud is not enough: it must also match the map.
-  double match = 0.0;
-  const bool matches = match_threshold_ <= 0.0 ||
-    !value_of(*localizer, "match_score", match) || match >= match_threshold_;
-  double ratio = 0.0;
-  const bool steady = quality_ratio_threshold_ <= 0.0 ||
-    !value_of(*localizer, "quality_ratio", ratio) || ratio >= quality_ratio_threshold_;
+  const bool matches = match_threshold_ <= 0.0 || !nav_state.has(kKeys.match_score) ||
+    nav_state.get<double>(kKeys.match_score) >= match_threshold_;
+  const bool steady = quality_ratio_threshold_ <= 0.0 || !nav_state.has(kKeys.quality_ratio) ||
+    nav_state.get<double>(kKeys.quality_ratio) >= quality_ratio_threshold_;
   return trace <= covariance_threshold_ && matches && steady;
 }
 
-RecoveryStatus AmclRelocalizeMitigation::on_cycle(Situation & situation)
+RecoveryStatus AmclRelocalizeMitigation::on_cycle(NavState & nav_state)
 {
-  stop_robot(situation);  // still while AMCL converges
+  stop_robot(nav_state);  // still while AMCL converges
   if (converged_at_start_) {
     return RecoveryStatus::SUCCEEDED;
   }
@@ -165,22 +170,23 @@ RecoveryStatus AmclRelocalizeMitigation::on_cycle(Situation & situation)
   }
 
   // The time started again: the attempt is timed afresh.
-  if (situation.now < attempt_start_) {
-    attempt_start_ = situation.now;
+  const crom::Time now = this->now();
+  if (now < attempt_start_) {
+    attempt_start_ = now;
   }
-  const double elapsed = (situation.now - attempt_start_).seconds();
-  if (elapsed >= std::min(kSettleTime, attempt_timeout_) && converged(situation)) {
+  const double elapsed = (now - attempt_start_).seconds();
+  if (elapsed >= std::min(kSettleTime, attempt_timeout_) && converged(nav_state)) {
     return RecoveryStatus::SUCCEEDED;
   }
   if (elapsed < attempt_timeout_) {
     return RecoveryStatus::RUNNING;
   }
   if (++attempt_ < attempts_) {
-    start_attempt(situation);
+    start_attempt(nav_state);
     return RecoveryStatus::RUNNING;
   }
   report(
-    situation, Log::ERROR,
+    nav_state, Log::ERROR,
     "AmclRelocalizeMitigation [" + get_plugin_name() + "]: gave up after " +
     std::to_string(attempts_) + " pose resets without relocalizing");
   return RecoveryStatus::FAILED;

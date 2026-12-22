@@ -23,6 +23,7 @@
 
 #include "crom/crom.hpp"
 
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_diagnostic_recovery/RecoveryEvaluatorBase.hpp"
 
 namespace easynav
@@ -36,8 +37,9 @@ namespace easynav
  * only the author of the localizer really knows that particle dispersion (the trace of the
  * pose covariance AMCLLocalizer already computes) is a good indicator of lost convergence.
  *
- * It reads the values of the diagnostic "localizer" that AMCLLocalizer says. Three signs,
- * any of which is an ERROR:
+ * It reads what AMCLLocalizer leaves in the navigation state ("localizer.amcl.<metric>",
+ * each a double, there once the localizer has computed it). Three signs, any of which is an
+ * ERROR:
  *  - "covariance_trace" above `covariance_threshold`: the particles spread out;
  *  - "match_score" below `match_threshold` for `debounce_duration`: the scans do not match
  *    the map where the filter places the robot (a compact cloud can still be wrong);
@@ -56,7 +58,7 @@ public:
   void on_initialize() override;
 
 protected:
-  void update(easynav_diagnostic_recovery::Situation & situation) override;
+  void update(NavState & nav_state) override;
 
 private:
   /// @brief Covariance trace (var_x + var_y + var_yaw) above which AMCL is considered

@@ -26,6 +26,7 @@
 #include "crom/crom.hpp"
 #include "crom/geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_diagnostic_recovery/RecoveryMitigationBase.hpp"
 
 namespace easynav
@@ -42,10 +43,10 @@ namespace easynav
  *  - the first one at the robot's pose when the recovery started;
  *  - the next ones at that pose moved up to `max_offset` m in a random direction.
  *
- * Each attempt has `attempt_timeout` s to converge, by the evaluator's criteria on the values
- * of the diagnostic "localizer": the covariance trace under `covariance_threshold`, and the
- * match score and quality ratio (if reported) at least `match_threshold` and
- * `quality_ratio_threshold`. Only checked after the localizer has had time to correct the new
+ * Each attempt has `attempt_timeout` s to converge, by the evaluator's criteria on what the
+ * localizer leaves in the navigation state ("localizer.amcl.<metric>"): the covariance trace
+ * under `covariance_threshold`, and the match score and quality ratio (if there) at least
+ * `match_threshold` and `quality_ratio_threshold`. Only checked after the localizer has had time to correct the new
  * pose (the scores before it are of the old one). SUCCEEDED when an attempt converges, FAILED
  * when none does, or at once if there is no robot pose to reset to.
  *
@@ -65,18 +66,17 @@ public:
   [[nodiscard]] bool requires_control() const override {return true;}
 
 protected:
-  void on_start(easynav_diagnostic_recovery::Situation & situation) override;
-  easynav_diagnostic_recovery::RecoveryStatus on_cycle(
-    easynav_diagnostic_recovery::Situation & situation) override;
+  void on_start(NavState & nav_state) override;
+  easynav_diagnostic_recovery::RecoveryStatus on_cycle(NavState & nav_state) override;
 
 private:
   using PoseMsg = crom::geometry_msgs::msg::PoseWithCovarianceStamped;
 
   /// @brief Publishes the pose of attempt `attempt_` and restarts its clock.
-  void start_attempt(easynav_diagnostic_recovery::Situation & situation);
+  void start_attempt(NavState & nav_state);
 
   /// @brief Whether AMCL has converged (see the class doc comment).
-  [[nodiscard]] bool converged(const easynav_diagnostic_recovery::Situation & situation) const;
+  [[nodiscard]] bool converged(const NavState & nav_state) const;
 
   /// @brief Initial poses tried, the first one without offset.
   std::int64_t attempts_ {5};

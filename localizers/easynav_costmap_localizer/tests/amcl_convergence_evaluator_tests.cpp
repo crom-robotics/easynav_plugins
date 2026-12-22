@@ -14,22 +14,26 @@
 // limitations under the License.
 
 /// \file
-/// \brief AmclConvergenceEvaluator alone: what it says for what the localizer says of itself.
+/// \brief AmclConvergenceEvaluator alone: what it says for what the localizer leaves in the
+/// navigation state.
 
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <vector>
 
 #include "gtest/gtest.h"
 
 #include "easynav_costmap_localizer/AmclConvergenceEvaluator.hpp"
 #include "easynav_diagnostic_recovery/testing/RecoveryTesting.hpp"
 
-using easynav::testing::in_cycles;
+using easynav::NavState;
 using recovery_testing::DiagnosticStatus;
 using recovery_testing::Parameters;
-using recovery_testing::TestSituation;
+using recovery_testing::TestState;
 
 namespace
 {
@@ -39,26 +43,10 @@ const char kLost[] = "scans do not match the map (lost)";
 const char kDropped[] = "scan match dropped (kidnapped?)";
 const char kDiverged[] = "particle filter diverged";
 
-void add_value(DiagnosticStatus & status, const std::string & key, const std::string & value)
-{
-  crom::diagnostic_msgs::msg::KeyValue kv;
-  kv.key = key;
-  kv.value = value;
-  status.values.push_back(kv);
-}
-
-// What AMCLLocalizer says: the status "localizer" with its numbers as it writes them.
-DiagnosticStatus localizer_status(
-  double trace, std::optional<double> match = std::nullopt,
-  std::optional<double> ratio = std::nullopt)
-{
-  DiagnosticStatus status = recovery_testing::status_of(
-    "localizer", DiagnosticStatus::OK, "localizer.amcl", "Localized");
-  add_value(status, "covariance_trace", std::to_string(trace));
-  if (match) {add_value(status, "match_score", std::to_string(*match));}
-  if (ratio) {add_value(status, "quality_ratio", std::to_string(*ratio));}
-  return status;
-}
+// What AMCLLocalizer leaves in the navigation state.
+const char kTrace[] = "localizer.amcl.covariance_trace";
+const char kMatch[] = "localizer.amcl.match_score";
+const char kRatio[] = "localizer.amcl.quality_ratio";
 
 std::optional<std::string> value_in(const DiagnosticStatus & status, const std::string & key)
 {
@@ -73,6 +61,7 @@ class AmclConvergenceEvaluatorTest : public ::testing::Test
 protected:
   void make(const Parameters & parameters = Parameters())
   {
+    evaluator_.reset();
     node_ = std::make_unique<crom::Component>("recovery_node", "/", parameters.arguments());
     evaluator_ = std::make_unique<easynav::AmclConvergenceEvaluator>();
     evaluator_->initialize(*node_, kName);
@@ -86,26 +75,48 @@ protected:
       .set(std::string(kName) + ".debounce_duration", 0.3));
   }
 
+  // What the localizer leaves from now on. A metric it once left stays: it is given again.
   void localizer(
     double trace, std::optional<double> match = std::nullopt,
     std::optional<double> ratio = std::nullopt)
   {
-    test_.diagnostics.set(localizer_status(trace, match, ratio));
+    metric(kTrace, trace);
+    metric(kMatch, match);
+    metric(kRatio, ratio);
+  }
+
+  void metric(const std::string & key, std::optional<double> value)
+  {
+    if (value) {
+      metrics_.set(key, *value);
+      left_.insert(key);
+    } else {
+      EXPECT_EQ(left_.count(key), 0u) << key << " cannot be taken back from the state";
+    }
+  }
+
+  // One update of an evaluator at this time.
+  void update(easynav::AmclConvergenceEvaluator & evaluator, double seconds)
+  {
+    evaluator.restart_schedule();  // Its rate is not what is tested here.
+    test_.at(seconds).run(
+      *node_, [&](NavState & nav_state) {evaluator.internal_update(nav_state);});
   }
 
   // One update at this time: what it said.
   DiagnosticStatus step(double seconds)
   {
-    const std::size_t before = test_.actions.said.size();
-    evaluator_->restart_schedule();  // Its rate is not what is tested here.
-    in_cycles(
-      *node_, [&](crom::Cycle & cycle) {evaluator_->internal_update(cycle, test_.at(seconds));});
-    EXPECT_EQ(test_.actions.said.size(), before + 1) << "one diagnostic per update";
-    return test_.actions.said.empty() ? DiagnosticStatus() : test_.actions.said.back();
+    const std::size_t before = test_.said.size();
+    update(*evaluator_, seconds);
+    EXPECT_EQ(test_.said.size(), before + 1) << "one diagnostic per update";
+    return test_.said.empty() ? DiagnosticStatus() : test_.said.back();
   }
 
   easynav::testing::Domain domain_;
-  TestSituation test_;
+  TestState test_;
+  // The localizer node, which writes its metrics.
+  NavState metrics_ {test_.state().view("localizer_node")};
+  std::set<std::string> left_;
   std::unique_ptr<crom::Component> node_;
   std::unique_ptr<easynav::AmclConvergenceEvaluator> evaluator_;
 };
@@ -244,19 +255,53 @@ TEST_F(AmclConvergenceEvaluatorTest, ItTellsTheNumbersItJudgedInTheOrderItReadTh
   EXPECT_EQ(status.values[2].value, "1.500000");
 }
 
-TEST_F(AmclConvergenceEvaluatorTest, ItReadsOnlyTheStatusNamedLocalizer)
+TEST_F(AmclConvergenceEvaluatorTest, ItsDiagnosticIsLeftInTheNavigationState)
 {
   make();
-  // Its own diagnostic, or the one of another part, is not what the localizer says.
-  auto other = localizer_status(9.0, 0.0, 0.0);
-  other.name = kName;
-  test_.diagnostics.set(other);
-  other.name = "localizer.amcl";
-  test_.diagnostics.set(other);
+  localizer(3.0);
+  step(0.0);
+  const auto status = test_.diagnostic(kName);
+  ASSERT_TRUE(status);
+  EXPECT_EQ(status->name, kName);
+  EXPECT_EQ(status->hardware_id, "localizer.amcl");
+  EXPECT_EQ(status->level, DiagnosticStatus::ERROR);
+  EXPECT_EQ(
+    test_.state().get_group_keys("diagnostics"),
+    std::vector<std::string>{std::string("diagnostics.") + kName});
+}
+
+TEST_F(AmclConvergenceEvaluatorTest, ItReadsTheMetricsOfTheLocalizerNotItsDiagnostic)
+{
+  make();
+  // What the localizer says to people has the same numbers: it is not what is read.
+  auto said = recovery_testing::status_of(
+    "localizer", DiagnosticStatus::OK, "localizer.amcl", "Localized");
+  for (const char * key : {"covariance_trace", "match_score", "quality_ratio"}) {
+    crom::diagnostic_msgs::msg::KeyValue kv;
+    kv.key = key;
+    kv.value = "9.000000";
+    said.values.push_back(kv);
+  }
+  test_.say(said);
   EXPECT_EQ(step(0.0).message, "no covariance data yet");
 
   localizer(9.0);
   EXPECT_EQ(step(1.0).message, kDiverged);
+}
+
+TEST_F(AmclConvergenceEvaluatorTest, ItChangesNothingOfWhatTheLocalizerLeft)
+{
+  make();
+  localizer(0.25, 0.75, 1.5);
+  const auto changes = test_.state().changes(kTrace);
+  for (const double t : {0.0, 1.0, 2.0}) {
+    step(t);
+  }
+  NavState reader = test_.state().view("test");
+  EXPECT_DOUBLE_EQ(reader.get<double>(kTrace), 0.25);
+  EXPECT_DOUBLE_EQ(reader.get<double>(kMatch), 0.75);
+  EXPECT_DOUBLE_EQ(reader.get<double>(kRatio), 1.5);
+  EXPECT_EQ(test_.state().changes(kTrace), changes);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -284,13 +329,12 @@ TEST_F(AmclConvergenceEvaluatorTest, TheCovarianceThresholdIsAParameter)
   EXPECT_EQ(status.message, kDiverged);
 }
 
-TEST_F(AmclConvergenceEvaluatorTest, AStatusWithoutACovarianceIsNoData)
+TEST_F(AmclConvergenceEvaluatorTest, ScoresWithoutACovarianceAreNoData)
 {
+  // As a localizer that weighed its particles and has not said how spread they are.
   make();
-  auto status = recovery_testing::status_of("localizer", DiagnosticStatus::OK);
-  add_value(status, "match_score", "0.000000");
-  add_value(status, "quality_ratio", "0.000000");
-  test_.diagnostics.set(status);
+  metric(kMatch, 0.0);
+  metric(kRatio, 0.0);
   for (const double t : {0.0, 5.0, 10.0}) {
     const auto said = step(t);
     EXPECT_EQ(said.level, DiagnosticStatus::OK);
@@ -299,29 +343,13 @@ TEST_F(AmclConvergenceEvaluatorTest, AStatusWithoutACovarianceIsNoData)
   }
 }
 
-TEST_F(AmclConvergenceEvaluatorTest, ACovarianceThatIsNotANumberIsNoData)
-{
-  make();
-  for (const std::string text : {"", "abc", "--", "big"}) {
-    auto status = recovery_testing::status_of("localizer", DiagnosticStatus::OK);
-    add_value(status, "covariance_trace", text);
-    test_.diagnostics.set(status);
-    const auto said = step(0.0);
-    EXPECT_EQ(said.level, DiagnosticStatus::OK) << "'" << text << "'";
-    EXPECT_EQ(said.message, "no covariance data yet") << "'" << text << "'";
-  }
-}
-
 TEST_F(AmclConvergenceEvaluatorTest, ACovarianceThatIsNotFiniteIsJudgedAsTheNumberItIs)
 {
   make();
   // As the official one with these numbers: infinite is over any threshold, NaN over none.
-  auto status = recovery_testing::status_of("localizer", DiagnosticStatus::OK);
-  add_value(status, "covariance_trace", "inf");
-  test_.diagnostics.set(status);
+  localizer(std::numeric_limits<double>::infinity());
   EXPECT_EQ(step(0.0).level, DiagnosticStatus::ERROR);
-  status.values[0].value = "nan";
-  test_.diagnostics.set(status);
+  localizer(std::numeric_limits<double>::quiet_NaN());
   EXPECT_EQ(step(1.0).level, DiagnosticStatus::OK);
 }
 
@@ -444,18 +472,17 @@ TEST_F(AmclConvergenceEvaluatorTest, WithoutScoresOnlyTheCovarianceCounts)
   EXPECT_EQ(status.values[0].key, "covariance_trace");
 }
 
-TEST_F(AmclConvergenceEvaluatorTest, ScoresThatAreNotNumbersAreAsIfAbsent)
+TEST_F(AmclConvergenceEvaluatorTest, ScoresThatAreNotANumberAreNeverLow)
 {
+  // As the official one with these numbers: NaN is under no threshold.
   make_scored(0.3);
-  auto status = localizer_status(0.1);
-  add_value(status, "match_score", "low");
-  add_value(status, "quality_ratio", "");
-  test_.diagnostics.set(status);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  localizer(0.1, nan, nan);
   step(0.0);
   const auto said = step(10.0);
   EXPECT_EQ(said.level, DiagnosticStatus::OK);
-  ASSERT_EQ(said.values.size(), 1u);
-  EXPECT_EQ(said.values[0].key, "covariance_trace");
+  EXPECT_EQ(said.message, "converged");
+  EXPECT_EQ(said.values.size(), 3u) << "told all the same";
 }
 
 TEST_F(AmclConvergenceEvaluatorTest, WhenBothAreLowItSaysTheMatch)
@@ -492,20 +519,6 @@ TEST_F(AmclConvergenceEvaluatorTest, ASpreadCloudIsToldBeforeALowMatch)
   EXPECT_EQ(status.message, kLost);
 }
 
-TEST_F(AmclConvergenceEvaluatorTest, TheDebounceIsNotRestartedWhileThereIsNoData)
-{
-  make_scored(0.3);
-  localizer(0.1, 0.1);
-  EXPECT_EQ(step(0.0).level, DiagnosticStatus::OK);
-  // The localizer says nothing for a while (as the official one: the timer is kept).
-  test_.diagnostics.clear();
-  const auto silent = step(0.2);
-  EXPECT_EQ(silent.level, DiagnosticStatus::OK);
-  EXPECT_EQ(silent.message, "no covariance data yet");
-  localizer(0.1, 0.1);
-  EXPECT_EQ(step(0.4).level, DiagnosticStatus::ERROR);
-}
-
 // ---------------------------------------------------------------------------------------
 // Sequences, and the time starting again
 
@@ -524,7 +537,7 @@ TEST_F(AmclConvergenceEvaluatorTest, ItTriggersClearsAndTriggersAgain)
   EXPECT_EQ(step(6.0).level, DiagnosticStatus::ERROR);
   localizer(0.2, 0.9, 1.0);
   EXPECT_EQ(step(7.0).level, DiagnosticStatus::OK);
-  EXPECT_EQ(test_.actions.said.size(), 7u) << "one diagnostic per update, OK included";
+  EXPECT_EQ(test_.said.size(), 7u) << "one diagnostic per update, OK included";
 }
 
 TEST_F(AmclConvergenceEvaluatorTest, WhenTheTimeStartsAgainTheDebounceIsCountedAfresh)
@@ -559,8 +572,7 @@ TEST_F(AmclConvergenceEvaluatorTest, TwoEvaluatorsKeepTheirOwnDebounce)
   localizer(0.1, 0.1, 1.0);
   for (const double t : {0.0, 0.5}) {
     step(t);
-    other.restart_schedule();
-    in_cycles(*node_, [&](crom::Cycle & cycle) {other.internal_update(cycle, test_.at(t));});
+    update(other, t);
   }
   const auto mine = test_.last_said(kName);
   const auto its = test_.last_said("other");
@@ -569,4 +581,33 @@ TEST_F(AmclConvergenceEvaluatorTest, TwoEvaluatorsKeepTheirOwnDebounce)
   EXPECT_EQ(mine->level, DiagnosticStatus::ERROR);
   EXPECT_EQ(its->level, DiagnosticStatus::OK);
   EXPECT_EQ(its->hardware_id, "localizer.amcl");
+}
+
+TEST_F(AmclConvergenceEvaluatorTest, AfterAReconfigurationItJudgesWhatTheLocalizerBeforeLeft)
+{
+  // The metrics stay in the state until the new localizer corrects for the first time; the
+  // new evaluator judges them, with a debounce of its own.
+  make();
+  localizer(0.1, 0.1, 1.0);
+  step(100.0);
+  EXPECT_EQ(step(102.0).level, DiagnosticStatus::ERROR);
+
+  make();  // EasyNav configured again: a new evaluator on the same state.
+  EXPECT_EQ(step(103.0).level, DiagnosticStatus::OK) << "low since now, for this one";
+  EXPECT_EQ(step(104.9).level, DiagnosticStatus::OK);
+  EXPECT_EQ(step(105.0).level, DiagnosticStatus::ERROR);
+
+  localizer(0.1, 0.9, 1.0);  // The first correction of the new localizer.
+  EXPECT_EQ(step(105.1).level, DiagnosticStatus::OK);
+}
+
+TEST_F(AmclConvergenceEvaluatorTest, AfterAReconfigurationASpreadCloudLeftBeforeIsStillDiverged)
+{
+  make();
+  localizer(3.0);
+  EXPECT_EQ(step(0.0).message, kDiverged);
+  make();
+  EXPECT_EQ(step(1.0).message, kDiverged) << "no debounce for the covariance";
+  localizer(0.2);
+  EXPECT_EQ(step(1.1).message, "converged");
 }

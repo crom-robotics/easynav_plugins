@@ -15,7 +15,7 @@
 
 /// \file
 /// \brief The recovery plugins of the AMCL in the recovery manager, loaded by their names:
-/// from what the localizer says on "diagnostics" to an initial pose on "initialpose".
+/// from what the localizer leaves in the navigation state to an initial pose on "initialpose".
 
 #include <cmath>
 #include <optional>
@@ -25,7 +25,6 @@
 #include "gtest/gtest.h"
 
 #include "crom/geometry_msgs/msg/pose_with_covariance_stamped.hpp"
-#include "crom/nav_msgs/msg/odometry.hpp"
 
 #include "easynav_common/Transforms.hpp"
 #include "easynav_diagnostic_recovery/testing/RecoveryTesting.hpp"
@@ -55,32 +54,14 @@ Parameters with_evaluator()
 class AmclRecoveryInTheManager : public recovery_testing::ManagerTest
 {
 protected:
-  // What AMCLLocalizer says of itself, with its numbers.
+  // What AMCLLocalizer leaves in the navigation state.
   void localizer_says(double covariance_trace)
   {
-    DiagnosticStatus status = recovery_testing::status_of(
-      "localizer", DiagnosticStatus::OK, "localizer.amcl", "Localized");
-    crom::diagnostic_msgs::msg::KeyValue kv;
-    kv.key = "covariance_trace";
-    kv.value = std::to_string(covariance_trace);
-    status.values.push_back(kv);
-    others_.report(status);
-    others_.publish(easynav_.now());
+    metrics_.set("localizer.amcl.covariance_trace", covariance_trace);
   }
 
-  // Where the robot is: what the localizer writes on "odometry/filtered".
-  void robot_at(double x, double y, double yaw)
-  {
-    crom::nav_msgs::msg::Odometry odom;
-    odom.header.stamp = easynav::to_stamp(easynav_.now());
-    odom.header.frame_id = "map";
-    odom.child_frame_id = "base_link";
-    odom.pose.pose.position.x = x;
-    odom.pose.pose.position.y = y;
-    odom.pose.pose.orientation.z = std::sin(yaw / 2.0);
-    odom.pose.pose.orientation.w = std::cos(yaw / 2.0);
-    pose_out_.set(odom);
-  }
+  // Where the localizer says the robot is ("robot_pose").
+  void robot_at(double x, double y, double yaw) {world_.set_pose(x, y, yaw);}
 
   // The initial poses that arrived since the last call, as the localizer reads them.
   std::vector<PoseMsg> initial_poses()
@@ -91,8 +72,8 @@ protected:
     return poses;
   }
 
-  crom::Out<crom::nav_msgs::msg::Odometry> pose_out_ {
-    easynav_.connect_out<crom::nav_msgs::msg::Odometry>("odometry/filtered")};
+  // The localizer node, which writes its metrics.
+  easynav::NavState metrics_ {world_.state().view("localizer_node")};
   crom::In<PoseMsg> initial_pose_in_ {easynav_.connect_in<PoseMsg>("initialpose")};
 };
 
@@ -128,8 +109,8 @@ TEST_F(AmclRecoveryInTheManager, TheEvaluatorSaysAnErrorWhenTheLocalizerSaysItsC
   EXPECT_EQ(told->values[0].key, "covariance_trace");
   EXPECT_EQ(told->values[0].value, "7.500000");
   // Nobody to handle it here: the mission is held.
-  EXPECT_EQ(status().active_mitigation, "");
-  EXPECT_TRUE(status().mission_held);
+  EXPECT_EQ(active().mitigation, "");
+  EXPECT_TRUE(manager_->is_mission_held());
 
   localizer_says(0.2);
   decide(2);
@@ -154,7 +135,7 @@ TEST_F(AmclRecoveryInTheManager, TheMitigationIsSelectedForItAndGivesTheLocalize
   localizer_says(0.2);
   decide(2);
   EXPECT_FALSE(rt());
-  EXPECT_EQ(status().active_mitigation, "") << "localized: nothing to do";
+  EXPECT_EQ(active().mitigation, "") << "localized: nothing to do";
   EXPECT_TRUE(initial_poses().empty());
 
   localizer_says(7.5);
@@ -162,8 +143,8 @@ TEST_F(AmclRecoveryInTheManager, TheMitigationIsSelectedForItAndGivesTheLocalize
   const auto told = said(kEvaluator);
   ASSERT_TRUE(told);
   ASSERT_EQ(told->level, DiagnosticStatus::ERROR);
-  EXPECT_EQ(status().active_mitigation, kMitigation);
-  EXPECT_EQ(status().control_owner, std::string("recovery:") + kMitigation);
+  EXPECT_EQ(active().mitigation, kMitigation);
+  EXPECT_EQ(world_.control_owner(), std::string("recovery:") + kMitigation);
   EXPECT_TRUE(initial_poses().empty()) << "it works in real time: not started yet";
 
   // It requires control: started in the real-time loop, where it holds the robot still.

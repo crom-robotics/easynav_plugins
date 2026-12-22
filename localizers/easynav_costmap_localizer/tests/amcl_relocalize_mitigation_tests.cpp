@@ -23,6 +23,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -35,11 +36,12 @@
 #include "easynav_costmap_localizer/AmclRelocalizeMitigation.hpp"
 #include "easynav_diagnostic_recovery/testing/RecoveryTesting.hpp"
 
+using easynav::NavState;
 using easynav_diagnostic_recovery::RecoveryStatus;
 using recovery_testing::DiagnosticStatus;
 using recovery_testing::Log;
 using recovery_testing::Parameters;
-using recovery_testing::TestSituation;
+using recovery_testing::TestState;
 using PoseMsg = crom::geometry_msgs::msg::PoseWithCovarianceStamped;
 
 namespace
@@ -50,13 +52,10 @@ constexpr double kYawVariance = 0.06853891945200942;
 
 std::string param(const std::string & name) {return std::string(kName) + "." + name;}
 
-void add_value(DiagnosticStatus & status, const std::string & key, const std::string & value)
-{
-  crom::diagnostic_msgs::msg::KeyValue kv;
-  kv.key = key;
-  kv.value = value;
-  status.values.push_back(kv);
-}
+// What AMCLLocalizer leaves in the navigation state.
+const char kTrace[] = "localizer.amcl.covariance_trace";
+const char kMatch[] = "localizer.amcl.match_score";
+const char kRatio[] = "localizer.amcl.quality_ratio";
 
 Parameters options(int attempts, double attempt_timeout, double max_offset = 1.0)
 {
@@ -89,17 +88,24 @@ protected:
     mitigation_->initialize(*node_, kName);
   }
 
-  // What the localizer says of itself: the status "localizer", as AMCLLocalizer writes it.
+  // What the localizer leaves from now on. A metric it once left stays: it is given again.
   void localization(
     std::optional<double> trace, std::optional<double> match = std::nullopt,
     std::optional<double> ratio = std::nullopt)
   {
-    DiagnosticStatus status = recovery_testing::status_of(
-      "localizer", DiagnosticStatus::OK, "localizer.amcl", "Localized");
-    if (trace) {add_value(status, "covariance_trace", std::to_string(*trace));}
-    if (match) {add_value(status, "match_score", std::to_string(*match));}
-    if (ratio) {add_value(status, "quality_ratio", std::to_string(*ratio));}
-    test_.diagnostics.set(status);
+    metric(kTrace, trace);
+    metric(kMatch, match);
+    metric(kRatio, ratio);
+  }
+
+  void metric(const std::string & key, std::optional<double> value)
+  {
+    if (value) {
+      metrics_.set(key, *value);
+      left_.insert(key);
+    } else {
+      EXPECT_EQ(left_.count(key), 0u) << key << " cannot be taken back from the state";
+    }
   }
 
   // The initial poses that arrived: read as the localizer reads them, after every call.
@@ -109,21 +115,37 @@ protected:
       [this](const PoseMsg & pose, const crom::SampleInfo &) {poses_.push_back(pose);});
   }
 
+  // Its hooks, in the real-time loop (it requires control) at this time.
   void start(double seconds)
   {
-    mitigation_->internal_start(test_.at(seconds));
+    test_.at(seconds).run_rt(
+      *node_, [&](NavState & nav_state) {mitigation_->internal_start(nav_state);});
     take();
+  }
+
+  void stop(double seconds)
+  {
+    test_.at(seconds).run_rt(
+      *node_, [&](NavState & nav_state) {mitigation_->internal_stop(nav_state);});
+  }
+
+  // A cycle, whatever it commands.
+  RecoveryStatus cycle_unchecked(double seconds)
+  {
+    const RecoveryStatus status = test_.at(seconds).run_rt(
+      *node_, [&](NavState & nav_state) {return mitigation_->internal_cycle(nav_state);});
+    take();
+    return status;
   }
 
   RecoveryStatus cycle(double seconds)
   {
-    const std::size_t before = test_.actions.commands.size();
-    const RecoveryStatus status = mitigation_->internal_cycle(test_.at(seconds));
-    take();
+    const std::size_t before = test_.commands.size();
+    const RecoveryStatus status = cycle_unchecked(seconds);
     // Still in every cycle, whatever it ends in.
-    EXPECT_EQ(test_.actions.commands.size(), before + 1);
-    if (!test_.actions.commands.empty()) {
-      const auto & command = test_.actions.commands.back();
+    EXPECT_EQ(test_.commands.size(), before + 1);
+    if (!test_.commands.empty()) {
+      const auto & command = test_.commands.back();
       EXPECT_EQ(command.header.frame_id, "base_link");
       EXPECT_EQ(easynav::to_time(command.header.stamp), recovery_testing::at(seconds));
       EXPECT_DOUBLE_EQ(command.twist.linear.x, 0.0);
@@ -147,15 +169,18 @@ protected:
   std::vector<std::string> report_texts(std::uint8_t level) const
   {
     std::vector<std::string> texts;
-    for (const auto & report : test_.actions.reports) {
+    for (const auto & report : test_.reports) {
       EXPECT_EQ(report.name, kName);
-      if (report.level == level) {texts.push_back(report.text);}
+      if (report.level == level) {texts.push_back(report.msg);}
     }
     return texts;
   }
 
   easynav::testing::Domain domain_;
-  TestSituation test_;
+  TestState test_;
+  // The localizer node, which writes its metrics.
+  NavState metrics_ {test_.state().view("localizer_node")};
+  std::set<std::string> left_;
   // Who reads "initialpose": the localizer, in another component.
   crom::Component reader_ {"localizer_node", "/", Parameters().arguments()};
   crom::In<PoseMsg> poses_in_ {reader_.connect_in<PoseMsg>("initialpose")};
@@ -281,7 +306,7 @@ TEST_F(AmclRelocalizeMitigationTest, FirstAttemptIsTheLostPoseWithRvizCovariance
     report_texts(Log::WARN), std::vector<std::string>{
     "AmclRelocalizeMitigation [recovery_manager.amcl_relocalize]: localization lost, "
     "resetting the pose to (2.000000, -1.500000), attempt 1 of 5"});
-  EXPECT_EQ(test_.actions.reports[0].stamp, recovery_testing::at(7.0));
+  EXPECT_EQ(test_.reports[0].stamp, easynav::to_stamp(recovery_testing::at(7.0)));
   EXPECT_TRUE(report_texts(Log::ERROR).empty());
 }
 
@@ -315,7 +340,7 @@ TEST_F(AmclRelocalizeMitigationTest, AlreadyConvergedAtStartResetsNothing)
   start(0.0);
   EXPECT_EQ(cycle(0.0), RecoveryStatus::SUCCEEDED);
   EXPECT_TRUE(poses_.empty());
-  EXPECT_TRUE(test_.actions.reports.empty());
+  EXPECT_TRUE(test_.reports.empty());
 
   // Next time it is lost: it resets.
   localization(0.05, 0.2, 1.0);
@@ -552,7 +577,7 @@ TEST_F(AmclRelocalizeMitigationTest, EachRecoveryStartsFromTheRobotPoseThen)
   start(0.0);
   test_.set_pose(9.0, 9.0);  // The estimate moves during the recovery: ignored.
   EXPECT_EQ(run(0.01, 0.01), RecoveryStatus::FAILED);
-  mitigation_->internal_stop(test_.at(end_));
+  stop(end_);
   ASSERT_EQ(poses_.size(), 2u);
   EXPECT_DOUBLE_EQ(poses_[1].pose.pose.position.x, 1.0);
 
@@ -617,12 +642,12 @@ TEST_F(AmclRelocalizeMitigationTest, TheFrameOfThePoseIsTheMapFrameOfEasyNav)
   test_.set_pose(1.0, 1.0);
   localization(5.0);
   start(0.0);
-  mitigation_->internal_cycle(test_.at(1.0));
+  cycle_unchecked(1.0);
   take();
   ASSERT_EQ(poses_.size(), 2u);
   EXPECT_EQ(poses_[0].header.frame_id, "robot1/map");
   EXPECT_EQ(poses_[1].header.frame_id, "robot1/map");
-  EXPECT_EQ(test_.actions.commands.back().header.frame_id, "robot1/base_footprint");
+  EXPECT_EQ(test_.commands.back().header.frame_id, "robot1/base_footprint");
 }
 
 TEST_F(AmclRelocalizeMitigationTest, AFrameNameTooLongToWriteFailsInsteadOfBreaking)
@@ -638,15 +663,15 @@ TEST_F(AmclRelocalizeMitigationTest, AFrameNameTooLongToWriteFailsInsteadOfBreak
   EXPECT_NO_THROW(start(0.0));
   RecoveryStatus status = RecoveryStatus::RUNNING;
   for (int i = 1; i <= 100 && status == RecoveryStatus::RUNNING; ++i) {
-    EXPECT_NO_THROW(status = mitigation_->internal_cycle(test_.at(0.25 * i)));
+    EXPECT_NO_THROW(status = cycle_unchecked(0.25 * i));
     take();
   }
   EXPECT_EQ(status, RecoveryStatus::FAILED);
   EXPECT_TRUE(poses_.empty());
   // Stopped to the end.
-  ASSERT_FALSE(test_.actions.commands.empty());
-  EXPECT_DOUBLE_EQ(test_.actions.commands.back().twist.linear.x, 0.0);
-  EXPECT_DOUBLE_EQ(test_.actions.commands.back().twist.angular.z, 0.0);
+  ASSERT_FALSE(test_.commands.empty());
+  EXPECT_DOUBLE_EQ(test_.commands.back().twist.linear.x, 0.0);
+  EXPECT_DOUBLE_EQ(test_.commands.back().twist.angular.z, 0.0);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -726,45 +751,65 @@ TEST_F(AmclRelocalizeMitigationTest, WithoutAMatchScoreTheRatioStillCounts)
   EXPECT_EQ(cycle(1.5), RecoveryStatus::SUCCEEDED);
 }
 
-TEST_F(AmclRelocalizeMitigationTest, ValuesThatAreNotNumbersAreAsIfAbsent)
+TEST_F(AmclRelocalizeMitigationTest, MetricsThatAreNotANumberAreJudgedAsTheNumbersTheyAre)
 {
+  // As the official one with these numbers: NaN is neither under nor over any threshold.
   make(options(5, 10.0));
   test_.at(0.0);
   test_.set_pose(0.0, 0.0);
   localization(5.0);
   start(0.0);
 
-  // A covariance that is no number: no covariance, so not converged.
-  DiagnosticStatus status = recovery_testing::status_of("localizer", DiagnosticStatus::OK);
-  add_value(status, "covariance_trace", "small");
-  add_value(status, "match_score", "0.900000");
-  add_value(status, "quality_ratio", "1.000000");
-  test_.diagnostics.set(status);
-  EXPECT_EQ(cycle(1.0), RecoveryStatus::RUNNING);
-
-  // Scores that are no numbers: not reported, so only the covariance counts.
-  status.values[0].value = "0.100000";
-  status.values[1].value = "bad";
-  status.values[2].value = "";
-  test_.diagnostics.set(status);
-  EXPECT_EQ(cycle(1.5), RecoveryStatus::SUCCEEDED);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  localization(nan);
+  EXPECT_EQ(cycle(1.0), RecoveryStatus::RUNNING) << "a covariance that is no number";
+  localization(0.1, nan, 1.0);
+  EXPECT_EQ(cycle(1.5), RecoveryStatus::RUNNING) << "a match that is no number";
+  localization(0.1, 0.9, nan);
+  EXPECT_EQ(cycle(2.0), RecoveryStatus::RUNNING) << "a ratio that is no number";
+  localization(0.1, 0.9, 1.0);
+  EXPECT_EQ(cycle(2.5), RecoveryStatus::SUCCEEDED);
 }
 
-TEST_F(AmclRelocalizeMitigationTest, OnlyTheStatusNamedLocalizerCounts)
+TEST_F(AmclRelocalizeMitigationTest, OnlyTheMetricsOfTheLocalizerCount)
 {
   make(options(5, 10.0));
   test_.at(0.0);
   test_.set_pose(0.0, 0.0);
-  // What the evaluator says looks converged, but it is not the localizer.
-  DiagnosticStatus other = recovery_testing::status_of(
-    "recovery_manager.amcl_convergence", DiagnosticStatus::ERROR, "localizer.amcl");
-  add_value(other, "covariance_trace", "0.010000");
-  test_.diagnostics.set(other);
+  // What the localizer and the evaluator say to people looks converged: it is not read.
+  for (const char * name : {"localizer", "recovery_manager.amcl_convergence"}) {
+    DiagnosticStatus said = recovery_testing::status_of(
+      name, DiagnosticStatus::OK, "localizer.amcl");
+    crom::diagnostic_msgs::msg::KeyValue kv;
+    kv.key = "covariance_trace";
+    kv.value = "0.010000";
+    said.values.push_back(kv);
+    test_.say(said);
+  }
   start(0.0);
   ASSERT_EQ(poses_.size(), 1u) << "not converged at start";
   EXPECT_EQ(cycle(2.0), RecoveryStatus::RUNNING);
   localization(0.01);
   EXPECT_EQ(cycle(2.5), RecoveryStatus::SUCCEEDED);
+}
+
+TEST_F(AmclRelocalizeMitigationTest, ItChangesNothingOfTheStateButWhatItCommandsAndReports)
+{
+  make(options(2, 1.0, 0.0));
+  test_.at(0.0);
+  test_.set_pose(1.0, 2.0, 0.5);
+  localization(5.0, 0.1, 0.1);
+  const auto pose_changes = test_.state().changes("robot_pose");
+  const auto trace_changes = test_.state().changes(kTrace);
+  start(0.0);
+  EXPECT_EQ(run(0.5, 0.5), RecoveryStatus::FAILED);
+  stop(end_);
+  EXPECT_EQ(test_.state().changes("robot_pose"), pose_changes);
+  EXPECT_EQ(test_.state().changes(kTrace), trace_changes);
+  EXPECT_TRUE(test_.said.empty()) << "a mitigation says no diagnostic";
+  EXPECT_TRUE(test_.overrides.empty());
+  EXPECT_EQ(test_.cancels, 0);
+  EXPECT_TRUE(test_.shutdowns.empty());
 }
 
 TEST_F(AmclRelocalizeMitigationTest, ConvergedAtStartWithoutARobotPoseIsStillDone)
@@ -773,7 +818,7 @@ TEST_F(AmclRelocalizeMitigationTest, ConvergedAtStartWithoutARobotPoseIsStillDon
   localization(0.1, 0.9, 1.0);
   start(0.0);
   EXPECT_EQ(cycle(0.0), RecoveryStatus::SUCCEEDED);
-  EXPECT_TRUE(test_.actions.reports.empty());
+  EXPECT_TRUE(test_.reports.empty());
   EXPECT_TRUE(poses_.empty());
 }
 
@@ -840,10 +885,10 @@ TEST_F(AmclRelocalizeMitigationTest, TheWholeSequenceOfAttemptsUpToGivingUp)
     report_texts(Log::ERROR), std::vector<std::string>{
     "AmclRelocalizeMitigation [recovery_manager.amcl_relocalize]: gave up after 3 pose "
     "resets without relocalizing"});
-  EXPECT_EQ(test_.actions.reports.back().stamp, recovery_testing::at(6.0));
-  EXPECT_EQ(test_.actions.cancels, 0);
-  EXPECT_TRUE(test_.actions.shutdowns.empty());
-  EXPECT_TRUE(test_.actions.overrides.empty());
+  EXPECT_EQ(test_.reports.back().stamp, easynav::to_stamp(recovery_testing::at(6.0)));
+  EXPECT_EQ(test_.cancels, 0);
+  EXPECT_TRUE(test_.shutdowns.empty());
+  EXPECT_TRUE(test_.overrides.empty());
 }
 
 TEST_F(AmclRelocalizeMitigationTest, ConvergingInTheMiddleOfAnAttemptEndsIt)
@@ -900,7 +945,7 @@ TEST_F(AmclRelocalizeMitigationTest, ItRecoversLosesItAgainAndRecoversAgain)
   start(0.0);
   localization(0.2);
   EXPECT_EQ(cycle(1.0), RecoveryStatus::SUCCEEDED);
-  mitigation_->internal_stop(test_.at(1.0));
+  stop(1.0);
 
   test_.set_pose(2.0, 2.0);
   localization(5.0);
@@ -908,7 +953,7 @@ TEST_F(AmclRelocalizeMitigationTest, ItRecoversLosesItAgainAndRecoversAgain)
   EXPECT_EQ(cycle(52.0), RecoveryStatus::RUNNING);  // Second attempt.
   localization(0.2);
   EXPECT_EQ(cycle(53.0), RecoveryStatus::SUCCEEDED);
-  mitigation_->internal_stop(test_.at(53.0));
+  stop(53.0);
 
   // The count of attempts starts again each time.
   localization(5.0);
@@ -932,7 +977,7 @@ TEST_F(AmclRelocalizeMitigationTest, AFailedRecoveryWithoutAPoseDoesNotSpoilTheN
   localization(5.0);
   start(0.0);
   EXPECT_EQ(cycle(0.0), RecoveryStatus::FAILED);
-  mitigation_->internal_stop(test_.at(0.0));
+  stop(0.0);
 
   test_.at(10.0);
   test_.set_pose(3.0, 3.0);
@@ -977,5 +1022,25 @@ TEST_F(AmclRelocalizeMitigationTest, WhenTheTimeStartsAgainItSettlesAgainBeforeC
   EXPECT_EQ(cycle(10.0), RecoveryStatus::RUNNING);
   EXPECT_EQ(cycle(10.5), RecoveryStatus::RUNNING);
   EXPECT_EQ(cycle(11.0), RecoveryStatus::SUCCEEDED);
+  EXPECT_EQ(poses_.size(), 1u);
+}
+
+TEST_F(AmclRelocalizeMitigationTest, AfterAReconfigurationItJudgesWhatTheLocalizerBeforeLeft)
+{
+  // The metrics stay in the state until the new localizer corrects for the first time.
+  make(options(2, 1.0, 0.0));
+  test_.at(0.0);
+  test_.set_pose(1.0, 1.0);
+  localization(0.05, 0.7, 1.0);
+
+  make(options(2, 1.0, 0.0));  // EasyNav configured again: a new mitigation, the same state.
+  start(10.0);
+  EXPECT_EQ(cycle(10.0), RecoveryStatus::SUCCEEDED) << "what was left looks converged";
+  EXPECT_TRUE(poses_.empty());
+  stop(10.0);
+
+  localization(5.0, 0.1, 0.1);  // The first correction of the new localizer: lost.
+  start(11.0);
+  EXPECT_EQ(cycle(11.0), RecoveryStatus::RUNNING);
   EXPECT_EQ(poses_.size(), 1u);
 }

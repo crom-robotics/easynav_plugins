@@ -26,8 +26,21 @@ namespace easynav
 {
 
 using easynav_diagnostic_recovery::DiagnosticStatus;
-using easynav_diagnostic_recovery::Situation;
-using easynav_diagnostic_recovery::value_of;
+
+namespace
+{
+
+// What AMCLLocalizer leaves in the navigation state (double), once it has computed it.
+// Made once: no string is made in a cycle.
+struct Keys
+{
+  std::string covariance_trace {"localizer.amcl.covariance_trace"};
+  std::string match_score {"localizer.amcl.match_score"};
+  std::string quality_ratio {"localizer.amcl.quality_ratio"};
+};
+const Keys kKeys;
+
+}  // namespace
 
 void AmclConvergenceEvaluator::on_initialize()
 {
@@ -37,7 +50,7 @@ void AmclConvergenceEvaluator::on_initialize()
   debounce_duration_ = parameter("debounce_duration", debounce_duration_);
 }
 
-void AmclConvergenceEvaluator::update(Situation & situation)
+void AmclConvergenceEvaluator::update(NavState & nav_state)
 {
   DiagnosticStatus status;
   status.name = get_plugin_name();
@@ -45,14 +58,12 @@ void AmclConvergenceEvaluator::update(Situation & situation)
   status.level = DiagnosticStatus::OK;
   status.message = "converged";
 
-  // What AMCLLocalizer says of itself: the values of its diagnostic "localizer".
-  const DiagnosticStatus * localizer = situation.diagnostics->find("localizer");
-  double trace = 0.0;
-  if (localizer == nullptr || !value_of(*localizer, "covariance_trace", trace)) {
+  if (!nav_state.has(kKeys.covariance_trace)) {
     status.message = "no covariance data yet";
-    publish_diagnostic(situation, status);
+    publish_diagnostic(nav_state, status);
     return;
   }
+  const double trace = nav_state.get<double>(kKeys.covariance_trace);
 
   auto add_value = [&status](const std::string & key, double value) {
       crom::diagnostic_msgs::msg::KeyValue kv;
@@ -65,22 +76,22 @@ void AmclConvergenceEvaluator::update(Situation & situation)
 
   // The scores, if the localizer reports them.
   std::string low_reason;
-  double match = 0.0;
-  if (value_of(*localizer, "match_score", match)) {
+  if (nav_state.has(kKeys.match_score)) {
+    const double match = nav_state.get<double>(kKeys.match_score);
     add_value("match_score", match);
     if (match_threshold_ > 0.0 && match < match_threshold_) {
       low_reason = "scans do not match the map (lost)";
     }
   }
-  double ratio = 0.0;
-  if (value_of(*localizer, "quality_ratio", ratio)) {
+  if (nav_state.has(kKeys.quality_ratio)) {
+    const double ratio = nav_state.get<double>(kKeys.quality_ratio);
     add_value("quality_ratio", ratio);
     if (low_reason.empty() && ratio < quality_ratio_threshold_) {
       low_reason = "scan match dropped (kidnapped?)";
     }
   }
 
-  const crom::Time now = situation.now;
+  const crom::Time now = this->now();
   if (low_reason.empty()) {
     low_since_.reset();
   } else if (!low_since_ || now < *low_since_) {
@@ -96,7 +107,7 @@ void AmclConvergenceEvaluator::update(Situation & situation)
     status.message = low_reason;
   }
 
-  publish_diagnostic(situation, status);
+  publish_diagnostic(nav_state, status);
 }
 
 }  // namespace easynav
