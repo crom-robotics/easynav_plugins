@@ -22,38 +22,40 @@ namespace easynav
 {
 
 using easynav_diagnostic_recovery::DiagnosticStatus;
-using easynav_diagnostic_recovery::Situation;
+using easynav_diagnostic_recovery::has_goals;
 
 void NoPathEvaluator::on_initialize()
 {
   debounce_duration_ = parameter("debounce_duration", debounce_duration_);
 }
 
-void NoPathEvaluator::update(Situation & situation)
+void NoPathEvaluator::update(NavState & nav_state)
 {
   DiagnosticStatus status;
   status.name = get_plugin_name();
   status.hardware_id = "planner";
 
   // Without an active goal there is nothing to plan toward: no path is expected.
-  const bool has_active_goal = situation.has_goals();
+  const bool has_active_goal = has_goals(nav_state);
+  const auto * path = easynav_diagnostic_recovery::path(nav_state);
+  const crom::Time now = this->now();
 
-  if (!has_active_goal || situation.path == nullptr || !situation.path->poses.empty()) {
+  if (!has_active_goal || path == nullptr || !path->poses.empty()) {
     empty_since_.reset();
   }
 
   if (!has_active_goal) {
     status.level = DiagnosticStatus::OK;
     status.message = "no active goal";
-  } else if (situation.path == nullptr) {
+  } else if (path == nullptr) {
     status.level = DiagnosticStatus::WARN;
     status.message = "no path published yet";
-  } else if (situation.path->poses.empty()) {
+  } else if (path->poses.empty()) {
     // The time started again: the path is empty since now.
-    if (!empty_since_.has_value() || situation.now < *empty_since_) {
-      empty_since_ = situation.now;
+    if (!empty_since_.has_value() || now < *empty_since_) {
+      empty_since_ = now;
     }
-    if ((situation.now - *empty_since_).seconds() < debounce_duration_) {
+    if ((now - *empty_since_).seconds() < debounce_duration_) {
       // A planner may fail for one cycle and plan again at once: not an error yet
       status.level = DiagnosticStatus::WARN;
       status.message = "empty path, confirming";
@@ -66,7 +68,7 @@ void NoPathEvaluator::update(Situation & situation)
     status.message = "path available";
   }
 
-  publish_diagnostic(situation, status);
+  publish_diagnostic(nav_state, status);
 }
 
 }  // namespace easynav

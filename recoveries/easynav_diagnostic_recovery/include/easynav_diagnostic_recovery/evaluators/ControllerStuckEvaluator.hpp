@@ -24,6 +24,7 @@
 
 #include "crom/crom.hpp"
 
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_diagnostic_recovery/RecoveryEvaluatorBase.hpp"
 
 namespace easynav
@@ -58,7 +59,7 @@ public:
   void on_initialize() override;
 
 protected:
-  void update(easynav_diagnostic_recovery::Situation & situation) override;
+  void update(NavState & nav_state) override;
 
 private:
   /// @brief Below this commanded linear speed (m/s), the robot is not "commanded to move".

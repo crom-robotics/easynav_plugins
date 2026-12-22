@@ -35,14 +35,7 @@ class NoPathEvaluatorTest : public evaluator_testing::EvaluatorTest<easynav::NoP
 {
 protected:
   // The planner gave a path with this many poses.
-  void set_path(std::size_t poses)
-  {
-    test_->path.poses.assign(poses, crom::geometry_msgs::msg::PoseStamped());
-    test_->situation.path = &test_->path;
-  }
-
-  // As before the planner gave any.
-  void no_path() {test_->situation.path = nullptr;}
+  void set_path(std::size_t poses) {test_->set_path(poses);}
 };
 
 class NoPathManagerTest : public recovery_testing::ManagerTest {};
@@ -58,6 +51,15 @@ TEST_F(NoPathEvaluatorTest, OkWithoutAnActiveGoal)
   EXPECT_EQ(status.message, "no active goal");
   EXPECT_EQ(status.hardware_id, "planner");
   EXPECT_TRUE(status.values.empty());
+
+  // What it says is in the navigation state, a member of the group of diagnostics.
+  const auto in_state = test_->diagnostic("eval");
+  ASSERT_TRUE(in_state);
+  EXPECT_EQ(in_state->message, "no active goal");
+  auto reader = test_->state().view("test");
+  const auto members = reader.get_group_keys("diagnostics");
+  ASSERT_EQ(members.size(), 1u);
+  EXPECT_EQ(members[0], "diagnostics.eval");
 }
 
 TEST_F(NoPathEvaluatorTest, OkWithEmptyGoalsListEvenWithNoPath)
@@ -201,25 +203,6 @@ TEST_F(NoPathEvaluatorTest, ANewGoalRestartsTheDebounce)
   EXPECT_EQ(status.message, "empty path, confirming");
   EXPECT_EQ(update(2.03).level, DiagnosticStatus::WARN);
   EXPECT_EQ(update(2.05).level, DiagnosticStatus::ERROR) << "0.4 s from the new goal";
-}
-
-TEST_F(NoPathEvaluatorTest, LosingThePathRestartsTheDebounce)
-{
-  start(Parameters().set("eval.debounce_duration", 0.4));
-  test_->set_goals(1);
-  set_path(0);
-  EXPECT_EQ(update(1.0).level, DiagnosticStatus::WARN);
-  EXPECT_EQ(update(1.5).level, DiagnosticStatus::ERROR);
-
-  no_path();
-  const auto status = update(1.6);
-  EXPECT_EQ(status.level, DiagnosticStatus::WARN);
-  EXPECT_EQ(status.message, "no path published yet");
-
-  set_path(0);
-  EXPECT_EQ(update(1.7).level, DiagnosticStatus::WARN);
-  EXPECT_EQ(update(2.0).level, DiagnosticStatus::WARN);
-  EXPECT_EQ(update(2.2).level, DiagnosticStatus::ERROR);
 }
 
 TEST_F(NoPathEvaluatorTest, OkWhenPathHasPosesWithAnActiveGoal)

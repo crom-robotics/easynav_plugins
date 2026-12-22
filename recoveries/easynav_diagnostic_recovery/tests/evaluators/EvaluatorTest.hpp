@@ -44,7 +44,7 @@ inline Parameters manager_with(const std::string & name, const std::string & plu
          .set("recovery_manager." + name + ".plugin", plugin);
 }
 
-/// An evaluator in a component, with a situation the test fills in.
+/// An evaluator in a component, with a navigation state the test fills in.
 template<typename EvaluatorT>
 class EvaluatorTest : public ::testing::Test
 {
@@ -69,7 +69,7 @@ protected:
     test_.reset();
     node_.reset();
     node_ = std::make_unique<crom::Component>("recovery_node", "/", parameters.arguments());
-    test_ = std::make_unique<recovery_testing::TestSituation>(*node_);
+    test_ = std::make_unique<recovery_testing::TestState>();
     evaluator_ = std::make_unique<EvaluatorT>();
     evaluator_->initialize(*node_, "eval");
   }
@@ -77,11 +77,11 @@ protected:
   /// One update at this time, whatever its rate; the diagnostic it said.
   DiagnosticStatus update(double seconds)
   {
-    const auto before = test_->actions.said.size();
+    const auto before = test_->said.size();
     evaluator_->restart_schedule();
-    easynav::testing::in_cycles(
-      *node_, [&](crom::Cycle & cycle) {evaluator_->internal_update(cycle, test_->at(seconds));});
-    const auto & said = test_->actions.said;
+    test_->at(seconds).run(
+      *node_, [&](easynav::NavState & nav_state) {evaluator_->internal_update(nav_state);});
+    const auto & said = test_->said;
     EXPECT_EQ(said.size(), before + 1) << "one diagnostic in every update";
     if (said.size() != before + 1) {return DiagnosticStatus();}
     EXPECT_EQ(said.back().name, "eval");
@@ -90,7 +90,7 @@ protected:
 
   easynav::testing::Domain domain_;
   std::unique_ptr<crom::Component> node_;
-  std::unique_ptr<recovery_testing::TestSituation> test_;
+  std::unique_ptr<recovery_testing::TestState> test_;
   std::unique_ptr<EvaluatorT> evaluator_;
 };
 

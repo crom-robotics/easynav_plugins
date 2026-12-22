@@ -39,14 +39,19 @@ protected:
   // How the robot moves (it is at the origin: the points are in its frame).
   void set_speed(double vx, double wz = 0.0, double vy = 0.0)
   {
-    test_->set_pose(0.0, 0.0, 0.0, vx, wz);
-    test_->robot_pose.twist.twist.linear.y = vy;
+    crom::nav_msgs::msg::Odometry pose;
+    pose.header.stamp = easynav::to_stamp(test_->now());
+    pose.pose.pose.orientation.w = 1.0;
+    pose.twist.twist.linear.x = vx;
+    pose.twist.twist.linear.y = vy;
+    pose.twist.twist.angular.z = wz;
+    test_->state().view("localizer_node").set("robot_pose", pose);
   }
 
   // The only thing the sensors see: a point there.
   void set_obstacle(float x, float y, float z = 0.0)
   {
-    test_->perceptions.clear();
+    test_->clear_points();
     test_->add_points("base_link", {{x, y, z}});
   }
 
@@ -185,6 +190,24 @@ TEST_F(ObstacleTooCloseEvaluatorTest, WithoutPerceptionsNothingIsTooClose)
   status = update(3.0);
   EXPECT_EQ(status.level, DiagnosticStatus::OK);
   EXPECT_TRUE(status.values.empty());
+}
+
+TEST_F(ObstacleTooCloseEvaluatorTest, ASensorLeftWithoutDataIsNoObstacleAnyMore)
+{
+  // A perception stays in the navigation state for ever: what counts is whether it is valid.
+  start(at_once());
+  set_speed(0.0);
+  test_->add_points("base_link", {{0.2, 0.0, 0.1}});
+  ASSERT_EQ(update(1.0).level, DiagnosticStatus::ERROR);
+  test_->clear_points();
+  auto status = update(2.0);
+  EXPECT_EQ(status.level, DiagnosticStatus::OK);
+  EXPECT_EQ(status.message, "no obstacle too close");
+  EXPECT_TRUE(status.values.empty());
+  test_->add_points("base_link", {{0.0, 0.3, 0.1}});
+  status = update(3.0);
+  ASSERT_EQ(status.level, DiagnosticStatus::ERROR);
+  EXPECT_NEAR(std::stod(status.values[0].value), 0.3, 1e-5);
 }
 
 TEST_F(ObstacleTooCloseEvaluatorTest, TheNearestPointOfAllTheSensorsCounts)
@@ -370,26 +393,6 @@ TEST_F(ObstacleTooCloseEvaluatorTest, DebounceResetsIfRobotMovesAgain)
   EXPECT_EQ(status.message, "recently stopped, confirming before evaluating proximity");
   EXPECT_EQ(update(1.11).level, DiagnosticStatus::OK);
   EXPECT_EQ(update(1.13).level, DiagnosticStatus::ERROR);
-}
-
-TEST_F(ObstacleTooCloseEvaluatorTest, LosingThePoseStartsTheWindowAgain)
-{
-  start(Parameters().set("eval.debounce_duration", 0.5));
-  set_speed(0.0);
-  set_obstacle(0.2, 0.0);
-  update(10.0);
-  ASSERT_EQ(update(10.5).level, DiagnosticStatus::ERROR);
-
-  test_->situation.robot_pose = nullptr;
-  auto status = update(10.6);
-  EXPECT_EQ(status.level, DiagnosticStatus::OK);
-  EXPECT_EQ(status.message, "no obstacle too close");
-
-  set_speed(0.0);
-  status = update(11.0);
-  EXPECT_EQ(status.message, "recently stopped, confirming before evaluating proximity");
-  EXPECT_EQ(update(11.499).level, DiagnosticStatus::OK);
-  EXPECT_EQ(update(11.5).level, DiagnosticStatus::ERROR);
 }
 
 TEST_F(ObstacleTooCloseEvaluatorTest, WhileStoppedObstaclesComeAndGoWithoutAnotherWindow)

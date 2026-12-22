@@ -29,7 +29,7 @@ namespace easynav
 {
 
 using easynav_diagnostic_recovery::DiagnosticStatus;
-using easynav_diagnostic_recovery::Situation;
+using easynav_diagnostic_recovery::robot_pose;
 
 void ObstacleTooCloseEvaluator::on_initialize()
 {
@@ -41,7 +41,7 @@ void ObstacleTooCloseEvaluator::on_initialize()
   debounce_duration_ = parameter("debounce_duration", debounce_duration_);
 }
 
-void ObstacleTooCloseEvaluator::update(Situation & situation)
+void ObstacleTooCloseEvaluator::update(NavState & nav_state)
 {
   DiagnosticStatus status;
   status.name = get_plugin_name();
@@ -50,13 +50,14 @@ void ObstacleTooCloseEvaluator::update(Situation & situation)
   status.level = DiagnosticStatus::OK;
   status.message = "no obstacle too close";
 
-  if (situation.robot_pose == nullptr) {
+  const auto * pose = robot_pose(nav_state);
+  if (pose == nullptr) {
     stopped_since_.reset();
-    publish_diagnostic(situation, status);
+    publish_diagnostic(nav_state, status);
     return;
   }
 
-  const auto & twist = situation.robot_pose->twist.twist;
+  const auto & twist = pose->twist.twist;
   const double linear_speed = std::hypot(twist.linear.x, twist.linear.y);
   const double angular_speed = std::abs(twist.angular.z);
   const bool stopped = linear_speed < linear_velocity_epsilon_ &&
@@ -66,25 +67,26 @@ void ObstacleTooCloseEvaluator::update(Situation & situation)
     // Still moving (e.g. the safety reflex is still braking): too early to judge proximity.
     stopped_since_.reset();
     status.message = "still moving";
-    publish_diagnostic(situation, status);
+    publish_diagnostic(nav_state, status);
     return;
   }
 
   // The time started again: the robot is stopped since now.
-  if (!stopped_since_.has_value() || situation.now < *stopped_since_) {
-    stopped_since_ = situation.now;
+  const crom::Time now = this->now();
+  if (!stopped_since_.has_value() || now < *stopped_since_) {
+    stopped_since_ = now;
   }
 
-  const double stopped_for = (situation.now - *stopped_since_).seconds();
+  const double stopped_for = (now - *stopped_since_).seconds();
   if (stopped_for < debounce_duration_) {
     // A single slow sample could still be taken mid-brake: "stopped" must be sustained.
     status.message = "recently stopped, confirming before evaluating proximity";
-    publish_diagnostic(situation, status);
+    publish_diagnostic(nav_state, status);
     return;
   }
 
   const auto obstacle = easynav_diagnostic_recovery::compute_nearest_obstacle(
-    situation, z_min_filter_, robot_height_);
+    point_perceptions(nav_state), tf(), z_min_filter_, robot_height_);
   if (std::isfinite(obstacle.distance) && obstacle.distance < safe_distance_) {
     status.level = DiagnosticStatus::ERROR;
     status.message = "stopped too close to an obstacle";
@@ -100,7 +102,7 @@ void ObstacleTooCloseEvaluator::update(Situation & situation)
     status.values.push_back(bearing_kv);
   }
 
-  publish_diagnostic(situation, status);
+  publish_diagnostic(nav_state, status);
 }
 
 }  // namespace easynav

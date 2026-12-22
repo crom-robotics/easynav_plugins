@@ -27,7 +27,11 @@ namespace easynav
 {
 
 using easynav_diagnostic_recovery::DiagnosticStatus;
-using easynav_diagnostic_recovery::Situation;
+using easynav_diagnostic_recovery::controller_command;
+using easynav_diagnostic_recovery::control_owner;
+using easynav_diagnostic_recovery::has_goals;
+using easynav_diagnostic_recovery::paused;
+using easynav_diagnostic_recovery::robot_pose;
 
 void ControllerStuckEvaluator::on_initialize()
 {
@@ -37,7 +41,7 @@ void ControllerStuckEvaluator::on_initialize()
   stuck_time_threshold_ = parameter("stuck_time_threshold", stuck_time_threshold_);
 }
 
-void ControllerStuckEvaluator::update(Situation & situation)
+void ControllerStuckEvaluator::update(NavState & nav_state)
 {
   DiagnosticStatus status;
   status.name = get_plugin_name();
@@ -49,78 +53,81 @@ void ControllerStuckEvaluator::update(Situation & situation)
   // reference would not be enough: the robot does not move while paused, so a frozen
   // reference would already be too old when the navigation resumes. It is re-armed in every
   // cycle: a full window of real non-progress is required again after resuming.
-  if (situation.paused()) {
+  const crom::Time now = this->now();
+  const auto * pose = robot_pose(nav_state);
+
+  if (paused(nav_state)) {
     status.message = "navigation paused";
-    if (situation.robot_pose != nullptr) {
-      const auto & position = situation.robot_pose->pose.pose.position;
+    if (pose != nullptr) {
+      const auto & position = pose->pose.pose.position;
       reference_position_ = {position.x, position.y};
     } else {
       reference_position_.reset();
     }
-    reference_time_ = situation.now;
-    publish_diagnostic(situation, status);
+    reference_time_ = now;
+    publish_diagnostic(nav_state, status);
     return;
   }
 
   // While a mitigation commands the robot this would diagnose the recovery itself as a new
   // failure. The reference is frozen: back under the controller, any real movement made by
   // the mitigation already counts as progress.
-  if (situation.control_owner != easynav_diagnostic_recovery::kControllerOwner) {
+  if (control_owner(nav_state) != easynav_diagnostic_recovery::kControllerOwner) {
     status.message = "a recovery mitigation owns control_owner";
-    publish_diagnostic(situation, status);
+    publish_diagnostic(nav_state, status);
     return;
   }
 
   // A robot held back by a safety reflex from something real is not "stuck".
-  for (const auto & reflex_status : situation.diagnostics->all()) {
+  for (const auto & reflex_status : diagnostics(nav_state)) {
     if (reflex_status.hardware_id == "safety_reflex" &&
       reflex_status.level != DiagnosticStatus::OK)
     {
       status.message = "a safety reflex is intervening";
       reference_position_.reset();  // A fresh window once it clears
-      publish_diagnostic(situation, status);
+      publish_diagnostic(nav_state, status);
       return;
     }
   }
 
   // Without an active goal, nothing was expected to make progress in the first place.
-  if (!situation.has_goals()) {
+  if (!has_goals(nav_state)) {
     status.message = "no active goal";
     reference_position_.reset();
-    publish_diagnostic(situation, status);
+    publish_diagnostic(nav_state, status);
     return;
   }
 
-  // The last command of the controller, however old (what "cmd_vel" of the NavState was).
-  if (situation.controller_command == nullptr) {
+  // The last command of the controller ("cmd_vel"), however old.
+  const auto * command = controller_command(nav_state);
+  if (command == nullptr) {
     status.message = "no cmd_vel yet";
-    publish_diagnostic(situation, status);
+    publish_diagnostic(nav_state, status);
     return;
   }
 
-  const auto & cmd = *situation.controller_command;
+  const auto & cmd = *command;
   const double commanded_speed = std::hypot(cmd.twist.linear.x, cmd.twist.linear.y);
   if (commanded_speed < linear_velocity_threshold_) {
     status.message = "not commanded to move";
     reference_position_.reset();
-    publish_diagnostic(situation, status);
+    publish_diagnostic(nav_state, status);
     return;
   }
 
-  if (situation.robot_pose == nullptr) {
+  if (pose == nullptr) {
     status.message = "no robot_pose yet";
-    publish_diagnostic(situation, status);
+    publish_diagnostic(nav_state, status);
     return;
   }
 
-  const double x = situation.robot_pose->pose.pose.position.x;
-  const double y = situation.robot_pose->pose.pose.position.y;
-  const crom::Time now = situation.now;
+  const double x = pose->pose.pose.position.x;
+  const double y = pose->pose.pose.position.y;
 
   if (!reference_position_.has_value()) {
     reference_position_ = {x, y};
     reference_time_ = now;
-    publish_diagnostic(situation, status);
+    publish_diagnostic(nav_state, status);
     return;
   }
 
@@ -129,7 +136,7 @@ void ControllerStuckEvaluator::update(Situation & situation)
   if (std::hypot(dx, dy) > progress_distance_threshold_) {
     reference_position_ = {x, y};
     reference_time_ = now;
-    publish_diagnostic(situation, status);
+    publish_diagnostic(nav_state, status);
     return;
   }
 
@@ -149,7 +156,7 @@ void ControllerStuckEvaluator::update(Situation & situation)
     status.values.push_back(duration_kv);
   }
 
-  publish_diagnostic(situation, status);
+  publish_diagnostic(nav_state, status);
 }
 
 }  // namespace easynav

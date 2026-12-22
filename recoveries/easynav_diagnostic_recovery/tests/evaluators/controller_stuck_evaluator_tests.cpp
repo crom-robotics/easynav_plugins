@@ -47,16 +47,12 @@ protected:
     test_->set_pose(1.0, 1.0);
   }
 
-  void pause(bool paused)
-  {
-    test_->navigation.paused = paused;
-    test_->situation.navigation = &test_->navigation;
-  }
+  void pause(bool paused) {test_->set_paused(paused);}
 
   // What a safety reflex says.
   void reflex(std::uint8_t level, const std::string & name = "recovery_manager.collision")
   {
-    test_->diagnostics.set(status_of(name, level, "safety_reflex"));
+    test_->say(status_of(name, level, "safety_reflex"));
   }
 };
 
@@ -112,7 +108,7 @@ TEST_F(ControllerStuckEvaluatorTest, OkWithoutActiveGoal)
 TEST_F(ControllerStuckEvaluatorTest, OkWhenControlOwnerIsNotController)
 {
   ready();
-  test_->situation.control_owner = "recovery:retreat";
+  test_->set_control_owner("recovery:retreat");
   auto status = update(1.0);
   EXPECT_EQ(status.level, DiagnosticStatus::OK);
   EXPECT_EQ(status.message, "a recovery mitigation owns control_owner");
@@ -150,8 +146,8 @@ TEST_F(ControllerStuckEvaluatorTest, OnlyDiagnosticsOfSafetyReflexesThatAreNotOk
   ready();
   // A reflex that is fine, and problems of others: none of them holds the robot.
   reflex(DiagnosticStatus::OK);
-  test_->diagnostics.set(status_of("recovery_manager.no_path", DiagnosticStatus::ERROR, "planner"));
-  test_->diagnostics.set(status_of("controller", DiagnosticStatus::WARN, ""));
+  test_->say(status_of("recovery_manager.no_path", DiagnosticStatus::ERROR, "planner"));
+  test_->say(status_of("controller", DiagnosticStatus::WARN, ""));
   EXPECT_EQ(update(10.0).message, "making progress");
   EXPECT_EQ(update(12.0).level, DiagnosticStatus::ERROR);
 
@@ -257,7 +253,6 @@ TEST_F(ControllerStuckEvaluatorTest, ACommandOfTheControllerCountsHoweverOldItIs
   ready();
   test_->at(1.0);
   test_->set_controller_command(0.3);  // Stamped at 1 s
-  ASSERT_EQ(test_->at(50.0).recent_controller_command(), nullptr) << "old for others";
   EXPECT_EQ(update(50.0).message, "making progress");
   EXPECT_EQ(update(52.0).level, DiagnosticStatus::ERROR);
 }
@@ -393,12 +388,12 @@ TEST_F(ControllerStuckEvaluatorTest, WhileAMitigationCommandsTheWindowIsFrozen)
 {
   ready(Parameters().set("eval.stuck_time_threshold", 0.5));
   update(10.0);  // Reference armed
-  test_->situation.control_owner = "recovery:advance";
+  test_->set_control_owner("recovery:advance");
   EXPECT_EQ(update(10.1).level, DiagnosticStatus::OK);
   EXPECT_EQ(update(20.0).level, DiagnosticStatus::OK);
 
   // Back to the controller where it was: the mitigation moved nothing, the window went on.
-  test_->situation.control_owner = "controller";
+  test_->set_control_owner("controller");
   const auto status = update(20.1);
   EXPECT_EQ(status.level, DiagnosticStatus::ERROR);
   EXPECT_EQ(status.message, "commanded to move but not making progress");
@@ -408,12 +403,12 @@ TEST_F(ControllerStuckEvaluatorTest, WhatAMitigationMovedTheRobotCountsAsProgres
 {
   ready(Parameters().set("eval.stuck_time_threshold", 0.5));
   update(10.0);
-  test_->situation.control_owner = "recovery:advance";
+  test_->set_control_owner("recovery:advance");
   update(10.1);
   test_->set_pose(1.3, 1.0);
   update(20.0);
 
-  test_->situation.control_owner = "controller";
+  test_->set_control_owner("controller");
   EXPECT_EQ(update(20.1).level, DiagnosticStatus::OK);
   EXPECT_EQ(update(20.5).level, DiagnosticStatus::OK);
   EXPECT_EQ(update(20.7).level, DiagnosticStatus::ERROR) << "a window from where it left it";
@@ -424,12 +419,12 @@ TEST_F(ControllerStuckEvaluatorTest, WhatIsCheckedFirstIsWhatItSays)
   // Paused, a mitigation in control, a reflex, no goals, no command: in that order.
   start();
   pause(true);
-  test_->situation.control_owner = "recovery:advance";
+  test_->set_control_owner("recovery:advance");
   reflex(DiagnosticStatus::ERROR);
   EXPECT_EQ(update(1.0).message, "navigation paused");
   pause(false);
   EXPECT_EQ(update(2.0).message, "a recovery mitigation owns control_owner");
-  test_->situation.control_owner = "controller";
+  test_->set_control_owner("controller");
   EXPECT_EQ(update(3.0).message, "a safety reflex is intervening");
   reflex(DiagnosticStatus::OK);
   EXPECT_EQ(update(4.0).message, "no active goal");
