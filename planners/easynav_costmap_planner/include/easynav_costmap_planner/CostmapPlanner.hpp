@@ -19,19 +19,15 @@
 #ifndef EASYNAV_COSTMAP_PLANNER__COSTMAPPLANNER_HPP_
 #define EASYNAV_COSTMAP_PLANNER__COSTMAPPLANNER_HPP_
 
-#include <chrono>
-#include <cstdint>
 #include <optional>
 #include <vector>
 
 #include "crom/crom.hpp"
 
 #include "crom/geometry_msgs/msg/pose.hpp"
-#include "crom/easynav_interfaces/msg/costmap.hpp"
-#include "crom/nav_msgs/msg/goals.hpp"
-#include "crom/nav_msgs/msg/odometry.hpp"
 #include "crom/nav_msgs/msg/path.hpp"
 
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_core/PlannerMethodBase.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 
@@ -48,7 +44,7 @@ public:
   /**
    * @brief Default constructor.
    *
-   * Initializes internal parameters and configuration values.
+   * Registers how a path is shown in the navigation state.
    */
   CostmapPlanner();
 
@@ -64,11 +60,12 @@ public:
   /**
    * @brief Executes a planning cycle using the current navigation state.
    *
-   * Computes a path from the robot's current pose to the goal using A*.
+   * Plans with A* from "robot_pose" to the first of "goals" on "map" ("map_time" is the
+   * instant of the map), and leaves the path in "path": empty when there is nothing to follow.
    *
-   * @param cycle The cycle it runs in: its time is the time of the whole update.
+   * @param nav_state The navigation state, as its node sees it in this cycle.
    */
-  void update(crom::Cycle & cycle) override;
+  void update(NavState & nav_state) override;
 
 protected:
   double cost_factor_;        ///< Scaling factor applied to cell cost values.
@@ -76,20 +73,8 @@ protected:
   double heuristic_scale_ {1.0};  ///< Scaling factor applied to the heuristic term in A*.
   bool continuous_replan_ {true};    ///< Wheter replan path at freq time
   crom::nav_msgs::msg::Path current_path_;  ///< Most recently computed path.
-  std::optional<crom::In<crom::nav_msgs::msg::Goals>> goals_;  ///< Where to go: "goals".
-  /// Where the robot is: "odometry/filtered".
-  std::optional<crom::In<crom::nav_msgs::msg::Odometry>> robot_pose_;
-  /// The costmap, with its exact costs: "global_costmap/costmap_raw".
-  std::optional<crom::In<crom::easynav_interfaces::msg::Costmap>> costmap_in_;
-  /// The last costmap that arrived, if it made sense; and the instant of what it shows.
-  std::optional<Costmap2D> costmap_;
-  crom::Time costmap_time_;
-  crom::Throttle bad_costmap_ {std::chrono::seconds(1)};
-  crom::Throttle costmap_elsewhere_ {std::chrono::seconds(1)};
-
-  /// @brief The costmap, taken again when a new one arrived; nullptr while there is none
-  /// that makes sense (then nothing is planned).
-  const Costmap2D * costmap();
+  /// The path for people and tools: "<node>/<plugin>/path".
+  std::optional<crom::Out<crom::nav_msgs::msg::Path>> path_pub_;
   crom::geometry_msgs::msg::Pose current_goal_;  ///< Current goal.
 
   /// What the last plan was made from, to skip planning again when nothing changed.
@@ -118,8 +103,11 @@ protected:
     const crom::geometry_msgs::msg::Pose & start,
     const crom::geometry_msgs::msg::Pose & goal);
 
-  /// @brief Gives an empty path, so a failed plan never keeps the last one.
-  void clear_current_path(crom::Time now);
+  /// @brief Leaves an empty path, so a failed plan never keeps the last one.
+  void clear_current_path(NavState & nav_state);
+
+  /// @brief Publishes the current path, if somebody reads it.
+  void publish_current_path();
 };
 
 }  // namespace easynav

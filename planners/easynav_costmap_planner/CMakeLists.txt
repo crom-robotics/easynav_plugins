@@ -13,7 +13,6 @@ find_package(pluginlib REQUIRED)
 find_package(crom_cpp REQUIRED)
 find_package(crom_geometry_msgs REQUIRED)
 find_package(crom_nav_msgs REQUIRED)
-find_package(easynav_interfaces REQUIRED)
 
 
 add_library(${PROJECT_NAME} SHARED
@@ -31,7 +30,6 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
   crom::crom
   crom::geometry_msgs
   crom::nav_msgs
-  crom::easynav_interfaces
 )
 
 install(
@@ -74,6 +72,5 @@ ament_export_dependencies(
   crom_cpp
   crom_geometry_msgs
   crom_nav_msgs
-  easynav_interfaces
 )
 ament_package()
