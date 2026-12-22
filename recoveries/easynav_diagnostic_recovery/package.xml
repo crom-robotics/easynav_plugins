@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>easynav_diagnostic_recovery</name>
+  <version>0.5.1</version>
+  <description>Easy Navigation: a recovery system driven by diagnostics, with evaluators, mitigations and safety reflexes.</description>
+  <maintainer email="fmrico@gmail.com">Francisco Martín Rico</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>easynav_common</depend>
+  <depend>easynav_core</depend>
+  <depend>easynav_interfaces</depend>
+  <depend>easynav_sensors</depend>
+  <depend>crom_cpp</depend>
+  <depend>crom_diagnostic_msgs</depend>
+  <depend>crom_geometry_msgs</depend>
+  <depend>crom_nav_msgs</depend>
+  <depend>crom_rcl_interfaces</depend>
+  <depend>pluginlib</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
