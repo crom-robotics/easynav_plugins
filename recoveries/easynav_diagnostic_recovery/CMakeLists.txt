@@ -116,5 +116,6 @@ ament_export_dependencies(
   crom_geometry_msgs
   crom_nav_msgs
   crom_rcl_interfaces
+  crom_visualization_msgs
 )
 ament_package()

@@ -638,6 +638,8 @@ DiagnosticRecoveryManager::update(crom::Cycle & cycle)
 
   handle_system_requests();
   update_mission_hold();
+  // What the system changed at the request of a recovery system, until it is restored.
+  status_.reconfigured_parameters = get_reconfigured_parameters();
   tell(situation.now);
 }
 
