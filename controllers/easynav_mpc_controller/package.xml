@@ -16,8 +16,8 @@
   <depend>easynav_common</depend>
   <depend>easynav_core</depend>
   <depend>easynav_sensors</depend>
-  <!-- The navigation state: is there a mission, and its tolerances -->
-  <depend>easynav_interfaces</depend>
+  <!-- GoalManager::State: the type of the key "navigation_state" -->
+  <depend>easynav_system</depend>
   <depend>eigen</depend>
   <depend>libpcl-all-dev</depend>
   <depend>osqp_vendor</depend>

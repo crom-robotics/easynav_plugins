@@ -24,6 +24,8 @@
 #include "crom/nav_msgs/msg/path.hpp"
 
 #include "easynav_common/TFInfo.hpp"
+#include "easynav_common/Time.hpp"
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_common/testing/Domain.hpp"
 #include "easynav_common/testing/LogCapture.hpp"
 #include "easynav_controller/ControllerNode.hpp"
@@ -96,22 +98,21 @@ TEST_F(MpcLegacyParamsFileTest, TheControllerItLoadsCommandsTheRobotWithinThoseL
     pose.pose.orientation.w = 1.0;
     path.poses.push_back(pose);
   }
-  // What a planner gives, on "/plan".
-  crom::Component planner("planner_node", "/", easynav::testing::Parameters().arguments());
-  auto plan = planner.connect_out<crom::nav_msgs::msg::Path>("/plan");
-  plan.set(path);
+  // What a planner and a localizer leave in the navigation state of the node.
+  const easynav::NavState & state = node.nav_state().main();
+  easynav::NavState planner = state.view("planner_node");
+  planner.set("path", path);
+  easynav::NavState localizer = state.view("localizer_node");
   crom::nav_msgs::msg::Odometry robot_pose;
   robot_pose.header.frame_id = map_frame;
   robot_pose.pose.pose.orientation.w = 1.0;
-  // What a localizer gives, on "/odometry/filtered".
-  crom::Component localizer("localizer_node", "/", easynav::testing::Parameters().arguments());
-  auto pose = localizer.connect_out<crom::nav_msgs::msg::Odometry>("/odometry/filtered");
-  pose.set(robot_pose);
 
   easynav::testing::LogCapture log;
   double fastest = 0.0;
   easynav::testing::in_rt_cycles(
     node, [&](crom::Cycle & cycle) {
+      robot_pose.header.stamp = easynav::to_stamp(cycle.now());  // a pose of now
+      localizer.set("robot_pose", robot_pose);
       const auto cmd = node.cycle_rt(cycle);
       ASSERT_TRUE(cmd.has_value()) << "a new command in every cycle";
       fastest = std::max(fastest, cmd->twist.linear.x);

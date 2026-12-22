@@ -23,16 +23,16 @@
 
 #include "Eigen/Core"
 #include "crom/crom.hpp"
-#include "crom/easynav_interfaces/msg/navigation_state.hpp"
 #include "crom/geometry_msgs/msg/twist_stamped.hpp"
 #include "crom/nav_msgs/msg/odometry.hpp"
 #include "crom/nav_msgs/msg/path.hpp"
 #include "crom/sensor_msgs/msg/point_cloud2.hpp"
 
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_common/types/TFInfo.hpp"
 #include "easynav_core/ControllerMethodBase.hpp"
 #include "easynav_core/RobotLimits.hpp"
-#include "easynav_sensors/PointPerceptionsReader.hpp"
+#include "easynav_sensors/types/PointPerception.hpp"
 #include "easynav_mpc_controller/MPCOptimizer.hpp"
 #include "easynav_mpc_controller/Obstacles.hpp"
 #include "easynav_mpc_controller/Reference.hpp"
@@ -47,6 +47,11 @@ namespace easynav
 /// previous solution and solves a QP over the horizon with OSQP, with the robot limits as
 /// constraints and half-planes keeping the robot's shape off the perceived obstacles.
 ///
+/// It reads the navigation state: "path" (nav_msgs/Path), "robot_pose" (nav_msgs/Odometry), the
+/// point perceptions of the sensors in no group, "navigation_state" and
+/// "goal_tolerance.position" / ".yaw"; and leaves its command there as "cmd_vel"
+/// (geometry_msgs/TwistStamped).
+///
 /// For whoever looks, it publishes "<node>/<plugin>/predicted" and ".../reference" (the poses of
 /// the horizon) and ".../obstacles" (the points it avoids, at most "obstacles_capacity" bytes).
 class MPCController : public ControllerMethodBase
@@ -59,7 +64,7 @@ public:
   ~MPCController() override = default;
 
   void on_initialize() override;
-  void update_rt(crom::Cycle & cycle) override;
+  void update_rt(NavState & nav_state) override;
 
   /// The QP status and solve time of the last cycle (tests, diagnostics).
   const mpc::MPCResult & last_result() const {return last_result_;}
@@ -74,10 +79,11 @@ protected:
   void check_limits_once();
   /// The perceived points the MPC avoids, in the map frame: not those on the robot itself (its
   /// own body seen by its sensors), at \p pose. \p now stamps what it publishes.
-  std::vector<Eigen::Vector3d> obstacle_points(const Eigen::VectorXd & pose, crom::Time now);
-  /// Gives the command (set_command()), stamped \p now.
-  void publish_command(const Eigen::VectorXd & v, crom::Time now);
-  void stop(crom::Time now);
+  std::vector<Eigen::Vector3d> obstacle_points(
+    const NavState & nav_state, const Eigen::VectorXd & pose, crom::Time now);
+  /// Leaves the command in the navigation state ("cmd_vel"), stamped \p now.
+  void publish_command(NavState & nav_state, const Eigen::VectorXd & v, crom::Time now);
+  void stop(NavState & nav_state, crom::Time now);
   /// The velocity braking from the current one within the deceleration limits.
   Eigen::VectorXd braking(double dt) const;
   void publish_paths(
@@ -105,6 +111,10 @@ protected:
 
   Eigen::VectorXd velocity_;  ///< Robot's velocity estimate (model's layout).
   Eigen::VectorXd last_cmd_;
+  // Kept between cycles: the real-time cycle makes no vector for them.
+  Eigen::VectorXd zero_cmd_;  ///< A stop.
+  Eigen::VectorXd turn_cmd_;  ///< A turn in place.
+  Eigen::VectorXd pose_;      ///< The robot's pose (model's layout).
   std::optional<crom::Time> last_update_;  ///< Time of the last cycle.
   bool aligning_ {false};   ///< At the goal, turning to its heading.
   bool rotating_ {false};   ///< Turning in place towards the path before following it.
@@ -115,13 +125,7 @@ protected:
   bool limits_checked_ {false};         ///< check_limits_once() ran since on_initialize().
 
   // Written by the real-time cycle only.
-  std::optional<crom::In<crom::nav_msgs::msg::Path>> plan_;  ///< The path to follow: "plan".
-  /// Where the robot is, and how it moves: "odometry/filtered".
-  std::optional<crom::In<crom::nav_msgs::msg::Odometry>> robot_pose_;
-  /// What the sensors see, each in its frame: "perceptions/points".
-  std::optional<PointPerceptionsReader> perceptions_;
-  /// Is there a mission, and its tolerances: "navigation_state".
-  std::optional<crom::In<crom::easynav_interfaces::msg::NavigationState>> navigation_state_;
+  PointPerceptionsReader points_;  ///< What the sensors in no group see, each in its frame.
   std::optional<crom::Out<crom::nav_msgs::msg::Path>> predicted_pub_;
   std::optional<crom::Out<crom::nav_msgs::msg::Path>> reference_pub_;
   std::optional<crom::Out<crom::sensor_msgs::msg::PointCloud2>> obstacles_pub_;

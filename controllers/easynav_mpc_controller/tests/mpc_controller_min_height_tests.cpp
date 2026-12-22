@@ -54,14 +54,16 @@ protected:
     crom::Component node("controller_node", "/", parameters.arguments());
     TestMpc mpc;
     mpc.initialize(node, "mpc");
+    easynav::NavState state;
+    mpc.use(state);
     if (min_height) {
       *min_height = mpc.min_height();
     }
 
     crom::Component viewer("viewer", "/", Parameters().arguments());
-    mpc_test::Plan plan;
-    mpc_test::Pose pose;
-    easynav::testing::Sensors sensors_;
+    mpc_test::Plan plan(state);
+    mpc_test::Pose pose(state);
+    easynav::testing::Sensors sensors_(state);
     auto cloud_in = viewer.connect_in<crom::sensor_msgs::msg::PointCloud2>(
       "/controller_node/mpc/obstacles");
     EXPECT_EQ(mpc.obstacles_out().readers(), 1u);

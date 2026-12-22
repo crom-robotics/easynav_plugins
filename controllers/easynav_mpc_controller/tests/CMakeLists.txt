@@ -32,3 +32,12 @@ target_link_libraries(mpc_scenarios_tests
 
 ament_add_gtest(mpc_controller_min_height_tests mpc_controller_min_height_tests.cpp)
 target_link_libraries(mpc_controller_min_height_tests ${PROJECT_NAME})
+
+ament_add_gtest(mpc_rt_allocation_tests mpc_rt_allocation_tests.cpp)
+target_link_libraries(mpc_rt_allocation_tests ${PROJECT_NAME})
+
+ament_add_gtest(mpc_controller_navstate_tests mpc_controller_navstate_tests.cpp)
+target_link_libraries(mpc_controller_navstate_tests
+  ${PROJECT_NAME}
+  easynav_controller::easynav_controller
+)

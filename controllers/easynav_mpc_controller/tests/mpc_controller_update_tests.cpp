@@ -82,6 +82,7 @@ protected:
     mpc_ = std::make_unique<TestMpc>();
     mpc_->set_robot_limits_provider(&owner_);
     mpc_->initialize(*node_, "mpc");
+    mpc_->use(state_);
     return *mpc_;
   }
 
@@ -113,10 +114,12 @@ protected:
   std::unique_ptr<crom::Component> node_;
   std::unique_ptr<TestMpc> mpc_;
   crom::Component viewer_ {"viewer", "/", Parameters().arguments()};
-  mpc_test::Plan plan_;
-  mpc_test::Navigation navigation_;
-  mpc_test::Pose pose_;
-  easynav::testing::Sensors sensors_;
+  // The navigation state of the test, and the nodes that leave in it what the MPC reads.
+  easynav::NavState state_;
+  mpc_test::Plan plan_ {state_};
+  mpc_test::Navigation navigation_ {state_};
+  mpc_test::Pose pose_ {state_};
+  easynav::testing::Sensors sensors_ {state_};
 };
 
 TEST_F(MpcUpdateTest, WithNothingToFollowItCommandsNothing)

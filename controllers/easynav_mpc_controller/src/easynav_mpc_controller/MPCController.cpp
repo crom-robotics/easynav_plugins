@@ -28,11 +28,11 @@
 
 #include "crom/nav_msgs/msg/odometry.hpp"
 
-#include "easynav_common/InternalTopics.hpp"
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/Time.hpp"
 #include "easynav_common/Transforms.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
+#include "easynav_system/GoalManager.hpp"
 
 namespace easynav
 {
@@ -43,6 +43,14 @@ namespace
 // This plugin's deprecated names of the robot limits.
 const LegacyRobotLimitNames kLegacyLimits {
   "max_linear_velocity", "", "max_angular_velocity", "", "", "", ""};
+
+// Keys of the navigation state: made once, the real-time cycle makes no string.
+const std::string kPathKey {"path"};  // NOLINT(runtime/string)
+const std::string kRobotPoseKey {"robot_pose"};  // NOLINT(runtime/string)
+const std::string kNavigationStateKey {"navigation_state"};  // NOLINT(runtime/string)
+const std::string kPositionToleranceKey {"goal_tolerance.position"};  // NOLINT(runtime/string)
+const std::string kYawToleranceKey {"goal_tolerance.yaw"};  // NOLINT(runtime/string)
+const std::string kCmdVelKey {"cmd_vel"};  // NOLINT(runtime/string)
 
 // Bytes of a pose of a published path, with room for a long frame name.
 constexpr std::size_t kPoseBytes = 192;
@@ -233,10 +241,14 @@ MPCController::on_initialize()
 
   velocity_ = Eigen::VectorXd::Zero(layout_.nv);
   last_cmd_ = Eigen::VectorXd::Zero(layout_.nv);
+  zero_cmd_ = Eigen::VectorXd::Zero(layout_.nv);
+  turn_cmd_ = Eigen::VectorXd::Zero(layout_.nv);
+  pose_ = Eigen::VectorXd::Zero(layout_.np);
   last_update_.reset();
   aligning_ = rotating_ = false;
   last_result_ = mpc::MPCResult();
   obstacles_ = mpc::Obstacles();
+  points_ = PointPerceptionsReader();  // The navigation state may be another one
   tf_info_ = get_tf_info();
 
   // The poses of the horizon and those of its reference: one more than its steps. Bounded
@@ -247,15 +259,6 @@ MPCController::on_initialize()
   predicted_pub_.reset();
   reference_pub_.reset();
   obstacles_pub_.reset();
-  // What EasyNav makes, fed only from this machine (see internal_input()).
-  plan_.emplace(component.connect_in<crom::nav_msgs::msg::Path>("plan", easynav::internal_input()));
-  robot_pose_.emplace(
-    component.connect_in<crom::nav_msgs::msg::Odometry>("odometry/filtered",
-      easynav::internal_input()));
-  perceptions_.emplace(component);
-  navigation_state_.emplace(
-    component.connect_in<crom::easynav_interfaces::msg::NavigationState>(
-      "navigation_state", easynav::internal_input()));
   predicted_pub_.emplace(
     component.connect_out<crom::nav_msgs::msg::Path>(topic("predicted"), path_capacity));
   reference_pub_.emplace(
@@ -329,13 +332,11 @@ MPCController::check_limits_once()
 }
 
 std::vector<Eigen::Vector3d>
-MPCController::obstacle_points(const Eigen::VectorXd & pose, crom::Time now)
+MPCController::obstacle_points(
+  const NavState & nav_state, const Eigen::VectorXd & pose, crom::Time now)
 {
   std::vector<Eigen::Vector3d> out;
-  if (!perceptions_) {
-    return out;  // Not initialized: no perceptions to avoid yet.
-  }
-  const auto & perceptions = perceptions_->read(now);
+  const auto & perceptions = points_.read(nav_state);
   if (perceptions.empty()) {
     return out;
   }
@@ -399,7 +400,7 @@ MPCController::obstacle_points(const Eigen::VectorXd & pose, crom::Time now)
 }
 
 void
-MPCController::publish_command(const Eigen::VectorXd & v, crom::Time now)
+MPCController::publish_command(NavState & nav_state, const Eigen::VectorXd & v, crom::Time now)
 {
   cmd_vel_.header.frame_id = tf_info_.robot_frame;
   cmd_vel_.header.stamp = to_stamp(now);
@@ -408,16 +409,16 @@ MPCController::publish_command(const Eigen::VectorXd & v, crom::Time now)
   if (layout_.vy >= 0) {cmd_vel_.twist.linear.y = v(layout_.vy);}
   if (layout_.vz >= 0) {cmd_vel_.twist.linear.z = v(layout_.vz);}
   cmd_vel_.twist.angular.z = v(layout_.wz);
-  set_command(cmd_vel_);
+  nav_state.set(kCmdVelKey, cmd_vel_);
   last_cmd_ = v;
 }
 
 void
-MPCController::stop(crom::Time now)
+MPCController::stop(NavState & nav_state, crom::Time now)
 {
   optimizer_.reset();
   aligning_ = rotating_ = false;
-  publish_command(Eigen::VectorXd::Zero(layout_.nv), now);
+  publish_command(nav_state, zero_cmd_, now);
 }
 
 Eigen::VectorXd
@@ -476,10 +477,10 @@ MPCController::publish_paths(
 }
 
 void
-MPCController::update_rt(crom::Cycle & cycle)
+MPCController::update_rt(NavState & nav_state)
 {
   // The same instant for everything this update does
-  const crom::Time now = cycle.now();
+  const crom::Time now = cycle().now();
   const auto & params = optimizer_.params();
   double elapsed = params.dt;
   if (last_update_) {
@@ -492,22 +493,20 @@ MPCController::update_rt(crom::Cycle & cycle)
   }
 
   // No mission, no motion. Before anybody says, the path alone decides.
-  const crom::easynav_interfaces::msg::NavigationState * navigation = navigation_state_->get();
-  if (navigation != nullptr &&
-    navigation->state == crom::easynav_interfaces::msg::NavigationState::IDLE)
+  if (nav_state.has(kNavigationStateKey) &&
+    nav_state.get<GoalManager::State>(kNavigationStateKey) == GoalManager::State::IDLE)
   {
-    stop(now);
+    stop(nav_state, now);
     return;
   }
-  const crom::nav_msgs::msg::Path * plan = plan_->get();
-  const crom::nav_msgs::msg::Odometry * robot_pose = robot_pose_->get();
-  if (plan == nullptr || robot_pose == nullptr) {
+  if (!nav_state.has(kPathKey) || !nav_state.has(kRobotPoseKey)) {
     return;
   }
-  const auto & path = *plan;
+  // Those of the navigation state, as they are: good until the next cycle, never copied
+  const auto & path = nav_state.get<crom::nav_msgs::msg::Path>(kPathKey);
   if (path.poses.empty()) {
     reference_.reset();
-    stop(now);
+    stop(nav_state, now);
     return;
   }
 
@@ -526,15 +525,16 @@ MPCController::update_rt(crom::Cycle & cycle)
 
   // The robot's state: pose, and velocity (the commands, lagging as the model says, or the
   // odometry's)
-  const auto & odom = *robot_pose;
+  const auto & odom = nav_state.get<crom::nav_msgs::msg::Odometry>(kRobotPoseKey);
   const auto & pp = odom.pose.pose;
-  Eigen::VectorXd pose(layout_.np);
+  Eigen::VectorXd & pose = pose_;
+  pose.setZero();
   pose(0) = pp.position.x;
   pose(1) = pp.position.y;
   if (layout_.aerial()) {pose(2) = pp.position.z;}
   pose(layout_.yaw) = get_yaw(pp.orientation);
   if (!pose.allFinite()) {
-    stop(now);
+    stop(nav_state, now);
     return;
   }
   if (use_odometry_velocity_) {
@@ -558,9 +558,11 @@ MPCController::update_rt(crom::Cycle & cycle)
   const auto & goal = path.poses.back().pose;
   double xy_tol = xy_goal_tolerance_, yaw_tol = yaw_goal_tolerance_;
   // The stricter of its own and those of the goal (one that is not a number is ignored).
-  if (navigation != nullptr) {
-    xy_tol = std::min(xy_tol, navigation->position_tolerance);
-    yaw_tol = std::min(yaw_tol, navigation->angle_tolerance);
+  if (nav_state.has(kPositionToleranceKey)) {
+    xy_tol = std::min(xy_tol, nav_state.get<double>(kPositionToleranceKey));
+  }
+  if (nav_state.has(kYawToleranceKey)) {
+    yaw_tol = std::min(yaw_tol, nav_state.get<double>(kYawToleranceKey));
   }
   Eigen::Vector3d to_goal(goal.position.x - pose(0), goal.position.y - pose(1), 0.0);
   if (layout_.aerial()) {to_goal.z() = goal.position.z - pose(2);}
@@ -573,13 +575,14 @@ MPCController::update_rt(crom::Cycle & cycle)
     rotating_ = false;
     if (layout_.turns_in_place() && std::abs(yaw_error) > yaw_tol) {
       aligning_ = true;
-      Eigen::VectorXd v = Eigen::VectorXd::Zero(layout_.nv);
+      Eigen::VectorXd & v = turn_cmd_;
+      v.setZero();
       v(layout_.wz) = std::clamp(
         goal_align_gain_ * yaw_error, -limits_.max_angular_vel, limits_.max_angular_vel);
-      publish_command(v, now);
+      publish_command(nav_state, v, now);
     } else {
       aligning_ = false;
-      publish_command(Eigen::VectorXd::Zero(layout_.nv), now);
+      publish_command(nav_state, zero_cmd_, now);
     }
     return;
   }
@@ -588,11 +591,11 @@ MPCController::update_rt(crom::Cycle & cycle)
 
   reference_.set_path(path);
   if (reference_.empty()) {
-    stop(now);
+    stop(nav_state, now);
     return;
   }
 
-  obstacles_.set(obstacle_points(pose, now), layout_.aerial());
+  obstacles_.set(obstacle_points(nav_state, pose, now), layout_.aerial());
   const double speed = layout_.aerial() ?
     std::hypot(velocity_(0), velocity_(layout_.vz)) : std::abs(velocity_(0));
   const Eigen::Vector3d position(pose(0), pose(1), layout_.aerial() ? pose(2) : 0.0);
@@ -609,10 +612,11 @@ MPCController::update_rt(crom::Cycle & cycle)
     {
       rotating_ = true;
       optimizer_.reset();
-      Eigen::VectorXd v = Eigen::VectorXd::Zero(layout_.nv);
+      Eigen::VectorXd & v = turn_cmd_;
+      v.setZero();
       v(layout_.wz) = std::clamp(
         goal_align_gain_ * heading_error, -limits_.max_angular_vel, limits_.max_angular_vel);
-      publish_command(v, now);
+      publish_command(nav_state, v, now);
       return;
     }
   }
@@ -630,14 +634,14 @@ MPCController::update_rt(crom::Cycle & cycle)
   if (last_result_.status == mpc::QPStatus::Solved ||
     last_result_.status == mpc::QPStatus::Inaccurate)
   {
-    publish_command(last_result_.cmd, now);
+    publish_command(nav_state, last_result_.cmd, now);
   } else {
     static crom::Throttle rarely(std::chrono::seconds(1));
     if (rarely()) {
       get_component().warn(
         "[%s] QP %s: braking", get_plugin_name().c_str(), status_name(last_result_.status));
     }
-    publish_command(braking(elapsed), now);
+    publish_command(nav_state, braking(elapsed), now);
   }
   if (last_result_.solve_ms > 1000.0 * params.dt) {
     static crom::Throttle rarely(std::chrono::seconds(5));

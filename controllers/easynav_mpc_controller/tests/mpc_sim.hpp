@@ -34,16 +34,18 @@
 #include "crom/crom.hpp"
 #include "crom/geometry_msgs/msg/twist_stamped.hpp"
 #include "easynav_sensors/testing/Sensors.hpp"
-#include "crom/easynav_interfaces/msg/navigation_state.hpp"
 #include "crom/nav_msgs/msg/odometry.hpp"
 #include "crom/nav_msgs/msg/path.hpp"
 
 #include "easynav_common/RobotGeometry.hpp"
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/testing/Domain.hpp"
+#include "easynav_common/Time.hpp"
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_controller/ControllerNode.hpp"
 #include "easynav_mpc_controller/MPCController.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
+#include "easynav_system/GoalManager.hpp"
 
 namespace mpc_sim
 {
@@ -138,26 +140,18 @@ inline Result run(const Scenario & sc)
       p.z() = 0.0;
     }
   }
-  // What a planner gives, on "/plan".
-  crom::Component planner("planner_node", "/", easynav::testing::Parameters().arguments());
-  auto plan = planner.connect_out<crom::nav_msgs::msg::Path>(
-    "/plan", crom::Options::with_capacity(1 << 20));
-  plan.set(polyline(path_pts));
-  // What a localizer gives, on "/odometry/filtered".
-  crom::Component localizer("localizer_node", "/", easynav::testing::Parameters().arguments());
-  auto robot_pose = localizer.connect_out<crom::nav_msgs::msg::Odometry>("/odometry/filtered");
-  // What the sensors see.
-  easynav::testing::Sensors sensors_;
-  // What a goal manager tells: a mission, with the tolerances of the scenario.
-  crom::Component system("system_node", "/", easynav::testing::Parameters().arguments());
-  auto navigation = system.connect_out<crom::easynav_interfaces::msg::NavigationState>(
-    "/navigation_state");
-  crom::easynav_interfaces::msg::NavigationState mission;
-  mission.state = crom::easynav_interfaces::msg::NavigationState::ACTIVE;
-  mission.position_tolerance = sc.goal_tolerance;
-  mission.height_tolerance = 100.0;
-  mission.angle_tolerance = 2.0 * M_PI;
-  navigation.set(mission);
+  // The navigation state of the node, and what the other nodes leave in it.
+  const easynav::NavState & state = node.nav_state().main();
+  easynav::NavState planner = state.view("planner_node");
+  planner.set("path", polyline(path_pts));
+  easynav::NavState localizer = state.view("localizer_node");
+  easynav::testing::Sensors sensors_(state);
+  // What the goal manager tells: a mission, with the tolerances of the scenario.
+  easynav::NavState system = state.view("system_node");
+  system.set("navigation_state", easynav::GoalManager::State::ACTIVE);
+  system.set("goal_tolerance.position", sc.goal_tolerance);
+  system.set("goal_tolerance.height", 100.0);
+  system.set("goal_tolerance.yaw", 2.0 * M_PI);
 
   const Eigen::Vector3d goal = path_pts.back();
   Eigen::Vector3d pos = sc.start;
@@ -180,12 +174,13 @@ inline Result run(const Scenario & sc)
       }
       crom::nav_msgs::msg::Odometry odom;
       odom.header.frame_id = tf_info.map_frame;
+      odom.header.stamp = easynav::to_stamp(cycle.now());
       odom.pose.pose.position.x = pos.x();
       odom.pose.pose.position.y = pos.y();
       odom.pose.pose.position.z = pos.z();
       odom.pose.pose.orientation.z = std::sin(yaw / 2.0);
       odom.pose.pose.orientation.w = std::cos(yaw / 2.0);
-      robot_pose.set(odom);
+      localizer.set("robot_pose", odom);
 
     // What the controller knows of the frames: where the robot is now
       crom::Transform tf;
@@ -210,8 +205,10 @@ inline Result run(const Scenario & sc)
       }
 
       // The command it gives; with none, the robot keeps the last one.
-      if (const auto given = mpc.internal_update_rt(cycle)) {
-        held = given->twist;
+      easynav::NavState & nav_state = node.nav_state().begin_rt();
+      mpc.internal_update_rt(cycle, nav_state);
+      if (nav_state.has("cmd_vel")) {
+        held = nav_state.get<crom::geometry_msgs::msg::TwistStamped>("cmd_vel").twist;
       }
       const auto cmd = held;
       r.max_solve_ms = std::max(r.max_solve_ms, mpc.last_result().solve_ms);

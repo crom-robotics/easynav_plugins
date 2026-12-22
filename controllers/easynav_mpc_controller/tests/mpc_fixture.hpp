@@ -15,26 +15,29 @@
 
 /// \file
 /// \brief What the tests of the MPC controller share: a controller that shows its inside, an
-/// owner of the robot limits, and the inputs of a cycle.
+/// owner of the robot limits, and the inputs of a cycle, left in the navigation state by the
+/// nodes that write them.
 
 #ifndef CONTROLLERS__EASYNAV_MPC_CONTROLLER__TESTS__MPC_FIXTURE_HPP_
 #define CONTROLLERS__EASYNAV_MPC_CONTROLLER__TESTS__MPC_FIXTURE_HPP_
 
 #include <cmath>
-#include <set>
 #include <cstdint>
+#include <set>
 #include <string>
 
 #include "crom/crom.hpp"
-#include "crom/easynav_interfaces/msg/navigation_state.hpp"
 #include "crom/geometry_msgs/msg/twist_stamped.hpp"
 #include "crom/nav_msgs/msg/odometry.hpp"
 #include "crom/nav_msgs/msg/path.hpp"
 
 #include "easynav_common/TFInfo.hpp"
+#include "easynav_common/Time.hpp"
 #include "easynav_common/testing/Domain.hpp"
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_core/RobotLimits.hpp"
 #include "easynav_mpc_controller/MPCController.hpp"
+#include "easynav_system/GoalManager.hpp"
 
 namespace mpc_test
 {
@@ -57,29 +60,46 @@ public:
     return *obstacles_pub_;
   }
 
+  /// The navigation state it works on: its view of it is that of the controller node.
+  void use(const easynav::NavState & state)
+  {
+    view_ = state.view("controller_node");
+    reader_ = state.view("a_reader");
+  }
+
+  /// Its view of the navigation state.
+  easynav::NavState & view() {return view_;}
+
   /// One update, in a real-time cycle of its component.
   void update()
   {
     easynav::testing::in_rt_cycles(
       get_component(), [&](crom::Cycle & cycle) {
         stamp_ = cycle.now();
-        given_ = internal_update_rt(cycle);
-        if (given_) {last_given_ = given_;}
+        const auto commands = view_.changes("cmd_vel");
+        view_.begin_cycle();
+        internal_update_rt(cycle, view_);
+        gave_ = view_.changes("cmd_vel") != commands;
       });
   }
 
-  /// Whether the last update() gave a command.
-  bool gave() const {return given_.has_value();}
-  /// The last command it gave, in this update() or an earlier one.
-  const crom::geometry_msgs::msg::TwistStamped & last_command() const {return last_given_.value();}
+  /// Whether the last update() left a command.
+  bool gave() const {return gave_;}
+  /// The command in the navigation state, as another node reads it now.
+  crom::geometry_msgs::msg::TwistStamped last_command() const
+  {
+    reader_.begin_cycle();
+    return reader_.get<crom::geometry_msgs::msg::TwistStamped>("cmd_vel");
+  }
 
   /// The time of the cycle of the last update().
   crom::Time stamp() const {return stamp_;}
 
 private:
   crom::Time stamp_;
-  std::optional<crom::geometry_msgs::msg::TwistStamped> given_;
-  std::optional<crom::geometry_msgs::msg::TwistStamped> last_given_;
+  bool gave_ {false};
+  easynav::NavState view_ {easynav::NavState().view("controller_node")};
+  mutable easynav::NavState reader_ {view_.view("a_reader")};
 };
 
 /// The owner of the robot limits: what the controller node is for its plugins.
@@ -97,64 +117,60 @@ public:
   std::set<std::string> configured;
 };
 
-/// What a planner gives: a path on "/plan", told by a component of the test.
+/// What a planner gives: "path", left in the navigation state as the planner node.
 class Plan
 {
 public:
-  Plan()
-  : writer_("planner_node", "/", easynav::testing::Parameters().arguments()),
-    out_(writer_.connect_out<crom::nav_msgs::msg::Path>("/plan",
-      crom::Options::with_capacity(1 << 20)))
-  {}
+  explicit Plan(const easynav::NavState & state)
+  : nav_state_(state.view("planner_node")) {}
 
-  void set(const crom::nav_msgs::msg::Path & path) {out_.set(path);}
+  void set(const crom::nav_msgs::msg::Path & path) {nav_state_.set("path", path);}
 
 private:
-  crom::Component writer_;
-  crom::Out<crom::nav_msgs::msg::Path> out_;
+  easynav::NavState nav_state_;
 };
 
-/// What a localizer gives: the robot's pose on "/odometry/filtered", by a component of the test.
+/// What a localizer gives: "robot_pose", left in the navigation state as the localizer node.
 class Pose
 {
 public:
-  Pose()
-  : writer_("localizer_node", "/", easynav::testing::Parameters().arguments()),
-    out_(writer_.connect_out<crom::nav_msgs::msg::Odometry>("/odometry/filtered"))
-  {}
+  explicit Pose(const easynav::NavState & state)
+  : nav_state_(state.view("localizer_node")) {}
 
-  void set(const crom::nav_msgs::msg::Odometry & pose) {out_.set(pose);}
+  void set(const crom::nav_msgs::msg::Odometry & pose) {nav_state_.set("robot_pose", pose);}
 
 private:
-  crom::Component writer_;
-  crom::Out<crom::nav_msgs::msg::Odometry> out_;
+  easynav::NavState nav_state_;
 };
 
-/// What a goal manager tells: "/navigation_state", by a component of the test.
+/// What the goal manager tells: "navigation_state", "navigation_paused" and
+/// "goal_tolerance.*", left in the navigation state as the system node.
 class Navigation
 {
 public:
-  using State = crom::easynav_interfaces::msg::NavigationState;
+  using State = easynav::GoalManager::State;
 
-  Navigation()
-  : writer_("system_node", "/", easynav::testing::Parameters().arguments()),
-    out_(writer_.connect_out<State>("/navigation_state"))
-  {}
+  explicit Navigation(const easynav::NavState & state)
+  : nav_state_(state.view("system_node")) {}
 
   /// A mission (or none), with tolerances so loose they leave the MPC's own by default.
-  void tell(std::uint8_t state, double position_tolerance = 100.0, double angle_tolerance = 100.0)
+  void tell(State state, double position_tolerance = 100.0, double angle_tolerance = 100.0)
   {
-    State msg;
-    msg.state = state;
-    msg.position_tolerance = position_tolerance;
-    msg.height_tolerance = 100.0;
-    msg.angle_tolerance = angle_tolerance;
-    out_.set(msg);
+    nav_state_.set("navigation_state", state);
+    nav_state_.set("goal_tolerance.position", position_tolerance);
+    nav_state_.set("goal_tolerance.height", 100.0);
+    nav_state_.set("goal_tolerance.yaw", angle_tolerance);
   }
 
+  /// Only whether there is a mission: no tolerance is told.
+  void state(State state) {nav_state_.set("navigation_state", state);}
+
+  void paused(bool paused) {nav_state_.set("navigation_paused", paused);}
+
+  easynav::NavState & view() {return nav_state_;}
+
 private:
-  crom::Component writer_;
-  crom::Out<State> out_;
+  easynav::NavState nav_state_;
 };
 
 /// A path along x from the origin, a pose every 0.1 m.
@@ -173,10 +189,13 @@ inline crom::nav_msgs::msg::Path straight_path(double length)
   return path;
 }
 
-inline crom::nav_msgs::msg::Odometry robot_at(double x, double y, double yaw)
+/// The robot there, as its localizer knew at \p stamp.
+inline crom::nav_msgs::msg::Odometry robot_at(
+  double x, double y, double yaw, crom::Time stamp = crom::Time())
 {
   crom::nav_msgs::msg::Odometry odom;
   odom.header.frame_id = easynav::get_tf_info().map_frame;
+  odom.header.stamp = easynav::to_stamp(stamp);
   odom.pose.pose.position.x = x;
   odom.pose.pose.position.y = y;
   odom.pose.pose.orientation.z = std::sin(yaw / 2.0);
