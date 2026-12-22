@@ -13,7 +13,6 @@ find_package(ament_cmake REQUIRED)
 find_package(easynav_common REQUIRED)
 find_package(crom_nav_msgs REQUIRED)
 find_package(crom_geometry_msgs REQUIRED)
-find_package(easynav_interfaces REQUIRED)
 
 
 add_library(${PROJECT_NAME} SHARED
@@ -27,7 +26,6 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
   easynav_common::easynav_common
   crom::nav_msgs
   crom::geometry_msgs
-  crom::easynav_interfaces
 )
 
 install(
@@ -71,6 +69,5 @@ ament_export_dependencies(
   easynav_common
   crom_nav_msgs
   crom_geometry_msgs
-  easynav_interfaces
 )
 ament_package()

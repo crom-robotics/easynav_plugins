@@ -46,7 +46,6 @@
 #include <mutex>
 #include "easynav_common/Time.hpp"
 #include "crom/geometry_msgs/msg/point.hpp"
-#include "crom/easynav_interfaces/msg/costmap.hpp"
 #include "crom/nav_msgs/msg/occupancy_grid.hpp"
 
 namespace easynav
@@ -95,15 +94,6 @@ public:
   explicit Costmap2D(const crom::nav_msgs::msg::OccupancyGrid & map);
 
   /**
-   * @brief  Constructor for a costmap from a Costmap message: the same costs, exactly
-   * @param  map The message, as toCostmapMsg() makes it
-   * @throws std::invalid_argument If it is no costmap: its cells are not width * height, or,
-   * having cells, its resolution or origin are not finite numbers or the resolution is not
-   * positive. One with no cells says that there is no map.
-   */
-  explicit Costmap2D(const crom::easynav_interfaces::msg::Costmap & map);
-
-  /**
    * @brief  Overloaded assignment operator
    * @param  map The costmap to copy
    * @return A reference to the map after the copy has finished
@@ -142,12 +132,6 @@ public:
    * last-modified timestamp.
    */
   void toOccupancyGridMsg(crom::nav_msgs::msg::OccupancyGrid & msg) const;
-
-  /**
-   * @brief  The costmap as a Costmap message, every cost exactly as it is (0-255). The header
-   * stamp is the last-modified timestamp; its frame is left to the caller.
-   */
-  void toCostmapMsg(crom::easynav_interfaces::msg::Costmap & msg) const;
 
   /**
    * @brief Get timestamp of last costmap modification.

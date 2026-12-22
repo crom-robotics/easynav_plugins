@@ -21,7 +21,6 @@
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_common/Time.hpp"
-#include "crom/easynav_interfaces/msg/costmap.hpp"
 #include "crom/nav_msgs/msg/occupancy_grid.hpp"
 
 using easynav::Costmap2D;
@@ -226,125 +225,79 @@ TEST_F(Costmap2DTest, TimestampUpdatedBySetCost)
   EXPECT_EQ(easynav::to_time(out.header.stamp), expected);
 }
 
-// ─── The costmap as a message, with its exact costs ─────────────────────────────────────────
+// ─── Copies: what setting a map by value in the navigation state costs ──────────────────────
 
-TEST_F(Costmap2DTest, EveryCostSurvivesTheTripThroughAMessage)
+TEST_F(Costmap2DTest, ACopyOntoAMapOfTheSameSizeReusesItsCells)
 {
-  // All 256 values, OccupancyGrid would keep 100 of them.
-  easynav::Costmap2D map(16, 16, 0.25, -1.5, 2.0);
-  for (unsigned int i = 0; i < 256; ++i) {
-    map.setCost(i % 16, i / 16, static_cast<unsigned char>(i));
-  }
-  map.touch();
-  crom::easynav_interfaces::msg::Costmap msg;
-  map.toCostmapMsg(msg);
-  EXPECT_EQ(msg.width, 16u);
-  EXPECT_EQ(msg.height, 16u);
-  EXPECT_DOUBLE_EQ(msg.resolution, 0.25);
-  EXPECT_DOUBLE_EQ(msg.origin.position.x, -1.5);
-  EXPECT_DOUBLE_EQ(msg.origin.position.y, 2.0);
-  EXPECT_DOUBLE_EQ(msg.origin.orientation.w, 1.0);
-  EXPECT_EQ(easynav::to_time(msg.header.stamp), map.getLastModifiedStamp());
-  ASSERT_EQ(msg.data.size(), 256u);
+  easynav::Costmap2D source(30, 20, 0.05, -1.0, 2.0, easynav::FREE_SPACE);
+  source.setCost(3, 4, easynav::LETHAL_OBSTACLE);
+  easynav::Costmap2D target(30, 20, 1.0, 0.0, 0.0, easynav::NO_INFORMATION);
+  const unsigned char * const cells = target.getCharMap();
 
-  const easynav::Costmap2D back(msg);
-  EXPECT_EQ(back.getSizeInCellsX(), 16u);
-  EXPECT_EQ(back.getSizeInCellsY(), 16u);
-  EXPECT_DOUBLE_EQ(back.getResolution(), 0.25);
-  EXPECT_DOUBLE_EQ(back.getOriginX(), -1.5);
-  EXPECT_DOUBLE_EQ(back.getOriginY(), 2.0);
-  EXPECT_EQ(back.getLastModifiedStamp(), map.getLastModifiedStamp());
-  for (unsigned int i = 0; i < 256; ++i) {
-    EXPECT_EQ(back.getCost(i % 16, i / 16), i) << "cell " << i;
+  for (int i = 0; i < 3; ++i) {
+    source.setCost(5, 5, static_cast<unsigned char>(i + 1));
+    target = source;
+    EXPECT_EQ(target.getCharMap(), cells) << "no new cells, copy " << i;
+    EXPECT_EQ(target.getCost(5, 5), i + 1);
   }
-  // The same world to cell, as the planner needs.
+  EXPECT_EQ(target.getCost(3, 4), easynav::LETHAL_OBSTACLE);
+  EXPECT_EQ(target.getCost(0, 0), easynav::FREE_SPACE);
+  EXPECT_DOUBLE_EQ(target.getResolution(), 0.05);
+  EXPECT_DOUBLE_EQ(target.getOriginX(), -1.0);
+  EXPECT_DOUBLE_EQ(target.getOriginY(), 2.0);
+  EXPECT_EQ(target.getDefaultValue(), easynav::FREE_SPACE);
+  EXPECT_EQ(target.getLastModifiedStamp(), source.getLastModifiedStamp());
+
+  // Its own cells: neither changes the other.
+  target.setCost(0, 0, easynav::LETHAL_OBSTACLE);
+  EXPECT_EQ(source.getCost(0, 0), easynav::FREE_SPACE);
+  source.setCost(1, 1, easynav::LETHAL_OBSTACLE);
+  EXPECT_EQ(target.getCost(1, 1), easynav::FREE_SPACE);
+}
+
+TEST_F(Costmap2DTest, ACopyOntoAMapOfAnotherSizeTakesTheSizeOfTheSource)
+{
+  easynav::Costmap2D source(8, 4, 0.5, 0.0, 0.0, easynav::FREE_SPACE);
+  source.setCost(7, 3, easynav::LETHAL_OBSTACLE);
+
+  // Same number of cells, another shape: not the same map.
+  easynav::Costmap2D turned(4, 8, 0.5, 0.0, 0.0, easynav::NO_INFORMATION);
+  turned = source;
+  EXPECT_EQ(turned.getSizeInCellsX(), 8u);
+  EXPECT_EQ(turned.getSizeInCellsY(), 4u);
+  EXPECT_EQ(turned.getCost(7, 3), easynav::LETHAL_OBSTACLE);
+
+  easynav::Costmap2D larger(100, 100, 0.5, 0.0, 0.0, easynav::NO_INFORMATION);
+  larger = source;
+  EXPECT_EQ(larger.getSizeInCellsX(), 8u);
+  EXPECT_EQ(larger.getSizeInCellsY(), 4u);
+  EXPECT_EQ(larger.getCost(7, 3), easynav::LETHAL_OBSTACLE);
+  EXPECT_EQ(larger.getCost(0, 0), easynav::FREE_SPACE);
+
+  // From no map at all, and back to none.
+  easynav::Costmap2D none;
+  easynav::Costmap2D from_none;
+  from_none = source;
+  EXPECT_EQ(from_none.getSizeInCellsX(), 8u);
+  EXPECT_EQ(from_none.getCost(7, 3), easynav::LETHAL_OBSTACLE);
+  from_none = none;
+  EXPECT_EQ(from_none.getSizeInCellsX(), 0u);
+  EXPECT_EQ(from_none.getSizeInCellsY(), 0u);
+  from_none = none;
+  EXPECT_EQ(from_none.getSizeInCellsX(), 0u);
   unsigned int mx, my;
-  ASSERT_TRUE(back.worldToMap(-1.5 + 0.25 * 3.5, 2.0 + 0.25 * 7.5, mx, my));
-  EXPECT_EQ(mx, 3u);
-  EXPECT_EQ(my, 7u);
+  EXPECT_FALSE(from_none.worldToMap(0.0, 0.0, mx, my));
 }
 
-TEST_F(Costmap2DTest, AMessageThatIsNoCostmapIsRefused)
+TEST_F(Costmap2DTest, AMapCopiedOntoItselfIsLeftAsItIs)
 {
-  easynav::Costmap2D map(4, 3, 0.1, 0.0, 0.0);
-  crom::easynav_interfaces::msg::Costmap good;
-  map.toCostmapMsg(good);
-  EXPECT_NO_THROW(easynav::Costmap2D{good});
-
-  auto fewer = good;
-  fewer.data.pop_back();
-  EXPECT_THROW(easynav::Costmap2D{fewer}, std::invalid_argument);
-  auto more = good;
-  more.data.push_back(0);
-  EXPECT_THROW(easynav::Costmap2D{more}, std::invalid_argument);
-  auto wider = good;
-  wider.width = 5;
-  EXPECT_THROW(easynav::Costmap2D{wider}, std::invalid_argument);
-  // Sizes that overflow 32 bits when multiplied are not a small map either.
-  auto huge = good;
-  huge.width = 65536;
-  huge.height = 65536;
-  EXPECT_THROW(easynav::Costmap2D{huge}, std::invalid_argument);
-
-  const double nan = std::numeric_limits<double>::quiet_NaN();
-  const double inf = std::numeric_limits<double>::infinity();
-  for (const double resolution : {0.0, -0.1, nan, inf}) {
-    auto bad = good;
-    bad.resolution = resolution;
-    EXPECT_THROW(easynav::Costmap2D{bad}, std::invalid_argument) << resolution;
-  }
-  for (const double origin : {nan, inf, -inf}) {
-    auto bad_x = good;
-    bad_x.origin.position.x = origin;
-    EXPECT_THROW(easynav::Costmap2D{bad_x}, std::invalid_argument) << origin;
-    auto bad_y = good;
-    bad_y.origin.position.y = origin;
-    EXPECT_THROW(easynav::Costmap2D{bad_y}, std::invalid_argument) << origin;
-  }
-}
-
-TEST_F(Costmap2DTest, AnEmptyCostmapIsAMessageAndBack)
-{
-  crom::easynav_interfaces::msg::Costmap empty;
-  empty.resolution = 0.05;
-  const easynav::Costmap2D map(empty);
-  EXPECT_EQ(map.getSizeInCellsX(), 0u);
-  EXPECT_EQ(map.getSizeInCellsY(), 0u);
-  crom::easynav_interfaces::msg::Costmap again;
-  map.toCostmapMsg(again);
-  EXPECT_TRUE(again.data.empty());
-
-  // No map at all (a default costmap, resolution 0): said, and taken, as no cells.
-  crom::easynav_interfaces::msg::Costmap none;
-  easynav::Costmap2D().toCostmapMsg(none);
-  EXPECT_EQ(none.width, 0u);
-  EXPECT_DOUBLE_EQ(none.resolution, 0.0);
-  const easynav::Costmap2D taken(none);
-  EXPECT_EQ(taken.getSizeInCellsX(), 0u);
-  unsigned int mx, my;
-  EXPECT_FALSE(taken.worldToMap(0.0, 0.0, mx, my)) << "nowhere to plan";
-  // Whatever its resolution and origin say: there is nothing to place.
-  none.resolution = std::numeric_limits<double>::quiet_NaN();
-  none.origin.position.x = std::numeric_limits<double>::infinity();
-  EXPECT_NO_THROW(easynav::Costmap2D{none});
-  // A row with no columns is no cells either; cells with no row count are not.
-  none.width = 5;
-  EXPECT_NO_THROW(easynav::Costmap2D{none});
-  none.data.assign(5, 0);
-  EXPECT_THROW(easynav::Costmap2D{none}, std::invalid_argument);
-}
-
-TEST_F(Costmap2DTest, TheCostmapMadeFromAMessageIsItsOwn)
-{
-  easynav::Costmap2D map(3, 3, 1.0, 0.0, 0.0, easynav::FREE_SPACE);
-  crom::easynav_interfaces::msg::Costmap msg;
-  map.toCostmapMsg(msg);
-  easynav::Costmap2D copy(msg);
-  msg.data[4] = easynav::LETHAL_OBSTACLE;
-  EXPECT_EQ(copy.getCost(1, 1), easynav::FREE_SPACE);
-  copy.setCost(0, 0, easynav::LETHAL_OBSTACLE);
-  EXPECT_EQ(msg.data[0], easynav::FREE_SPACE);
-  // And a copy of it, as any costmap.
-  const easynav::Costmap2D copied = copy;
-  EXPECT_EQ(copied.getCost(0, 0), easynav::LETHAL_OBSTACLE);
+  easynav::Costmap2D map(5, 5, 0.1, 0.0, 0.0, easynav::FREE_SPACE);
+  map.setCost(2, 2, easynav::LETHAL_OBSTACLE);
+  const auto stamp = map.getLastModifiedStamp();
+  const unsigned char * const cells = map.getCharMap();
+  const easynav::Costmap2D & same = map;
+  map = same;
+  EXPECT_EQ(map.getCharMap(), cells);
+  EXPECT_EQ(map.getCost(2, 2), easynav::LETHAL_OBSTACLE);
+  EXPECT_EQ(map.getLastModifiedStamp(), stamp);
 }
