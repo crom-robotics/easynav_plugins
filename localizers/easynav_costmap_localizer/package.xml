@@ -12,12 +12,14 @@
   <depend>easynav_common</depend>
   <depend>easynav_core</depend>
   <depend>easynav_costmap_common</depend>
+  <depend>easynav_diagnostic_recovery</depend>
   <depend>easynav_sensors</depend>
   <depend>eigen</depend>
   <depend>crom_cpp</depend>
   <depend>crom_geometry_msgs</depend>
   <depend>crom_nav_msgs</depend>
   <depend>crom_diagnostic_msgs</depend>
+  <depend>crom_rcl_interfaces</depend>
   <depend>pluginlib</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
