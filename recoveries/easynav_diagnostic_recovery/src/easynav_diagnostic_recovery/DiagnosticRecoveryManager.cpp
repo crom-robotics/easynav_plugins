@@ -478,8 +478,8 @@ DiagnosticRecoveryManager::try_select_mitigation(Situation & situation)
       }
 
       get_component().info(
-        "Selecting mitigation [%s] for diagnostic [%s]", mitigation->get_plugin_name().c_str(),
-        status.name.c_str());
+        "Selecting mitigation [%s] for diagnostic [%s]: %s", mitigation->get_plugin_name().c_str(),
+        status.name.c_str(), status.message.c_str());
       active_mitigation_ = mitigation;
       status_.active_mitigation = mitigation->get_plugin_name();
       status_.active_diagnostic = status.name;
