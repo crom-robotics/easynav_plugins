@@ -21,6 +21,8 @@
 #ifndef EASYNAV_DIAGNOSTIC_RECOVERY__TESTING__RECOVERYTESTING_HPP_
 #define EASYNAV_DIAGNOSTIC_RECOVERY__TESTING__RECOVERYTESTING_HPP_
 
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -29,6 +31,8 @@
 #include <vector>
 
 #include "gtest/gtest.h"
+
+#include "pcl/point_types.h"
 
 #include "crom/crom.hpp"
 #include "crom/rcl_interfaces/msg/log.hpp"
@@ -127,16 +131,85 @@ struct TestSituation
     situation.command_max_age = crom::Duration::from_seconds(0.5);
   }
 
+  /// With the transforms of a component, which a plugin that fuses points needs.
+  explicit TestSituation(crom::Component & component)
+  : TestSituation()
+  {
+    tf.emplace(component.tf());
+    situation.tf = &*tf;
+  }
+
   Situation & at(double seconds)
   {
     situation.now = recovery_testing::at(seconds);
     return situation;
   }
 
+  /// One more sensor with these points (x, y, z) in `frame`, stamped now.
+  std::shared_ptr<easynav::PointPerception> add_points(
+    const std::string & frame, const std::vector<std::array<float, 3>> & points,
+    bool valid = true)
+  {
+    auto perception = std::make_shared<easynav::PointPerception>();
+    perception->frame_id = frame;
+    perception->stamp = situation.now;
+    perception->valid = valid;
+    for (const auto & p : points) {
+      perception->data.push_back(pcl::PointXYZ(p[0], p[1], p[2]));
+    }
+    perceptions.push_back(perception);
+    return perception;
+  }
+
+  /// The robot pose: where it is, which way it looks and how it moves.
+  void set_pose(double x, double y, double yaw = 0.0, double vx = 0.0, double wz = 0.0)
+  {
+    robot_pose.header.stamp = easynav::to_stamp(situation.now);
+    robot_pose.pose.pose.position.x = x;
+    robot_pose.pose.pose.position.y = y;
+    robot_pose.pose.pose.orientation.z = std::sin(yaw / 2.0);
+    robot_pose.pose.pose.orientation.w = std::cos(yaw / 2.0);
+    robot_pose.twist.twist.linear.x = vx;
+    robot_pose.twist.twist.angular.z = wz;
+    situation.robot_pose = &robot_pose;
+  }
+
+  /// A mission with this many goals left.
+  void set_goals(std::size_t count)
+  {
+    goals.goals.assign(count, crom::geometry_msgs::msg::PoseStamped());
+    situation.goals = &goals;
+  }
+
+  /// What the controller commands, stamped now.
+  void set_controller_command(double vx, double vy = 0.0, double wz = 0.0)
+  {
+    controller_command.header.stamp = easynav::to_stamp(situation.now);
+    controller_command.twist.linear.x = vx;
+    controller_command.twist.linear.y = vy;
+    controller_command.twist.angular.z = wz;
+    situation.controller_command = &controller_command;
+  }
+
+  /// The last diagnostic said under a name, if any.
+  std::optional<DiagnosticStatus> last_said(const std::string & name) const
+  {
+    for (auto it = actions.said.rbegin(); it != actions.said.rend(); ++it) {
+      if (it->name == name) {return *it;}
+    }
+    return std::nullopt;
+  }
+
   Situation situation;
   easynav_diagnostic_recovery::DiagnosticsTable diagnostics;
   easynav::PointPerceptions perceptions;
   RecordingActions actions;
+  std::optional<crom::Tf> tf;
+  crom::nav_msgs::msg::Odometry robot_pose;
+  crom::nav_msgs::msg::Goals goals;
+  crom::nav_msgs::msg::Path path;
+  crom::easynav_interfaces::msg::NavigationState navigation;
+  TwistStamped controller_command;
 };
 
 /**

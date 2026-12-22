@@ -20,6 +20,7 @@ find_package(crom_rcl_interfaces REQUIRED)
 # The manager and the interfaces of its plugins.
 add_library(${PROJECT_NAME} SHARED
   src/easynav_diagnostic_recovery/DiagnosticRecoveryManager.cpp
+  src/easynav_diagnostic_recovery/ObstacleProximity.cpp
   src/easynav_diagnostic_recovery/RecoveryEvaluatorBase.cpp
   src/easynav_diagnostic_recovery/RecoveryMitigationBase.cpp
   src/easynav_diagnostic_recovery/SafetyReflexBase.cpp
@@ -57,6 +58,12 @@ add_library(dummy_safety_reflex SHARED
 )
 target_link_libraries(dummy_safety_reflex PUBLIC ${PROJECT_NAME})
 
+# The evaluators, mitigations and safety reflexes, each kind in a library of its own.
+set(recovery_plugin_libraries)
+foreach(kind evaluators mitigations reflexes)
+  include(cmake/${kind}.cmake OPTIONAL)
+endforeach()
+
 install(
   DIRECTORY include/
   DESTINATION include/${PROJECT_NAME}
@@ -67,6 +74,7 @@ install(TARGETS
   dummy_evaluator
   dummy_mitigation
   dummy_safety_reflex
+  ${recovery_plugin_libraries}
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -86,7 +94,9 @@ if(BUILD_TESTING)
 endif()
 
 ament_export_include_directories("include/${PROJECT_NAME}")
-ament_export_libraries(${PROJECT_NAME} dummy_evaluator dummy_mitigation dummy_safety_reflex)
+ament_export_libraries(
+  ${PROJECT_NAME} dummy_evaluator dummy_mitigation dummy_safety_reflex
+  ${recovery_plugin_libraries})
 ament_export_targets(export_${PROJECT_NAME})
 
 # A recovery system for EasyNav...
