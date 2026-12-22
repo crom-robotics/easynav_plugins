@@ -1,0 +1,51 @@
+<class_libraries>
+  <library path="recovery_mitigations">
+    <class name="easynav_diagnostic_recovery/AdvanceRecovery" type="easynav::AdvanceRecovery" base_class_type="easynav_diagnostic_recovery::RecoveryMitigationBase">
+      <description>
+      Advances a short configured distance for diagnostics with hardware_id
+      "controller_stuck" (ControllerStuckEvaluator). Never reports success as "fixed": each
+      activation just completes one advance; if the same episode keeps recurring for too long
+      in total, it gives up and escalates instead of retrying forever.
+      </description>
+    </class>
+    <class name="easynav_diagnostic_recovery/RotateRecovery" type="easynav::RotateRecovery" base_class_type="easynav_diagnostic_recovery::RecoveryMitigationBase">
+      <description>
+      Turns in place (a full turn by default) for ERROR diagnostics of the "planner" (no path),
+      so the sensors look all around (and clear remembered obstacles) before anyone is asked for
+      help; then stands still for the planner. Once per episode: if there is still no path, it
+      fails so the next mitigation (e.g. HumanAssistanceRecovery) takes over.
+      </description>
+    </class>
+    <class name="easynav_diagnostic_recovery/CancelMissionRecovery" type="easynav::CancelMissionRecovery" base_class_type="easynav_diagnostic_recovery::RecoveryMitigationBase">
+      <description>
+      Mission-level last resort: accepts any ERROR diagnostic no other mitigation resolved (or
+      already gave up on), and asks for the active mission to be aborted, reporting the
+      diagnostics that caused it. Does not command the robot, and always ends as failed: the
+      diagnostic is not fixed by it.
+      </description>
+    </class>
+    <class name="easynav_diagnostic_recovery/HumanAssistanceRecovery" type="easynav::HumanAssistanceRecovery" base_class_type="easynav_diagnostic_recovery::RecoveryMitigationBase">
+      <description>
+      Last-resort, generic mitigation: accepts any ERROR diagnostic but those it is told to
+      ignore ("ros_graph" by default), holds the robot stopped and makes the problem observable,
+      and resumes normal operation as soon as no diagnostic it handles is left at ERROR level.
+      Does not fail the mission; with a timeout, it gives up after it.
+      </description>
+    </class>
+    <class name="easynav_diagnostic_recovery/SafeRetreatRecovery" type="easynav::SafeRetreatRecovery" base_class_type="easynav_diagnostic_recovery::RecoveryMitigationBase">
+      <description>
+      Moves straight away from a too-close obstacle (hardware_id "obstacle_proximity") until
+      reaching a safe distance: backward if the obstacle is ahead, forward if it is behind or
+      beside (the other way if that one is not clear and the obstacle is beside). Fails,
+      stopped, if no way is clear, if the way gets blocked while moving, or without perception.
+      </description>
+    </class>
+    <class name="easynav_diagnostic_recovery/ShutdownRecovery" type="easynav::ShutdownRecovery" base_class_type="easynav_diagnostic_recovery::RecoveryMitigationBase">
+      <description>
+      System-level mitigation for unrecoverable diagnostics (by default hardware_id "ros_graph"):
+      stops the robot, cancels the active mission and requests EasyNav to terminate in an orderly
+      way, reporting the diagnostics that caused it.
+      </description>
+    </class>
+  </library>
+</class_libraries>
