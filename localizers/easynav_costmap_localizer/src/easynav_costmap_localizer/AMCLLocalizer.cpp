@@ -357,8 +357,7 @@ AMCLLocalizer::on_initialize()
   map_in_.emplace(get_component().connect_in<crom::nav_msgs::msg::OccupancyGrid>("map",
       map_options));
   perceptions_.emplace(get_component());
-  diagnostics_.emplace(
-    get_component().connect_out<crom::diagnostic_msgs::msg::DiagnosticArray>("diagnostics"));
+  diagnostics_.emplace(get_component());
   base_map_.reset();
 
   init_pose_in_.emplace(
@@ -411,10 +410,8 @@ AMCLLocalizer::publish_diagnostics(crom::Time now, const crom::nav_msgs::msg::Od
     value("match_score", quality_.match_score());
     value("quality_ratio", quality_.quality_ratio());
   }
-  crom::diagnostic_msgs::msg::DiagnosticArray array;
-  array.header.stamp = to_stamp(now);
-  array.status.push_back(status);
-  diagnostics_->set(array);
+  diagnostics_->report(status);
+  diagnostics_->publish(now);
 }
 
 const Costmap2D *

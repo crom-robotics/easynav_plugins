@@ -38,6 +38,7 @@
 #include "crom/nav_msgs/msg/occupancy_grid.hpp"
 #include "crom/nav_msgs/msg/odometry.hpp"
 
+#include "easynav_common/Diagnostics.hpp"
 #include "easynav_core/LocalizerMethodBase.hpp"
 #include "easynav_sensors/PointPerceptionsReader.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
@@ -240,7 +241,7 @@ protected:
   /// The map the particles are weighed against: "map", latched.
   std::optional<crom::In<crom::nav_msgs::msg::OccupancyGrid>> map_in_;
   /// How sure it is, for whoever looks: "diagnostics", from the update that is not real-time.
-  std::optional<crom::Out<crom::diagnostic_msgs::msg::DiagnosticArray>> diagnostics_;
+  std::optional<Diagnostics> diagnostics_;
   void publish_diagnostics(crom::Time now, const crom::nav_msgs::msg::Odometry & odom);
   /// What the sensors see, each in its frame: "perceptions/points".
   std::optional<PointPerceptionsReader> perceptions_;
