@@ -24,6 +24,8 @@
 #include "easynav_diagnostic_recovery/mitigations/HumanAssistanceRecovery.hpp"
 #include "easynav_diagnostic_recovery/testing/RecoveryTesting.hpp"
 
+#include "MitigationTest.hpp"
+
 using easynav_diagnostic_recovery::RecoveryStatus;
 using recovery_testing::DiagnosticStatus;
 using recovery_testing::Log;
@@ -35,7 +37,7 @@ namespace
 
 using Names = std::vector<std::string>;
 
-class HumanAssistanceRecoveryTest : public ::testing::Test
+class HumanAssistanceRecoveryTest : public mitigation_testing::MitigationTest
 {
 protected:
   void SetUp() override
@@ -57,19 +59,19 @@ protected:
     return *mitigations_.back();
   }
 
-  // A diagnostic in the table.
+  // A diagnostic of the rest of EasyNav.
   void diagnostic(
     const std::string & name, std::uint8_t level, const std::string & hardware_id = "any",
     const std::string & message = "test")
   {
-    test_.diagnostics.set(status_of(name, level, hardware_id, message));
+    test_.say(status_of(name, level, hardware_id, message));
   }
 
   int reported(const std::string & text) const
   {
     int count = 0;
-    for (const auto & told : test_.actions.reports) {
-      count += (told.text == text && told.level == Log::ERROR && told.name == "human") ? 1 : 0;
+    for (const auto & told : test_.reports) {
+      count += (told.msg == text && told.level == Log::ERROR && told.name == "human") ? 1 : 0;
     }
     return count;
   }
@@ -77,8 +79,8 @@ protected:
   // Whether the last command is a stop, of the cycle at `seconds`.
   bool stopped_at(double seconds) const
   {
-    if (test_.actions.commands.empty()) {return false;}
-    const auto & cmd = test_.actions.commands.back();
+    if (test_.commands.empty()) {return false;}
+    const auto & cmd = test_.commands.back();
     return cmd.twist.linear.x == 0.0 && cmd.twist.linear.y == 0.0 && cmd.twist.angular.z == 0.0 &&
            cmd.header.frame_id == "base_link" &&
            easynav::to_time(cmd.header.stamp) == recovery_testing::at(seconds);
@@ -90,8 +92,6 @@ protected:
     "HumanAssistanceRecovery [human]: no other mitigation resolved this — "
     "requesting human assistance for: "};
 
-  easynav::testing::Domain domain_;
-  recovery_testing::TestSituation test_;
   std::vector<std::unique_ptr<crom::Component>> nodes_;
   std::vector<std::unique_ptr<easynav::HumanAssistanceRecovery>> mitigations_;
 };
@@ -155,27 +155,27 @@ TEST_F(HumanAssistanceRecoveryTest, WhenItStartsItSaysWhatIsInError)
   diagnostic("slow", DiagnosticStatus::WARN, "controller", "late");
   diagnostic("laser", DiagnosticStatus::STALE, "sensors", "no data");
 
-  mitigation.internal_start(test_.at(8.0));
+  start(mitigation, 8.0);
 
-  ASSERT_EQ(test_.actions.reports.size(), 1u);
-  EXPECT_EQ(test_.actions.reports[0].level, Log::ERROR);
-  EXPECT_EQ(test_.actions.reports[0].name, "human");
+  ASSERT_EQ(test_.reports.size(), 1u);
+  EXPECT_EQ(test_.reports[0].level, Log::ERROR);
+  EXPECT_EQ(test_.reports[0].name, "human");
   EXPECT_EQ(
-    test_.actions.reports[0].text,
+    test_.reports[0].msg,
     kAsking + "recovery_manager.no_path (no path), recovery_manager.graph (miswired), "
     "laser (no data)");
-  EXPECT_EQ(test_.actions.reports[0].stamp, recovery_testing::at(8.0));
-  EXPECT_TRUE(test_.actions.commands.empty()) << "it commands in its cycles";
+  EXPECT_EQ(easynav::to_time(test_.reports[0].stamp), recovery_testing::at(8.0));
+  EXPECT_TRUE(test_.commands.empty()) << "it commands in its cycles";
 }
 
 TEST_F(HumanAssistanceRecoveryTest, WithNothingInErrorItAsksForHelpWithTheUnknown)
 {
   auto & mitigation = make();
-  mitigation.internal_start(test_.at(1.0));
+  start(mitigation, 1.0);
   EXPECT_EQ(reported(kAsking + "unknown"), 1);
   diagnostic("slow", DiagnosticStatus::WARN);
   diagnostic("fine", DiagnosticStatus::OK);
-  mitigation.internal_start(test_.at(2.0));
+  start(mitigation, 2.0);
   EXPECT_EQ(reported(kAsking + "unknown"), 2);
 }
 
@@ -183,10 +183,10 @@ TEST_F(HumanAssistanceRecoveryTest, ItRunsHoldingTheRobotWhileAnyDiagnosticIsSti
 {
   auto & mitigation = make();
   diagnostic("planner", DiagnosticStatus::ERROR);
-  mitigation.internal_start(test_.at(0.0));
+  start(mitigation, 0.0);
   for (int i = 1; i <= 5; ++i) {
-    EXPECT_EQ(mitigation.internal_cycle(test_.at(0.25 * i)), RecoveryStatus::RUNNING);
-    EXPECT_EQ(test_.actions.commands.size(), static_cast<std::size_t>(i));
+    EXPECT_EQ(cycle(mitigation, 0.25 * i), RecoveryStatus::RUNNING);
+    EXPECT_EQ(test_.commands.size(), static_cast<std::size_t>(i));
     EXPECT_TRUE(stopped_at(0.25 * i)) << "a stop in every cycle";
   }
 }
@@ -195,8 +195,8 @@ TEST_F(HumanAssistanceRecoveryTest, ItSucceedsOnceEveryDiagnosticIsOkAgain)
 {
   auto & mitigation = make();
   diagnostic("planner", DiagnosticStatus::OK);
-  mitigation.internal_start(test_.at(0.0));
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(0.5)), RecoveryStatus::SUCCEEDED);
+  start(mitigation, 0.0);
+  EXPECT_EQ(cycle(mitigation, 0.5), RecoveryStatus::SUCCEEDED);
   EXPECT_TRUE(stopped_at(0.5));
   EXPECT_EQ(reported(kWaiting), 0);
 }
@@ -204,8 +204,8 @@ TEST_F(HumanAssistanceRecoveryTest, ItSucceedsOnceEveryDiagnosticIsOkAgain)
 TEST_F(HumanAssistanceRecoveryTest, ItSucceedsWithNoDiagnosticsAtAll)
 {
   auto & mitigation = make();
-  mitigation.internal_start(test_.at(0.0));
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(0.5)), RecoveryStatus::SUCCEEDED);
+  start(mitigation, 0.0);
+  EXPECT_EQ(cycle(mitigation, 0.5), RecoveryStatus::SUCCEEDED);
   EXPECT_TRUE(stopped_at(0.5));
 }
 
@@ -213,25 +213,25 @@ TEST_F(HumanAssistanceRecoveryTest, AWarningDoesNotKeepItWaitingAStaleDiagnostic
 {
   auto & mitigation = make();
   diagnostic("laser", DiagnosticStatus::STALE);
-  mitigation.internal_start(test_.at(0.0));
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(0.5)), RecoveryStatus::RUNNING);
+  start(mitigation, 0.0);
+  EXPECT_EQ(cycle(mitigation, 0.5), RecoveryStatus::RUNNING);
   diagnostic("laser", DiagnosticStatus::WARN);
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(1.0)), RecoveryStatus::SUCCEEDED);
+  EXPECT_EQ(cycle(mitigation, 1.0), RecoveryStatus::SUCCEEDED);
 }
 
 TEST_F(HumanAssistanceRecoveryTest, ItWaitsForEveryErrorNotOnlyTheOneItWasStartedFor)
 {
   auto & mitigation = make();
   diagnostic("planner", DiagnosticStatus::ERROR, "planner");
-  mitigation.internal_start(test_.at(0.0));
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(1.0)), RecoveryStatus::RUNNING);
+  start(mitigation, 0.0);
+  EXPECT_EQ(cycle(mitigation, 1.0), RecoveryStatus::RUNNING);
   // Another thing breaks meanwhile.
   diagnostic("localizer", DiagnosticStatus::ERROR, "localizer");
   diagnostic("planner", DiagnosticStatus::OK, "planner");
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(2.0)), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 2.0), RecoveryStatus::RUNNING);
   EXPECT_TRUE(stopped_at(2.0));
   diagnostic("localizer", DiagnosticStatus::OK, "localizer");
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(3.0)), RecoveryStatus::SUCCEEDED);
+  EXPECT_EQ(cycle(mitigation, 3.0), RecoveryStatus::SUCCEEDED);
   EXPECT_TRUE(stopped_at(3.0));
 }
 
@@ -241,43 +241,43 @@ TEST_F(HumanAssistanceRecoveryTest, AnErrorItIgnoresDoesNotKeepItWaiting)
   auto & mitigation = make();
   diagnostic("graph", DiagnosticStatus::ERROR, "ros_graph");
   diagnostic("planner", DiagnosticStatus::ERROR, "planner");
-  mitigation.internal_start(test_.at(0.0));
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(1.0)), RecoveryStatus::RUNNING);
+  start(mitigation, 0.0);
+  EXPECT_EQ(cycle(mitigation, 1.0), RecoveryStatus::RUNNING);
   diagnostic("planner", DiagnosticStatus::OK, "planner");
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(2.0)), RecoveryStatus::SUCCEEDED);
+  EXPECT_EQ(cycle(mitigation, 2.0), RecoveryStatus::SUCCEEDED);
 
   auto & custom = make(Parameters().set("human.ignored_hardware_ids", Names{"planner"}));
   diagnostic("planner", DiagnosticStatus::ERROR, "planner");
-  custom.internal_start(test_.at(3.0));
-  EXPECT_EQ(custom.internal_cycle(test_.at(4.0)), RecoveryStatus::RUNNING) << "the graph now";
+  start(custom, 3.0);
+  EXPECT_EQ(cycle(custom, 4.0), RecoveryStatus::RUNNING) << "the graph now";
   diagnostic("graph", DiagnosticStatus::OK, "ros_graph");
-  EXPECT_EQ(custom.internal_cycle(test_.at(5.0)), RecoveryStatus::SUCCEEDED);
+  EXPECT_EQ(cycle(custom, 5.0), RecoveryStatus::SUCCEEDED);
 }
 
 TEST_F(HumanAssistanceRecoveryTest, ByDefaultItWaitsForeverHoweverLongItTakes)
 {
   auto & mitigation = make();
   diagnostic("planner", DiagnosticStatus::ERROR);
-  mitigation.internal_start(test_.at(0.0));
+  start(mitigation, 0.0);
   for (const double t : {0.06, 60.0, 3600.0, 1.0e6}) {
-    EXPECT_EQ(mitigation.internal_cycle(test_.at(t)), RecoveryStatus::RUNNING) << t;
+    EXPECT_EQ(cycle(mitigation, t), RecoveryStatus::RUNNING) << t;
   }
   // So it does with a timeout below zero.
   auto & other = make(Parameters().set("human.timeout", -5.0));
-  other.internal_start(test_.at(0.0));
-  EXPECT_EQ(other.internal_cycle(test_.at(1.0e6)), RecoveryStatus::RUNNING);
+  start(other, 0.0);
+  EXPECT_EQ(cycle(other, 1.0e6), RecoveryStatus::RUNNING);
 }
 
 TEST_F(HumanAssistanceRecoveryTest, WithATimeoutItGivesUpStoppedIfNobodyHelps)
 {
   auto & mitigation = make(Parameters().set("human.timeout", 5.0));
   diagnostic("planner", DiagnosticStatus::ERROR);
-  mitigation.internal_start(test_.at(10.0));
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(10.0)), RecoveryStatus::RUNNING);
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(14.875)), RecoveryStatus::RUNNING);
+  start(mitigation, 10.0);
+  EXPECT_EQ(cycle(mitigation, 10.0), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 14.875), RecoveryStatus::RUNNING);
   EXPECT_EQ(reported(kWaiting), 1);
   // Exactly the timeout.
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(15.0)), RecoveryStatus::FAILED);
+  EXPECT_EQ(cycle(mitigation, 15.0), RecoveryStatus::FAILED);
   EXPECT_TRUE(stopped_at(15.0));
   EXPECT_EQ(
     reported("HumanAssistanceRecovery [human]: no human response after 5.000000 s, giving up"),
@@ -289,59 +289,59 @@ TEST_F(HumanAssistanceRecoveryTest, HelpThatComesAtTheLastMomentCounts)
 {
   auto & mitigation = make(Parameters().set("human.timeout", 5.0));
   diagnostic("planner", DiagnosticStatus::ERROR);
-  mitigation.internal_start(test_.at(0.0));
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(1.0)), RecoveryStatus::RUNNING);
+  start(mitigation, 0.0);
+  EXPECT_EQ(cycle(mitigation, 1.0), RecoveryStatus::RUNNING);
   diagnostic("planner", DiagnosticStatus::OK);
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(20.0)), RecoveryStatus::SUCCEEDED);
+  EXPECT_EQ(cycle(mitigation, 20.0), RecoveryStatus::SUCCEEDED);
 }
 
 TEST_F(HumanAssistanceRecoveryTest, TheTimeoutCountsFromEachStart)
 {
   auto & mitigation = make(Parameters().set("human.timeout", 5.0));
   diagnostic("planner", DiagnosticStatus::ERROR);
-  mitigation.internal_start(test_.at(0.0));
-  ASSERT_EQ(mitigation.internal_cycle(test_.at(5.0)), RecoveryStatus::FAILED);
-  mitigation.internal_stop(test_.at(5.0));
-  mitigation.internal_start(test_.at(100.0));
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(104.5)), RecoveryStatus::RUNNING);
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(105.0)), RecoveryStatus::FAILED);
+  start(mitigation, 0.0);
+  ASSERT_EQ(cycle(mitigation, 5.0), RecoveryStatus::FAILED);
+  stop(mitigation, 5.0);
+  start(mitigation, 100.0);
+  EXPECT_EQ(cycle(mitigation, 104.5), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 105.0), RecoveryStatus::FAILED);
 }
 
 TEST_F(HumanAssistanceRecoveryTest, ItSaysItIsStillWaitingEveryTenSecondsNotInEveryCycle)
 {
   auto & mitigation = make();
   diagnostic("planner", DiagnosticStatus::ERROR);
-  mitigation.internal_start(test_.at(100.0));
+  start(mitigation, 100.0);
   EXPECT_EQ(reported(kWaiting), 0);
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(100.5)), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 100.5), RecoveryStatus::RUNNING);
   EXPECT_EQ(reported(kWaiting), 1) << "in its first cycle";
   for (const double t : {100.75, 101.0, 105.0, 110.25}) {
-    EXPECT_EQ(mitigation.internal_cycle(test_.at(t)), RecoveryStatus::RUNNING);
+    EXPECT_EQ(cycle(mitigation, t), RecoveryStatus::RUNNING);
     EXPECT_EQ(reported(kWaiting), 1) << t;
   }
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(110.5)), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 110.5), RecoveryStatus::RUNNING);
   EXPECT_EQ(reported(kWaiting), 2) << "exactly 10 s after the last";
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(120.25)), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 120.25), RecoveryStatus::RUNNING);
   EXPECT_EQ(reported(kWaiting), 2);
   // From the last one told, not from a fixed grid.
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(125.0)), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 125.0), RecoveryStatus::RUNNING);
   EXPECT_EQ(reported(kWaiting), 3);
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(134.5)), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 134.5), RecoveryStatus::RUNNING);
   EXPECT_EQ(reported(kWaiting), 3);
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(135.0)), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 135.0), RecoveryStatus::RUNNING);
   EXPECT_EQ(reported(kWaiting), 4);
-  EXPECT_EQ(test_.actions.reports.back().stamp, recovery_testing::at(135.0));
+  EXPECT_EQ(easynav::to_time(test_.reports.back().stamp), recovery_testing::at(135.0));
 }
 
 TEST_F(HumanAssistanceRecoveryTest, ANewActivationSaysItIsWaitingInItsFirstCycleAgain)
 {
   auto & mitigation = make();
   diagnostic("planner", DiagnosticStatus::ERROR);
-  mitigation.internal_start(test_.at(0.0));
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(1.0)), RecoveryStatus::RUNNING);
-  mitigation.internal_stop(test_.at(1.5));
-  mitigation.internal_start(test_.at(2.0));
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(2.5)), RecoveryStatus::RUNNING);
+  start(mitigation, 0.0);
+  EXPECT_EQ(cycle(mitigation, 1.0), RecoveryStatus::RUNNING);
+  stop(mitigation, 1.5);
+  start(mitigation, 2.0);
+  EXPECT_EQ(cycle(mitigation, 2.5), RecoveryStatus::RUNNING);
   EXPECT_EQ(reported(kWaiting), 2);
   EXPECT_EQ(reported(kAsking + "planner (test)"), 2);
 }
@@ -350,13 +350,13 @@ TEST_F(HumanAssistanceRecoveryTest, IfTheTimeStartsAgainItWaitsTheWholeTimeoutAg
 {
   auto & mitigation = make(Parameters().set("human.timeout", 5.0));
   diagnostic("planner", DiagnosticStatus::ERROR);
-  mitigation.internal_start(test_.at(100.0));
-  ASSERT_EQ(mitigation.internal_cycle(test_.at(101.0)), RecoveryStatus::RUNNING);
+  start(mitigation, 100.0);
+  ASSERT_EQ(cycle(mitigation, 101.0), RecoveryStatus::RUNNING);
   // The time started again: the robot stays held, and the wait counts from now.
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(2.0)), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 2.0), RecoveryStatus::RUNNING);
   EXPECT_TRUE(stopped_at(2.0));
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(6.875)), RecoveryStatus::RUNNING);
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(7.0)), RecoveryStatus::FAILED);
+  EXPECT_EQ(cycle(mitigation, 6.875), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 7.0), RecoveryStatus::FAILED);
   EXPECT_TRUE(stopped_at(7.0));
 }
 
@@ -364,14 +364,14 @@ TEST_F(HumanAssistanceRecoveryTest, IfTheTimeStartsAgainItSaysItIsWaitingAtOnce)
 {
   auto & mitigation = make();
   diagnostic("planner", DiagnosticStatus::ERROR);
-  mitigation.internal_start(test_.at(100.0));
-  ASSERT_EQ(mitigation.internal_cycle(test_.at(101.0)), RecoveryStatus::RUNNING);
+  start(mitigation, 100.0);
+  ASSERT_EQ(cycle(mitigation, 101.0), RecoveryStatus::RUNNING);
   ASSERT_EQ(reported(kWaiting), 1);
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(2.0)), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 2.0), RecoveryStatus::RUNNING);
   EXPECT_EQ(reported(kWaiting), 2) << "the last one was of another time";
   // And every 10 s from then.
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(11.75)), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 11.75), RecoveryStatus::RUNNING);
   EXPECT_EQ(reported(kWaiting), 2);
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(12.0)), RecoveryStatus::RUNNING);
+  EXPECT_EQ(cycle(mitigation, 12.0), RecoveryStatus::RUNNING);
   EXPECT_EQ(reported(kWaiting), 3);
 }

@@ -27,6 +27,8 @@
 #include "easynav_diagnostic_recovery/mitigations/RotateRecovery.hpp"
 #include "easynav_diagnostic_recovery/testing/RecoveryTesting.hpp"
 
+#include "MitigationTest.hpp"
+
 using easynav_diagnostic_recovery::RecoveryStatus;
 using recovery_testing::DiagnosticStatus;
 using recovery_testing::Log;
@@ -38,9 +40,12 @@ namespace
 
 using Names = std::vector<std::string>;
 
-class RotateRecoveryTest : public ::testing::Test
+class RotateRecoveryTest : public mitigation_testing::MitigationTest
 {
 protected:
+  using MitigationTest::start;
+  using MitigationTest::cycle;
+
   void SetUp() override
   {
     easynav::TFInfo frames;
@@ -74,7 +79,7 @@ protected:
   {
     test_.at(seconds);
     yaw(angle);
-    mitigation.internal_start(test_.situation);
+    start(mitigation);
   }
 
   // A cycle at `seconds`, the robot looking this way.
@@ -82,7 +87,7 @@ protected:
   {
     test_.at(seconds);
     yaw(angle);
-    return mitigation.internal_cycle(test_.situation);
+    return cycle(mitigation);
   }
 
   // Turns a full turn in steps of 1.5 rad (crossing +-pi), a cycle every 0.125 s from
@@ -99,17 +104,17 @@ protected:
     return status;
   }
 
-  double wz() const
+  double wz() const {return wz(test_);}
+  static double wz(const recovery_testing::TestState & world)
   {
-    return test_.actions.commands.empty() ? std::nan("") :
-           test_.actions.commands.back().twist.angular.z;
+    return world.commands.empty() ? std::nan("") : world.commands.back().twist.angular.z;
   }
 
   int reported(const std::string & text, std::uint8_t level) const
   {
     int count = 0;
-    for (const auto & told : test_.actions.reports) {
-      count += (told.text == text && told.level == level && told.name == "rotate") ? 1 : 0;
+    for (const auto & told : test_.reports) {
+      count += (told.msg == text && told.level == level && told.name == "rotate") ? 1 : 0;
     }
     return count;
   }
@@ -119,8 +124,8 @@ protected:
   const std::string kEscalating {
     "RotateRecovery [rotate]: already turned in place, still no path: escalating"};
 
-  easynav::testing::Domain domain_;
-  recovery_testing::TestSituation test_;
+  // A navigation state where nobody left a robot pose.
+  recovery_testing::TestState blind_;
   std::vector<std::unique_ptr<crom::Component>> nodes_;
   std::vector<std::unique_ptr<easynav::RotateRecovery>> mitigations_;
 };
@@ -155,17 +160,17 @@ TEST_F(RotateRecoveryTest, WhenItStartsItSaysHowMuchItWillTurn)
 {
   auto & mitigation = make();
   start(mitigation, 3.0);
-  ASSERT_EQ(test_.actions.reports.size(), 1u);
-  EXPECT_EQ(test_.actions.reports[0].level, Log::WARN);
-  EXPECT_EQ(test_.actions.reports[0].name, "rotate");
-  EXPECT_EQ(test_.actions.reports[0].text, kTurning);
-  EXPECT_EQ(test_.actions.reports[0].stamp, recovery_testing::at(3.0));
-  EXPECT_TRUE(test_.actions.commands.empty());
+  ASSERT_EQ(test_.reports.size(), 1u);
+  EXPECT_EQ(test_.reports[0].level, Log::WARN);
+  EXPECT_EQ(test_.reports[0].name, "rotate");
+  EXPECT_EQ(test_.reports[0].msg, kTurning);
+  EXPECT_EQ(easynav::to_time(test_.reports[0].stamp), recovery_testing::at(3.0));
+  EXPECT_TRUE(test_.commands.empty());
 
   auto & half = make(Parameters().set("rotate.angle", -M_PI));
   start(half, 3.0);
   EXPECT_EQ(
-    test_.actions.reports.back().text,
+    test_.reports.back().msg,
     "RotateRecovery [rotate]: no path, turning in place 180 deg to look around");
 }
 
@@ -174,8 +179,8 @@ TEST_F(RotateRecoveryTest, ItTurnsAFullTurnThenStandsStillAndSucceeds)
   auto & mitigation = make();
   start(mitigation, 0.0);
   EXPECT_EQ(cycle(mitigation, 0.125, 0.0), RecoveryStatus::RUNNING);
-  ASSERT_EQ(test_.actions.commands.size(), 1u);
-  const auto & cmd = test_.actions.commands[0];
+  ASSERT_EQ(test_.commands.size(), 1u);
+  const auto & cmd = test_.commands[0];
   EXPECT_DOUBLE_EQ(cmd.twist.angular.z, 0.5);
   EXPECT_DOUBLE_EQ(cmd.twist.linear.x, 0.0);
   EXPECT_EQ(cmd.header.frame_id, "base_link");
@@ -184,7 +189,7 @@ TEST_F(RotateRecoveryTest, ItTurnsAFullTurnThenStandsStillAndSucceeds)
   // Through +-pi: the turned angle accumulates. Turned at 0.875 s: now standing still.
   EXPECT_EQ(full_turn(mitigation, 0.25), RecoveryStatus::RUNNING);
   EXPECT_DOUBLE_EQ(wz(), 0.0);
-  EXPECT_EQ(test_.actions.commands.size(), 7u) << "a command in every cycle";
+  EXPECT_EQ(test_.commands.size(), 7u) << "a command in every cycle";
   EXPECT_EQ(cycle(mitigation, 1.0, 0.0), RecoveryStatus::RUNNING);
   EXPECT_DOUBLE_EQ(wz(), 0.0);
   // The 2 s of settle_time, exactly.
@@ -192,8 +197,8 @@ TEST_F(RotateRecoveryTest, ItTurnsAFullTurnThenStandsStillAndSucceeds)
   EXPECT_DOUBLE_EQ(wz(), 0.0);
   EXPECT_EQ(cycle(mitigation, 2.875, 0.0), RecoveryStatus::SUCCEEDED);
   EXPECT_DOUBLE_EQ(wz(), 0.0);
-  EXPECT_EQ(test_.actions.commands.size(), 10u);
-  EXPECT_EQ(test_.actions.reports.size(), 1u) << "only that it started";
+  EXPECT_EQ(test_.commands.size(), 10u);
+  EXPECT_EQ(test_.reports.size(), 1u) << "only that it started";
 }
 
 TEST_F(RotateRecoveryTest, HowLongItStandsStillIsAParameter)
@@ -215,9 +220,11 @@ TEST_F(RotateRecoveryTest, WhileItStandsStillNeitherTheTurnNorItsTimeoutCount)
   EXPECT_EQ(cycle(mitigation, 9.0, 2.0), RecoveryStatus::RUNNING);
   EXPECT_DOUBLE_EQ(wz(), 0.0);
   // Without a pose it still stands and waits.
-  test_.situation.robot_pose = nullptr;
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(10.0)), RecoveryStatus::RUNNING);
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(10.625)), RecoveryStatus::SUCCEEDED);
+  in(blind_);
+  EXPECT_EQ(cycle(mitigation, 10.0), RecoveryStatus::RUNNING);
+  EXPECT_DOUBLE_EQ(wz(blind_), 0.0);
+  EXPECT_EQ(cycle(mitigation, 10.625), RecoveryStatus::SUCCEEDED);
+  EXPECT_EQ(blind_.commands.size(), 2u);
 }
 
 TEST_F(RotateRecoveryTest, ANegativeAngleTurnsClockwiseAndWithNoSettleItSucceedsAtOnce)
@@ -272,14 +279,14 @@ TEST_F(RotateRecoveryTest, ItTurnsOncePerEpisodeThenEscalates)
   auto & mitigation = make_no_settle();
   start(mitigation, 0.0);
   EXPECT_EQ(full_turn(mitigation, 0.0), RecoveryStatus::SUCCEEDED);
-  mitigation.internal_stop(test_.at(1.0));
+  stop(mitigation, 1.0);
   // Still no path right after: the turn did not help, give way to the next mitigation.
   start(mitigation, 1.5);
   EXPECT_EQ(reported(kEscalating, Log::WARN), 1);
   EXPECT_EQ(reported(kTurning, Log::WARN), 1) << "it does not say it turns again";
   EXPECT_EQ(cycle(mitigation, 1.625, 0.0), RecoveryStatus::FAILED);
   EXPECT_DOUBLE_EQ(wz(), 0.0);
-  mitigation.internal_stop(test_.at(1.625));
+  stop(mitigation, 1.625);
   start(mitigation, 2.0);
   EXPECT_EQ(cycle(mitigation, 2.125, 0.0), RecoveryStatus::FAILED);
   EXPECT_EQ(reported(kEscalating, Log::WARN), 2);
@@ -290,7 +297,7 @@ TEST_F(RotateRecoveryTest, ALongGapStartsANewEpisode)
   auto & mitigation = make_no_settle();
   start(mitigation, 0.0);
   ASSERT_EQ(full_turn(mitigation, 0.0), RecoveryStatus::SUCCEEDED);
-  mitigation.internal_stop(test_.at(1.0));
+  stop(mitigation, 1.0);
   // Exactly the 30 s of episode_gap: still the same episode.
   start(mitigation, 31.0);
   EXPECT_EQ(cycle(mitigation, 31.0, 0.0), RecoveryStatus::FAILED);
@@ -298,7 +305,7 @@ TEST_F(RotateRecoveryTest, ALongGapStartsANewEpisode)
   auto & other = make_no_settle();
   start(other, 0.0);
   ASSERT_EQ(full_turn(other, 0.0), RecoveryStatus::SUCCEEDED);
-  other.internal_stop(test_.at(1.0));
+  stop(other, 1.0);
   start(other, 31.125);
   EXPECT_EQ(cycle(other, 31.25, 0.0), RecoveryStatus::RUNNING);
   EXPECT_DOUBLE_EQ(wz(), 0.5);
@@ -310,12 +317,12 @@ TEST_F(RotateRecoveryTest, TheGapIsAParameterAndCountsFromTheLastStopWhateverIts
   auto & mitigation = make_no_settle(Parameters().set("rotate.episode_gap", 2.0));
   start(mitigation, 0.0);
   ASSERT_EQ(full_turn(mitigation, 0.0), RecoveryStatus::SUCCEEDED);
-  mitigation.internal_stop(test_.at(1.0));
+  stop(mitigation, 1.0);
   // Coming back again and again keeps the episode going, however long since the turn.
   for (const double t : {3.0, 5.0, 7.0}) {
     start(mitigation, t);
     EXPECT_EQ(cycle(mitigation, t, 0.0), RecoveryStatus::FAILED) << t;
-    mitigation.internal_stop(test_.at(t));
+    stop(mitigation, t);
   }
   start(mitigation, 9.125);
   EXPECT_EQ(cycle(mitigation, 9.25, 0.0), RecoveryStatus::RUNNING);
@@ -336,7 +343,7 @@ TEST_F(RotateRecoveryTest, ItFailsIfTheRobotDoesNotTurnInTime)
     reported(
       "RotateRecovery [rotate]: could not turn in 5 s (turned 0 deg): escalating", Log::ERROR),
     1);
-  mitigation.internal_stop(test_.at(15.0));
+  stop(mitigation, 15.0);
   // And it does not try again in this episode.
   start(mitigation, 16.0, 1.0);
   EXPECT_EQ(cycle(mitigation, 16.125, 1.0), RecoveryStatus::FAILED);
@@ -454,18 +461,18 @@ TEST_F(RotateRecoveryTest, WithoutARobotPoseItDoesNotStartAndFailsStopped)
   auto & mitigation = make();
   {
     easynav::testing::LogCapture log;
-    mitigation.internal_start(test_.at(1.0));
+    MitigationTest::start(mitigation, 1.0);  // Nobody left a pose yet.
     EXPECT_EQ(log.count({"on_start() of mitigation [rotate]", "no robot pose"}, "ERROR"), 1u);
-    EXPECT_TRUE(test_.actions.reports.empty());
-    EXPECT_EQ(mitigation.internal_cycle(test_.at(1.1)), RecoveryStatus::FAILED);
+    EXPECT_TRUE(test_.reports.empty());
+    EXPECT_EQ(cycle(mitigation, 1.1), RecoveryStatus::FAILED);
     EXPECT_EQ(
       log.count({"on_cycle() of mitigation [rotate]", "no robot pose", "failing safe"}, "ERROR"),
       1u);
   }
-  ASSERT_EQ(test_.actions.commands.size(), 1u);
+  ASSERT_EQ(test_.commands.size(), 1u);
   EXPECT_DOUBLE_EQ(wz(), 0.0);
-  EXPECT_EQ(test_.actions.commands[0].header.frame_id, "base_link");
-  mitigation.internal_stop(test_.at(1.1));
+  EXPECT_EQ(test_.commands[0].header.frame_id, "base_link");
+  stop(mitigation, 1.1);
 
   // Not having turned, it turns when it can.
   start(mitigation, 2.0);
@@ -478,9 +485,10 @@ TEST_F(RotateRecoveryTest, IfThePoseIsLostWhileTurningItFailsStopped)
   auto & mitigation = make();
   start(mitigation, 0.0);
   ASSERT_EQ(cycle(mitigation, 0.125, 0.5), RecoveryStatus::RUNNING);
-  test_.situation.robot_pose = nullptr;
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(0.25)), RecoveryStatus::FAILED);
-  EXPECT_DOUBLE_EQ(wz(), 0.0);
+  in(blind_);
+  EXPECT_EQ(cycle(mitigation, 0.25), RecoveryStatus::FAILED);
+  ASSERT_EQ(blind_.commands.size(), 1u);
+  EXPECT_DOUBLE_EQ(wz(blind_), 0.0);
 }
 
 TEST_F(RotateRecoveryTest, AfterANewEpisodeTheWholeSequenceRepeats)
@@ -490,10 +498,10 @@ TEST_F(RotateRecoveryTest, AfterANewEpisodeTheWholeSequenceRepeats)
   for (int episode = 1; episode <= 3; ++episode) {
     start(mitigation, t);
     EXPECT_EQ(full_turn(mitigation, t), RecoveryStatus::SUCCEEDED) << episode;
-    mitigation.internal_stop(test_.at(t + 1.0));
+    stop(mitigation, t + 1.0);
     start(mitigation, t + 2.0);
     EXPECT_EQ(cycle(mitigation, t + 2.0, 0.0), RecoveryStatus::FAILED) << episode;
-    mitigation.internal_stop(test_.at(t + 2.0));
+    stop(mitigation, t + 2.0);
     t += 40.0;
   }
   EXPECT_EQ(reported(kTurning, Log::WARN), 3);
@@ -505,7 +513,7 @@ TEST_F(RotateRecoveryTest, IfTheTimeStartsAgainBetweenActivationsANewEpisodeStar
   auto & mitigation = make_no_settle();
   start(mitigation, 100.0);
   ASSERT_EQ(full_turn(mitigation, 100.0), RecoveryStatus::SUCCEEDED);
-  mitigation.internal_stop(test_.at(101.0));
+  stop(mitigation, 101.0);
   // 5 s is before its last stop: of another time, which says nothing of this episode.
   start(mitigation, 5.0);
   EXPECT_EQ(reported(kTurning, Log::WARN), 2);

@@ -20,7 +20,8 @@ foreach(test
     rotate_recovery_tests
     safe_retreat_recovery_tests
     shutdown_recovery_tests
-    mitigations_in_the_manager_tests)
+    mitigations_in_the_manager_tests
+    mitigations_rt_allocation_tests)
   ament_add_gtest(${test} ${test}.cpp)
   target_link_libraries(${test} recovery_mitigations)
 endforeach()

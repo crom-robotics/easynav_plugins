@@ -27,6 +27,8 @@
 #include "easynav_diagnostic_recovery/mitigations/SafeRetreatRecovery.hpp"
 #include "easynav_diagnostic_recovery/testing/RecoveryTesting.hpp"
 
+#include "MitigationTest.hpp"
+
 using easynav_diagnostic_recovery::RecoveryStatus;
 using recovery_testing::DiagnosticStatus;
 using recovery_testing::Log;
@@ -46,9 +48,11 @@ std::array<float, 3> at_bearing(double distance, double degrees)
     static_cast<float>(distance * std::sin(bearing)), 0.0f};
 }
 
-class SafeRetreatRecoveryTest : public ::testing::Test
+class SafeRetreatRecoveryTest : public mitigation_testing::MitigationTest
 {
 protected:
+  using MitigationTest::cycle;
+
   void SetUp() override
   {
     easynav::TFInfo frames;
@@ -75,31 +79,28 @@ protected:
   // One cycle in which the only sensor sees these points, in the frame of the robot.
   RecoveryStatus cycle(easynav::SafeRetreatRecovery & mitigation, const Points & points)
   {
-    test_.perceptions.clear();
+    test_.clear_points();
     test_.add_points("base_link", points);
-    return mitigation.internal_cycle(test_.situation);
+    return cycle(mitigation);
   }
 
   // The linear speed last commanded.
   double vx() const
   {
-    return test_.actions.commands.empty() ? std::nan("") :
-           test_.actions.commands.back().twist.linear.x;
+    return test_.commands.empty() ? std::nan("") :
+           test_.commands.back().twist.linear.x;
   }
 
   // How many reports have this text.
   int reported(const std::string & text, std::uint8_t level) const
   {
     int count = 0;
-    for (const auto & told : test_.actions.reports) {
-      count += (told.text == text && told.level == level && told.name == "retreat") ? 1 : 0;
+    for (const auto & told : test_.reports) {
+      count += (told.msg == text && told.level == level && told.name == "retreat") ? 1 : 0;
     }
     return count;
   }
 
-  easynav::testing::Domain domain_;
-  crom::Component tf_node_ {"tf_node", "/", Parameters().arguments()};
-  recovery_testing::TestSituation test_ {tf_node_};
   std::vector<std::unique_ptr<crom::Component>> nodes_;
   std::vector<std::unique_ptr<easynav::SafeRetreatRecovery>> mitigations_;
 };
@@ -128,15 +129,15 @@ TEST_F(SafeRetreatRecoveryTest, ItHandlesOnlyErrorsOfObstacleProximity)
 TEST_F(SafeRetreatRecoveryTest, WhenItStartsItSaysSo)
 {
   auto & mitigation = make();
-  mitigation.internal_start(test_.at(3.0));
-  ASSERT_EQ(test_.actions.reports.size(), 1u);
-  EXPECT_EQ(test_.actions.reports[0].level, Log::WARN);
-  EXPECT_EQ(test_.actions.reports[0].name, "retreat");
+  start(mitigation, 3.0);
+  ASSERT_EQ(test_.reports.size(), 1u);
+  EXPECT_EQ(test_.reports[0].level, Log::WARN);
+  EXPECT_EQ(test_.reports[0].name, "retreat");
   EXPECT_EQ(
-    test_.actions.reports[0].text,
+    test_.reports[0].msg,
     "SafeRetreatRecovery [retreat]: retreating from a too-close obstacle");
-  EXPECT_EQ(test_.actions.reports[0].stamp, recovery_testing::at(3.0));
-  EXPECT_TRUE(test_.actions.commands.empty()) << "it commands in its cycles";
+  EXPECT_EQ(easynav::to_time(test_.reports[0].stamp), recovery_testing::at(3.0));
+  EXPECT_TRUE(test_.commands.empty()) << "it commands in its cycles";
 }
 
 TEST_F(SafeRetreatRecoveryTest, ItRetreatsBackwardWhileTheObstacleIsAheadAndClose)
@@ -145,8 +146,8 @@ TEST_F(SafeRetreatRecoveryTest, ItRetreatsBackwardWhileTheObstacleIsAheadAndClos
   test_.at(7.5);
   // Ahead, well within the default safe distance. Not even started: the first cycle chooses.
   EXPECT_EQ(cycle(mitigation, {{0.2f, 0.0f, 0.0f}}), RecoveryStatus::RUNNING);
-  ASSERT_EQ(test_.actions.commands.size(), 1u);
-  const auto & cmd = test_.actions.commands[0];
+  ASSERT_EQ(test_.commands.size(), 1u);
+  const auto & cmd = test_.commands[0];
   EXPECT_DOUBLE_EQ(cmd.twist.linear.x, -0.15);
   EXPECT_DOUBLE_EQ(cmd.twist.linear.y, 0.0);
   EXPECT_DOUBLE_EQ(cmd.twist.angular.z, 0.0);
@@ -161,17 +162,17 @@ TEST_F(SafeRetreatRecoveryTest, ItSucceedsStoppedOnceFarEnough)
 {
   auto & mitigation = make();
   EXPECT_EQ(cycle(mitigation, {{5.0f, 0.0f, 0.0f}}), RecoveryStatus::SUCCEEDED);
-  ASSERT_EQ(test_.actions.commands.size(), 1u);
+  ASSERT_EQ(test_.commands.size(), 1u);
   EXPECT_DOUBLE_EQ(vx(), 0.0);
-  EXPECT_TRUE(test_.actions.reports.empty());
+  EXPECT_TRUE(test_.reports.empty());
 }
 
 TEST_F(SafeRetreatRecoveryTest, WithoutPerceptionItFailsStopped)
 {
   // Blind: the obstacle may still be there; another mitigation must take over.
   auto & mitigation = make();
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(1.0)), RecoveryStatus::FAILED);
-  ASSERT_EQ(test_.actions.commands.size(), 1u);
+  EXPECT_EQ(cycle(mitigation, 1.0), RecoveryStatus::FAILED);
+  ASSERT_EQ(test_.commands.size(), 1u);
   EXPECT_DOUBLE_EQ(vx(), 0.0);
   EXPECT_EQ(
     reported("SafeRetreatRecovery [retreat]: no perception, cannot retreat safely", Log::ERROR),
@@ -179,18 +180,18 @@ TEST_F(SafeRetreatRecoveryTest, WithoutPerceptionItFailsStopped)
 
   // A sensor with no data yet is no perception either.
   test_.add_points("base_link", {{0.2f, 0.0f, 0.0f}}, false);
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(1.1)), RecoveryStatus::FAILED);
-  EXPECT_EQ(test_.actions.commands.size(), 2u);
+  EXPECT_EQ(cycle(mitigation, 1.1), RecoveryStatus::FAILED);
+  EXPECT_EQ(test_.commands.size(), 2u);
   EXPECT_DOUBLE_EQ(vx(), 0.0);
 }
 
 TEST_F(SafeRetreatRecoveryTest, ItFailsIfPerceptionIsLostWhileRetreating)
 {
   auto & mitigation = make();
-  mitigation.internal_start(test_.at(0.0));
+  start(mitigation, 0.0);
   ASSERT_EQ(cycle(mitigation, {{0.35f, 0.0f, 0.0f}}), RecoveryStatus::RUNNING);
-  test_.perceptions.clear();
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(0.1)), RecoveryStatus::FAILED);
+  test_.clear_points();
+  EXPECT_EQ(cycle(mitigation, 0.1), RecoveryStatus::FAILED);
   EXPECT_DOUBLE_EQ(vx(), 0.0);
 }
 
@@ -198,7 +199,7 @@ TEST_F(SafeRetreatRecoveryTest, ItSucceedsWhenTheSceneIsClear)
 {
   // Perceiving, nothing in range.
   auto & mitigation = make();
-  EXPECT_EQ(cycle(mitigation, {}), RecoveryStatus::SUCCEEDED);
+  EXPECT_EQ(cycle(mitigation, Points{}), RecoveryStatus::SUCCEEDED);
   EXPECT_DOUBLE_EQ(vx(), 0.0);
 }
 
@@ -239,7 +240,7 @@ TEST_F(SafeRetreatRecoveryTest, TheSpeedOfTheRetreatIsAParameter)
   auto & mitigation = make(Parameters().set("retreat.retreat_speed", 0.4));
   ASSERT_EQ(cycle(mitigation, {{0.35f, 0.0f, 0.0f}}), RecoveryStatus::RUNNING);
   EXPECT_DOUBLE_EQ(vx(), -0.4);
-  mitigation.internal_start(test_.situation);
+  start(mitigation);
   ASSERT_EQ(cycle(mitigation, {{-0.35f, 0.0f, 0.0f}}), RecoveryStatus::RUNNING);
   EXPECT_DOUBLE_EQ(vx(), 0.4);
 }
@@ -303,7 +304,7 @@ protected:
   {
     SafeRetreatRecoveryTest::SetUp();
     mitigation_ = &make();
-    mitigation_->internal_start(test_.at(0.0));
+    start(*mitigation_, 0.0);
   }
 
   RecoveryStatus cycle(const Points & points)
@@ -393,7 +394,7 @@ TEST_F(SafeRetreatDirectionTest, ANewEpisodeChoosesAgain)
 {
   ASSERT_EQ(cycle({{-0.35f, 0.0f, 0.0f}}), RecoveryStatus::RUNNING);
   ASSERT_GT(vx(), 0.0);
-  mitigation_->internal_start(test_.at(1.0));
+  start(*mitigation_, 1.0);
   EXPECT_EQ(cycle({{0.35f, 0.0f, 0.0f}}), RecoveryStatus::RUNNING);
   EXPECT_LT(vx(), 0.0);
 }
@@ -412,16 +413,15 @@ TEST_F(SafeRetreatDirectionTest, ItCommandsInEveryCycleUntilItIsFarEnough)
   for (const float x : {0.35f, 0.4f, 0.45f, 0.5f, 0.55f, 0.59f}) {
     test_.at(0.1 * static_cast<double>(cycles));
     ASSERT_EQ(cycle({{x, 0.0f, 0.0f}}), RecoveryStatus::RUNNING) << x;
-    ASSERT_EQ(test_.actions.commands.size(), ++cycles);
+    ASSERT_EQ(test_.commands.size(), ++cycles);
     EXPECT_DOUBLE_EQ(vx(), -0.15);
-    EXPECT_EQ(
-      easynav::to_time(test_.actions.commands.back().header.stamp), test_.situation.now);
+    EXPECT_EQ(easynav::to_time(test_.commands.back().header.stamp), test_.now());
   }
   EXPECT_EQ(cycle({{0.61f, 0.0f, 0.0f}}), RecoveryStatus::SUCCEEDED);
-  EXPECT_EQ(test_.actions.commands.size(), cycles + 1);
+  EXPECT_EQ(test_.commands.size(), cycles + 1);
   EXPECT_DOUBLE_EQ(vx(), 0.0);
   // What it told: that it started, and which way it went.
-  EXPECT_EQ(test_.actions.reports.size(), 2u);
+  EXPECT_EQ(test_.reports.size(), 2u);
 }
 
 TEST_F(SafeRetreatDirectionTest, AnObstacleExactlyBesideMakesItMoveBackwardIfItCan)
@@ -439,7 +439,7 @@ TEST_F(SafeRetreatDirectionTest, OnlyAnObstacleRoughlyBesideLetsItTryTheOtherWay
   const std::array<float, 3> behind {-0.4f, 0.0f, 0.0f};
   const std::array<float, 3> ahead {0.4f, 0.0f, 0.0f};
   auto first_cycle = [&](const Points & points) {
-      mitigation.internal_start(test_.situation);
+      start(mitigation);
       return SafeRetreatRecoveryTest::cycle(mitigation, points);
     };
 
@@ -470,15 +470,15 @@ TEST_F(SafeRetreatDirectionTest, OnlyAnObstacleRoughlyBesideLetsItTryTheOtherWay
 TEST_F(SafeRetreatDirectionTest, AfterFailingItCanBeStartedAgain)
 {
   ASSERT_EQ(cycle({{0.32f, 0.0f, 0.0f}, {-0.34f, 0.0f, 0.0f}}), RecoveryStatus::FAILED);
-  mitigation_->internal_stop(test_.at(1.0));
+  stop(*mitigation_, 1.0);
   // The way back is clear now.
-  mitigation_->internal_start(test_.at(2.0));
+  start(*mitigation_, 2.0);
   EXPECT_EQ(cycle({{0.32f, 0.0f, 0.0f}}), RecoveryStatus::RUNNING);
   EXPECT_DOUBLE_EQ(vx(), -0.15);
   EXPECT_EQ(cycle({{0.7f, 0.0f, 0.0f}}), RecoveryStatus::SUCCEEDED);
-  mitigation_->internal_stop(test_.at(3.0));
+  stop(*mitigation_, 3.0);
   // And again, the other way.
-  mitigation_->internal_start(test_.at(4.0));
+  start(*mitigation_, 4.0);
   EXPECT_EQ(cycle({{-0.32f, 0.0f, 0.0f}}), RecoveryStatus::RUNNING);
   EXPECT_DOUBLE_EQ(vx(), 0.15);
   EXPECT_EQ(

@@ -32,7 +32,6 @@ namespace easynav
 
 using easynav_diagnostic_recovery::DiagnosticStatus;
 using easynav_diagnostic_recovery::RecoveryStatus;
-using easynav_diagnostic_recovery::Situation;
 using Log = crom::rcl_interfaces::msg::Log;
 
 namespace
@@ -77,17 +76,18 @@ bool RotateRecovery::can_handle(const DiagnosticStatus & status) const
          hardware_ids_.end();
 }
 
-double RotateRecovery::yaw(const Situation & situation) const
+double RotateRecovery::yaw(const easynav::NavState & nav_state) const
 {
-  if (situation.robot_pose == nullptr) {
+  const auto * pose = easynav_diagnostic_recovery::robot_pose(nav_state);
+  if (pose == nullptr) {
     throw std::runtime_error("no robot pose: the turn cannot be measured");
   }
-  return easynav::get_yaw(situation.robot_pose->pose.pose.orientation);
+  return easynav::get_yaw(pose->pose.pose.orientation);
 }
 
-void RotateRecovery::on_start(Situation & situation)
+void RotateRecovery::on_start(NavState & nav_state)
 {
-  const crom::Time now = situation.now;
+  const crom::Time now = easynav_diagnostic_recovery::cycle_now();
   // Long enough since the last one, or the time started again: a new episode.
   if (last_stop_time_.has_value() &&
     (now < *last_stop_time_ || (now - *last_stop_time_).seconds() > episode_gap_))
@@ -99,31 +99,31 @@ void RotateRecovery::on_start(Situation & situation)
   start_time_ = now;
   settle_start_.reset();
   turned_ = 0.0;
-  last_yaw_ = yaw(situation);
+  last_yaw_ = yaw(nav_state);
   if (give_up_) {
     report(
-      situation, Log::WARN,
+      nav_state, Log::WARN,
       "RotateRecovery [" + get_plugin_name() + "]: already turned in place, still no path: "
       "escalating");
     return;
   }
   report(
-    situation, Log::WARN,
+    nav_state, Log::WARN,
     "RotateRecovery [" + get_plugin_name() + "]: no path, turning in place " +
     fmt(std::abs(angle_) * 180.0 / M_PI) + " deg to look around");
 }
 
-RecoveryStatus RotateRecovery::on_cycle(Situation & situation)
+RecoveryStatus RotateRecovery::on_cycle(NavState & nav_state)
 {
   if (give_up_) {
-    stop_robot(situation);
+    stop_robot(nav_state);
     return RecoveryStatus::FAILED;
   }
-  const crom::Time now = situation.now;
+  const crom::Time now = easynav_diagnostic_recovery::cycle_now();
 
   // Turned enough: stand still for the planner, then done
   if (settle_start_.has_value()) {
-    stop_robot(situation);
+    stop_robot(nav_state);
     if (now < *settle_start_) {
       settle_start_ = now;  // The time started again: so does the settle.
     }
@@ -131,13 +131,13 @@ RecoveryStatus RotateRecovery::on_cycle(Situation & situation)
            RecoveryStatus::RUNNING;
   }
 
-  const double y = yaw(situation);
+  const double y = yaw(nav_state);
   turned_ += std::abs(std::remainder(y - last_yaw_, 2.0 * M_PI));
   last_yaw_ = y;
   if (turned_ >= std::abs(angle_)) {
     done_this_episode_ = true;
     settle_start_ = now;
-    stop_robot(situation);
+    stop_robot(nav_state);
     return settle_time_ <= 0.0 ? RecoveryStatus::SUCCEEDED : RecoveryStatus::RUNNING;
   }
   if (now < start_time_) {
@@ -146,10 +146,10 @@ RecoveryStatus RotateRecovery::on_cycle(Situation & situation)
   if ((now - start_time_).seconds() >= timeout_) {
     done_this_episode_ = true;
     report(
-      situation, Log::ERROR,
+      nav_state, Log::ERROR,
       "RotateRecovery [" + get_plugin_name() + "]: could not turn in " + fmt(timeout_) +
       " s (turned " + fmt(turned_ * 180.0 / M_PI) + " deg): escalating");
-    stop_robot(situation);
+    stop_robot(nav_state);
     return RecoveryStatus::FAILED;
   }
 
@@ -157,13 +157,13 @@ RecoveryStatus RotateRecovery::on_cycle(Situation & situation)
   cmd.header.stamp = easynav::to_stamp(now);
   cmd.header.frame_id = easynav::get_tf_info().robot_frame;
   cmd.twist.angular.z = angle_ > 0.0 ? angular_speed_ : -angular_speed_;
-  command_velocity(situation, cmd);
+  command_velocity(nav_state, cmd);
   return RecoveryStatus::RUNNING;
 }
 
-void RotateRecovery::on_stop(Situation & situation)
+void RotateRecovery::on_stop(NavState &)
 {
-  last_stop_time_ = situation.now;
+  last_stop_time_ = now();
 }
 
 }  // namespace easynav

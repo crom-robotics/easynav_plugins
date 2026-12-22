@@ -60,30 +60,11 @@ protected:
     return false;
   }
 
-  // The robot is here, looking this way.
-  void robot_at(double x, double y, double yaw = 0.0)
-  {
-    crom::nav_msgs::msg::Odometry odom;
-    odom.header.stamp = easynav::to_stamp(easynav_.now());
-    odom.pose.pose.position.x = x;
-    odom.pose.pose.position.y = y;
-    odom.pose.pose.orientation.z = std::sin(yaw / 2.0);
-    odom.pose.pose.orientation.w = std::cos(yaw / 2.0);
-    pose_out_.set(odom);
-  }
+  // The robot is here, looking this way ("robot_pose").
+  void robot_at(double x, double y, double yaw = 0.0) {world_.set_pose(x, y, yaw);}
 
-  // A mission with this many goals left.
-  void mission(std::size_t goals)
-  {
-    crom::nav_msgs::msg::Goals msg;
-    msg.goals.assign(goals, crom::geometry_msgs::msg::PoseStamped());
-    goals_out_.set(msg);
-  }
-
-  crom::Out<crom::nav_msgs::msg::Odometry> pose_out_ {
-    easynav_.connect_out<crom::nav_msgs::msg::Odometry>("odometry/filtered")};
-  crom::Out<crom::nav_msgs::msg::Goals> goals_out_ {
-    easynav_.connect_out<crom::nav_msgs::msg::Goals>("goals")};
+  // A mission with this many goals left ("goals").
+  void mission(std::size_t goals) {world_.set_goals(goals);}
 };
 
 }  // namespace
@@ -95,30 +76,75 @@ TEST_F(MitigationsInTheManagerTest, SafeRetreatIsSelectedForAnObstacleTooCloseAn
   // An error of something else is not for it.
   say("recovery_manager.no_path", DiagnosticStatus::ERROR, "planner", "no path");
   decide(2);
-  EXPECT_EQ(status().active_mitigation, "");
+  EXPECT_EQ(active().mitigation, "");
 
   say("recovery_manager.too_close", DiagnosticStatus::ERROR, "obstacle_proximity", "too close");
   decide();
-  EXPECT_EQ(status().active_mitigation, "recovery_manager.retreat");
-  EXPECT_EQ(status().active_diagnostic, "recovery_manager.too_close");
-  EXPECT_EQ(status().control_owner, "recovery:recovery_manager.retreat");
+  EXPECT_EQ(active().mitigation, "recovery_manager.retreat");
+  EXPECT_EQ(active().diagnostic, "recovery_manager.too_close");
+  EXPECT_EQ(world_.control_owner(), "recovery:recovery_manager.retreat");
   EXPECT_FALSE(takeover()) << "it commands where it runs: in real time";
 
   // No sensor says anything: blind, it stops the robot and gives up.
+  easynav::testing::LogCapture log;
   EXPECT_TRUE(rt());
   const auto command = takeover();
   ASSERT_TRUE(command);
   EXPECT_DOUBLE_EQ(command->twist.linear.x, 0.0);
+  EXPECT_EQ(world_.control_owner(), "controller") << "given back where it ended";
   decide();
-  EXPECT_EQ(status().active_mitigation, "");
+  EXPECT_EQ(active().mitigation, "");
+  // It started and ended in one real-time cycle: "mitigation" has its last report, the log
+  // has both.
   const auto texts = report_texts();
-  ASSERT_EQ(texts.size(), 2u);
+  ASSERT_EQ(texts.size(), 1u);
   EXPECT_EQ(
-    texts[0], "SafeRetreatRecovery [recovery_manager.retreat]: retreating from a too-close "
-    "obstacle");
-  EXPECT_EQ(
-    texts[1], "SafeRetreatRecovery [recovery_manager.retreat]: no perception, cannot retreat "
+    texts[0], "SafeRetreatRecovery [recovery_manager.retreat]: no perception, cannot retreat "
     "safely");
+  EXPECT_EQ(
+    log.count(
+      {"SafeRetreatRecovery [recovery_manager.retreat]: retreating from a too-close obstacle"},
+      "WARN"), 1u);
+  EXPECT_EQ(
+    log.count(
+      {"SafeRetreatRecovery [recovery_manager.retreat]: no perception, cannot retreat safely"},
+      "ERROR"), 1u);
+}
+
+TEST_F(MitigationsInTheManagerTest, SafeRetreatMovesAwayFromWhatTheSensorsSeeUntilItIsFar)
+{
+  easynav::TFInfo frames;
+  frames.robot_frame = "base_link";
+  easynav::set_tf_info(frames);
+  start(mitigations({{"retreat", "SafeRetreatRecovery"}}));
+  world_.set_points("laser", "base_link", {{0.35f, 0.0f, 0.0f}});
+  say("recovery_manager.too_close", DiagnosticStatus::ERROR, "obstacle_proximity", "too close");
+  decide();
+  ASSERT_EQ(active().mitigation, "recovery_manager.retreat");
+
+  // Ahead: backward, in every real-time cycle, with the points of that cycle.
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_TRUE(rt());
+    const auto command = takeover();
+    ASSERT_TRUE(command) << i;
+    EXPECT_DOUBLE_EQ(command->twist.linear.x, -0.15);
+    EXPECT_EQ(command->header.frame_id, "base_link");
+  }
+  decide();
+  EXPECT_EQ(active().mitigation, "recovery_manager.retreat");
+  EXPECT_EQ(world_.control_owner(), "recovery:recovery_manager.retreat");
+  EXPECT_TRUE(reported("moving backward away from the obstacle"));
+
+  // Far enough: stopped, done, and the controller commands again.
+  world_.set_points("laser", "base_link", {{0.7f, 0.0f, 0.0f}});
+  EXPECT_TRUE(rt());
+  const auto command = takeover();
+  ASSERT_TRUE(command);
+  EXPECT_DOUBLE_EQ(command->twist.linear.x, 0.0);
+  EXPECT_EQ(world_.control_owner(), "controller");
+  decide();
+  EXPECT_EQ(active().mitigation, "");
+  EXPECT_FALSE(rt()) << "nothing more to command";
 }
 
 TEST_F(MitigationsInTheManagerTest, AdvanceIsSelectedForAStuckControllerAndMovesTheRobot)
@@ -128,8 +154,8 @@ TEST_F(MitigationsInTheManagerTest, AdvanceIsSelectedForAStuckControllerAndMoves
   robot_at(1.0, 2.0);
   say("recovery_manager.stuck", DiagnosticStatus::ERROR, "controller_stuck", "not moving");
   decide();
-  EXPECT_EQ(status().active_mitigation, "recovery_manager.advance");
-  EXPECT_EQ(status().control_owner, "recovery:recovery_manager.advance");
+  EXPECT_EQ(active().mitigation, "recovery_manager.advance");
+  EXPECT_EQ(world_.control_owner(), "recovery:recovery_manager.advance");
 
   EXPECT_TRUE(rt());
   auto command = takeover();
@@ -145,7 +171,7 @@ TEST_F(MitigationsInTheManagerTest, AdvanceIsSelectedForAStuckControllerAndMoves
   ASSERT_TRUE(command);
   EXPECT_DOUBLE_EQ(command->twist.linear.x, 0.0);
   decide();
-  EXPECT_EQ(status().active_mitigation, "");
+  EXPECT_EQ(active().mitigation, "");
   EXPECT_TRUE(reported("robot commanded to move but stuck, advancing 0.300000 m"));
 }
 
@@ -154,7 +180,7 @@ TEST_F(MitigationsInTheManagerTest, AdvanceWithoutARobotPoseFailsStoppedInTheMan
   start(mitigations({{"advance", "AdvanceRecovery"}}));
   say("recovery_manager.stuck", DiagnosticStatus::ERROR, "controller_stuck", "not moving");
   decide();
-  ASSERT_EQ(status().active_mitigation, "recovery_manager.advance");
+  ASSERT_EQ(active().mitigation, "recovery_manager.advance");
   easynav::testing::LogCapture log;
   EXPECT_TRUE(rt());
   const auto command = takeover();
@@ -164,8 +190,8 @@ TEST_F(MitigationsInTheManagerTest, AdvanceWithoutARobotPoseFailsStoppedInTheMan
     log.count({"on_start() of mitigation [recovery_manager.advance]", "no robot pose"}, "ERROR"),
     1u);
   decide(3);
-  EXPECT_EQ(status().active_mitigation, "") << "failed: not tried again on this diagnostic";
-  EXPECT_EQ(status().episode, 1u);
+  EXPECT_EQ(active().mitigation, "") << "failed: not tried again on this diagnostic";
+  EXPECT_EQ(active().episode, 1u);
 }
 
 TEST_F(MitigationsInTheManagerTest, RotateIsSelectedWhenThereIsNoPathAndTurnsTheRobot)
@@ -175,19 +201,19 @@ TEST_F(MitigationsInTheManagerTest, RotateIsSelectedWhenThereIsNoPathAndTurnsThe
   // Not yet an error: no path published yet.
   say("recovery_manager.no_path", DiagnosticStatus::WARN, "planner", "no path yet");
   decide(2);
-  EXPECT_EQ(status().active_mitigation, "");
+  EXPECT_EQ(active().mitigation, "");
 
   say("recovery_manager.no_path", DiagnosticStatus::ERROR, "planner", "empty path");
   decide();
-  EXPECT_EQ(status().active_mitigation, "recovery_manager.rotate");
-  EXPECT_EQ(status().control_owner, "recovery:recovery_manager.rotate");
+  EXPECT_EQ(active().mitigation, "recovery_manager.rotate");
+  EXPECT_EQ(world_.control_owner(), "recovery:recovery_manager.rotate");
   EXPECT_TRUE(rt());
   const auto command = takeover();
   ASSERT_TRUE(command);
   EXPECT_DOUBLE_EQ(command->twist.angular.z, 0.5);
   EXPECT_DOUBLE_EQ(command->twist.linear.x, 0.0);
   decide();
-  EXPECT_EQ(status().active_mitigation, "recovery_manager.rotate") << "still turning";
+  EXPECT_EQ(active().mitigation, "recovery_manager.rotate") << "still turning";
   EXPECT_TRUE(reported("no path, turning in place 360 deg to look around"));
 }
 
@@ -197,13 +223,14 @@ TEST_F(MitigationsInTheManagerTest, HumanAssistanceHoldsTheRobotUntilTheErrorIsG
   // What it ignores is not for it.
   say("recovery_manager.graph", DiagnosticStatus::ERROR, "ros_graph", "miswired");
   decide(2);
-  EXPECT_EQ(status().active_mitigation, "");
+  EXPECT_EQ(active().mitigation, "");
   say("recovery_manager.graph", DiagnosticStatus::OK, "ros_graph");
 
   say("localizer", DiagnosticStatus::ERROR, "localizer.amcl", "diverged");
   decide();
-  EXPECT_EQ(status().active_mitigation, "recovery_manager.human");
-  EXPECT_EQ(status().control_owner, "recovery:recovery_manager.human");
+  EXPECT_EQ(active().mitigation, "recovery_manager.human");
+  EXPECT_EQ(world_.control_owner(), "recovery:recovery_manager.human");
+  easynav::testing::LogCapture log;
   for (int i = 0; i < 3; ++i) {
     EXPECT_TRUE(rt());
     const auto command = takeover();
@@ -211,24 +238,28 @@ TEST_F(MitigationsInTheManagerTest, HumanAssistanceHoldsTheRobotUntilTheErrorIsG
     EXPECT_DOUBLE_EQ(command->twist.linear.x, 0.0);
     EXPECT_DOUBLE_EQ(command->twist.angular.z, 0.0);
     decide();
-    EXPECT_EQ(status().active_mitigation, "recovery_manager.human");
+    EXPECT_EQ(active().mitigation, "recovery_manager.human");
   }
+  // It asks and says it waits in its first real-time cycle: "mitigation" has the last of
+  // the two, the log has both.
   const auto texts = report_texts();
-  ASSERT_EQ(texts.size(), 2u);
+  ASSERT_EQ(texts.size(), 1u);
   EXPECT_EQ(
-    texts[0], "HumanAssistanceRecovery [recovery_manager.human]: no other mitigation resolved "
-    "this — requesting human assistance for: localizer (diverged)");
-  EXPECT_EQ(
-    texts[1], "HumanAssistanceRecovery [recovery_manager.human]: still waiting for human "
+    texts[0], "HumanAssistanceRecovery [recovery_manager.human]: still waiting for human "
     "assistance");
+  EXPECT_EQ(
+    log.count(
+      {"HumanAssistanceRecovery [recovery_manager.human]: no other mitigation resolved "
+        "this — requesting human assistance for: localizer (diverged)"}, "ERROR"), 1u);
+  EXPECT_EQ(log.count({"still waiting for human assistance"}, "ERROR"), 1u);
 
   // Somebody fixed it.
   say("localizer", DiagnosticStatus::OK, "localizer.amcl");
   decide();
   rt();
   decide();
-  EXPECT_EQ(status().active_mitigation, "");
-  EXPECT_EQ(status().control_owner, "controller");
+  EXPECT_EQ(active().mitigation, "");
+  EXPECT_EQ(world_.control_owner(), "controller");
   EXPECT_TRUE(system_->aborted.empty()) << "it never fails the mission";
   EXPECT_TRUE(system_->shutdowns.empty());
 }
@@ -240,8 +271,8 @@ TEST_F(MitigationsInTheManagerTest, CancelMissionHasTheMissionAbortedInTheCycleI
   say("localizer", DiagnosticStatus::ERROR, "localizer.amcl", "diverged");
   say("slow", DiagnosticStatus::WARN, "controller", "late");
   decide();
-  EXPECT_EQ(status().active_mitigation, "recovery_manager.cancel");
-  EXPECT_EQ(status().control_owner, "controller") << "it does not command the robot";
+  EXPECT_EQ(active().mitigation, "recovery_manager.cancel");
+  EXPECT_EQ(world_.control_owner(), "controller") << "it does not command the robot";
   ASSERT_EQ(system_->aborted.size(), 1u);
   EXPECT_EQ(system_->aborted[0], "localizer (diverged)");
   EXPECT_TRUE(
@@ -250,10 +281,14 @@ TEST_F(MitigationsInTheManagerTest, CancelMissionHasTheMissionAbortedInTheCycleI
       "cancelling the active mission"));
   EXPECT_FALSE(rt()) << "the real-time loop has nothing to do with it";
 
-  // Its first cycle ends it, failed: it is not selected again for this diagnostic.
-  decide(5);
-  EXPECT_EQ(status().active_mitigation, "");
-  EXPECT_EQ(status().episode, 1u);
+  // The manager served the request in that cycle ("mission_cancel_requested" is false again).
+  EXPECT_FALSE(world_.cancel_requested());
+  // So its first cycle ends it, failed: it is not selected again for this diagnostic.
+  decide();
+  EXPECT_EQ(active().mitigation, "");
+  decide(4);
+  EXPECT_EQ(active().mitigation, "");
+  EXPECT_EQ(active().episode, 1u);
   EXPECT_EQ(system_->aborted.size(), 1u);
   EXPECT_TRUE(system_->shutdowns.empty());
 }
@@ -264,9 +299,9 @@ TEST_F(MitigationsInTheManagerTest, ShutdownHasEasyNavTerminatedAndHoldsTheRobot
   say("recovery_manager.graph", DiagnosticStatus::ERROR, "ros_graph", "nobody reads cmd_vel");
   say("localizer", DiagnosticStatus::ERROR, "localizer.amcl", "diverged");
   decide();
-  EXPECT_EQ(status().active_mitigation, "recovery_manager.shutdown");
-  EXPECT_EQ(status().active_diagnostic, "recovery_manager.graph");
-  EXPECT_EQ(status().control_owner, "recovery:recovery_manager.shutdown");
+  EXPECT_EQ(active().mitigation, "recovery_manager.shutdown");
+  EXPECT_EQ(active().diagnostic, "recovery_manager.graph");
+  EXPECT_EQ(world_.control_owner(), "recovery:recovery_manager.shutdown");
   EXPECT_TRUE(system_->shutdowns.empty()) << "it has not started yet";
 
   // It asks from the real-time loop; the loop that decides tells the system.
@@ -290,8 +325,8 @@ TEST_F(MitigationsInTheManagerTest, ShutdownHasEasyNavTerminatedAndHoldsTheRobot
     EXPECT_DOUBLE_EQ(command->twist.angular.z, 0.0);
     decide();
   }
-  EXPECT_EQ(status().active_mitigation, "recovery_manager.shutdown");
-  EXPECT_EQ(status().episode, 1u);
+  EXPECT_EQ(active().mitigation, "recovery_manager.shutdown");
+  EXPECT_EQ(active().episode, 1u);
   EXPECT_EQ(system_->shutdowns.size(), 1u);
 }
 
@@ -301,7 +336,7 @@ TEST_F(MitigationsInTheManagerTest, ShutdownWithAMissionHasItAbortedToo)
   mission(1);
   say("recovery_manager.graph", DiagnosticStatus::ERROR, "ros_graph", "nobody reads cmd_vel");
   decide();
-  ASSERT_EQ(status().active_mitigation, "recovery_manager.shutdown");
+  ASSERT_EQ(active().mitigation, "recovery_manager.shutdown");
   rt();
   EXPECT_TRUE(system_->aborted.empty()) << "only the loop that decides touches the mission";
   decide();
@@ -329,26 +364,26 @@ TEST_F(MitigationsInTheManagerTest, TheLadderGoesFromTheSpecificToTheLastResort)
   // No path, and no robot pose to turn with: the turn fails...
   say("recovery_manager.no_path", DiagnosticStatus::ERROR, "planner", "empty path");
   decide();
-  EXPECT_EQ(status().active_mitigation, "recovery_manager.rotate");
+  EXPECT_EQ(active().mitigation, "recovery_manager.rotate");
   EXPECT_TRUE(rt());
   decide();
-  EXPECT_EQ(status().active_mitigation, "");
+  EXPECT_EQ(active().mitigation, "");
   // ...a person is asked, and nobody comes in time...
   decide();
-  EXPECT_EQ(status().active_mitigation, "recovery_manager.human");
+  EXPECT_EQ(active().mitigation, "recovery_manager.human");
   EXPECT_TRUE(system_->aborted.empty());
   EXPECT_TRUE(rt());
-  for (int i = 0; i < 50 && status().active_mitigation == "recovery_manager.human"; ++i) {
+  for (int i = 0; i < 50 && active().mitigation == "recovery_manager.human"; ++i) {
     rt();
     decide();
   }
   // ...and the mission is given up.
   decide();
-  EXPECT_EQ(status().active_mitigation, "recovery_manager.cancel");
+  EXPECT_EQ(active().mitigation, "recovery_manager.cancel");
   ASSERT_EQ(system_->aborted.size(), 1u);
   EXPECT_EQ(system_->aborted[0], "recovery_manager.no_path (empty path)");
   decide(4);
-  EXPECT_EQ(status().active_mitigation, "") << "nothing left to try";
+  EXPECT_EQ(active().mitigation, "") << "nothing left to try";
   EXPECT_TRUE(system_->shutdowns.empty()) << "the graph is fine: EasyNav goes on";
-  EXPECT_EQ(status().episode, 3u);
+  EXPECT_EQ(active().episode, 3u);
 }

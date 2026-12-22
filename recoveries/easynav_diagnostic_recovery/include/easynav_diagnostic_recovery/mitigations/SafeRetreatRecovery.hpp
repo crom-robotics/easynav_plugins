@@ -54,9 +54,9 @@ public:
   [[nodiscard]] bool requires_control() const override {return true;}
 
 protected:
-  void on_start(easynav_diagnostic_recovery::Situation & situation) override;
+  void on_start(easynav::NavState & nav_state) override;
   easynav_diagnostic_recovery::RecoveryStatus on_cycle(
-    easynav_diagnostic_recovery::Situation & situation) override;
+    easynav::NavState & nav_state) override;
 
 private:
   double retreat_speed_ {0.15};  ///< m/s, the magnitude

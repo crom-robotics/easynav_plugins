@@ -29,7 +29,6 @@ namespace easynav
 
 using easynav_diagnostic_recovery::DiagnosticStatus;
 using easynav_diagnostic_recovery::RecoveryStatus;
-using easynav_diagnostic_recovery::Situation;
 using Log = crom::rcl_interfaces::msg::Log;
 
 void SafeRetreatRecovery::on_initialize()
@@ -48,37 +47,39 @@ bool SafeRetreatRecovery::can_handle(const DiagnosticStatus & status) const
   return status.hardware_id == "obstacle_proximity" && status.level >= DiagnosticStatus::ERROR;
 }
 
-void SafeRetreatRecovery::on_start(Situation & situation)
+void SafeRetreatRecovery::on_start(NavState & nav_state)
 {
   direction_ = 0;  // Chosen in the first cycle, from where the obstacle is then.
   report(
-    situation, Log::WARN,
+    nav_state, Log::WARN,
     "SafeRetreatRecovery [" + get_plugin_name() + "]: retreating from a too-close obstacle");
 }
 
-RecoveryStatus SafeRetreatRecovery::on_cycle(Situation & situation)
+RecoveryStatus SafeRetreatRecovery::on_cycle(NavState & nav_state)
 {
+  // Read once: the same points for the distance and for the ways.
+  const auto & points = point_perceptions(nav_state);
   const auto obstacle = easynav_diagnostic_recovery::compute_nearest_obstacle(
-    situation, z_min_filter_, robot_height_);
+    points, tf(), z_min_filter_, robot_height_);
 
   if (!obstacle.perceived) {
     // Blind: stay stopped and give up, so the next mitigation takes over.
     report(
-      situation, Log::ERROR,
+      nav_state, Log::ERROR,
       "SafeRetreatRecovery [" + get_plugin_name() + "]: no perception, cannot retreat safely");
-    stop_robot(situation);
+    stop_robot(nav_state);
     return RecoveryStatus::FAILED;
   }
 
   if (!std::isfinite(obstacle.distance) || obstacle.distance >= safe_distance_) {
     // Nothing near anymore, or already far enough: done.
-    stop_robot(situation);
+    stop_robot(nav_state);
     return RecoveryStatus::SUCCEEDED;
   }
 
   auto clear = [&](int direction) {
       return easynav_diagnostic_recovery::free_distance_along_x(
-        situation, direction, robot_radius_, z_min_filter_, robot_height_) >= min_clearance_;
+        points, tf(), direction, robot_radius_, z_min_filter_, robot_height_) >= min_clearance_;
     };
 
   if (direction_ == 0) {
@@ -91,30 +92,30 @@ RecoveryStatus SafeRetreatRecovery::on_cycle(Situation & situation)
       direction_ = -preferred;
     } else {
       report(
-        situation, Log::ERROR,
+        nav_state, Log::ERROR,
         "SafeRetreatRecovery [" + get_plugin_name() + "]: no clear way away from the obstacle "
         "(bearing=" + std::to_string(obstacle.bearing) + " rad)");
-      stop_robot(situation);
+      stop_robot(nav_state);
       return RecoveryStatus::FAILED;
     }
     report(
-      situation, Log::WARN,
+      nav_state, Log::WARN,
       "SafeRetreatRecovery [" + get_plugin_name() + "]: moving " +
       (direction_ > 0 ? "forward" : "backward") + " away from the obstacle");
   } else if (!clear(direction_)) {
     report(
-      situation, Log::ERROR,
+      nav_state, Log::ERROR,
       "SafeRetreatRecovery [" + get_plugin_name() + "]: the way is blocked, stopping");
-    stop_robot(situation);
+    stop_robot(nav_state);
     return RecoveryStatus::FAILED;
   }
 
   crom::geometry_msgs::msg::TwistStamped cmd;
-  cmd.header.stamp = easynav::to_stamp(situation.now);
+  cmd.header.stamp = easynav::to_stamp(now());
   cmd.header.frame_id = easynav::get_tf_info().robot_frame;
   cmd.twist.linear.x = direction_ * retreat_speed_;
 
-  command_velocity(situation, cmd);
+  command_velocity(nav_state, cmd);
   return RecoveryStatus::RUNNING;
 }
 

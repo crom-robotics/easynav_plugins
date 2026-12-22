@@ -24,6 +24,9 @@
 #include "easynav_diagnostic_recovery/mitigations/ShutdownRecovery.hpp"
 #include "easynav_diagnostic_recovery/testing/RecoveryTesting.hpp"
 
+#include "MitigationTest.hpp"
+
+using easynav::NavState;
 using easynav_diagnostic_recovery::RecoveryStatus;
 using recovery_testing::DiagnosticStatus;
 using recovery_testing::Log;
@@ -35,7 +38,7 @@ namespace
 
 using Names = std::vector<std::string>;
 
-class ShutdownRecoveryTest : public ::testing::Test
+class ShutdownRecoveryTest : public mitigation_testing::MitigationTest
 {
 protected:
   void SetUp() override
@@ -57,14 +60,12 @@ protected:
     return *mitigations_.back();
   }
 
-  // A diagnostic in the table, with a message that says whose it is.
+  // A diagnostic of the rest of EasyNav, with a message that says whose it is.
   void diagnostic(const std::string & name, std::uint8_t level, const std::string & hardware_id)
   {
-    test_.diagnostics.set(status_of(name, level, hardware_id, "broken " + hardware_id));
+    test_.say(status_of(name, level, hardware_id, "broken " + hardware_id));
   }
 
-  easynav::testing::Domain domain_;
-  recovery_testing::TestSituation test_;
   std::vector<std::unique_ptr<crom::Component>> nodes_;
   std::vector<std::unique_ptr<easynav::ShutdownRecovery>> mitigations_;
 };
@@ -110,30 +111,64 @@ TEST_F(ShutdownRecoveryTest, WhatItHandlesIsAParameter)
   EXPECT_FALSE(none.can_handle(status_of("x", DiagnosticStatus::ERROR, "")));
 }
 
+TEST_F(ShutdownRecoveryTest, OnStartRequestsShutdownWithTheOffendingDiagnostics)
+{
+  auto & mitigation = make();
+  diagnostic("graph", DiagnosticStatus::ERROR, "ros_graph");
+  diagnostic("planner", DiagnosticStatus::ERROR, "planner");
+
+  start(mitigation, 1.0);
+
+  NavState & state = test_.recovery().begin();
+  ASSERT_TRUE(state.has("system_shutdown_requested"));
+  EXPECT_TRUE(state.get<bool>("system_shutdown_requested"));
+  ASSERT_TRUE(state.has("system_shutdown_reason"));
+  const auto & reason = state.get<std::string>("system_shutdown_reason");
+  EXPECT_EQ(reason, "graph: broken ros_graph");
+  // Diagnostics it does not handle are left to their own mitigations.
+  EXPECT_EQ(reason.find("planner"), std::string::npos) << reason;
+  // No active goal: nothing to cancel.
+  EXPECT_FALSE(state.has("mission_cancel_requested"));
+}
+
+TEST_F(ShutdownRecoveryTest, OnStartCancelsTheActiveMission)
+{
+  auto & mitigation = make();
+  diagnostic("graph", DiagnosticStatus::ERROR, "ros_graph");
+  test_.set_goals(1);
+
+  start(mitigation, 1.0);
+
+  NavState & state = test_.recovery().begin();
+  ASSERT_TRUE(state.has("mission_cancel_requested"));
+  EXPECT_TRUE(state.get<bool>("mission_cancel_requested"));
+  EXPECT_TRUE(state.get<bool>("system_shutdown_requested"));
+}
+
 TEST_F(ShutdownRecoveryTest, WhenItStartsItAsksForEasyNavToTerminateBecauseOfWhatItHandles)
 {
   auto & mitigation = make();
   diagnostic("graph", DiagnosticStatus::ERROR, "ros_graph");
   diagnostic("planner", DiagnosticStatus::ERROR, "planner");
 
-  mitigation.internal_start(test_.at(6.0));
+  start(mitigation, 6.0);
 
-  ASSERT_EQ(test_.actions.shutdowns.size(), 1u);
-  const auto & reason = test_.actions.shutdowns[0];
+  ASSERT_EQ(test_.shutdowns.size(), 1u);
+  const auto & reason = test_.shutdowns[0];
   EXPECT_EQ(reason, "graph: broken ros_graph");
   // Diagnostics it does not handle are left to their own mitigations.
   EXPECT_EQ(reason.find("planner"), std::string::npos) << reason;
   // No mission: nothing to cancel.
-  EXPECT_EQ(test_.actions.cancels, 0);
-  EXPECT_TRUE(test_.actions.commands.empty()) << "it commands in its cycles";
+  EXPECT_EQ(test_.cancels, 0);
+  EXPECT_TRUE(test_.commands.empty()) << "it commands in its cycles";
 
-  ASSERT_EQ(test_.actions.reports.size(), 1u);
-  EXPECT_EQ(test_.actions.reports[0].level, Log::FATAL);
-  EXPECT_EQ(test_.actions.reports[0].name, "shutdown");
+  ASSERT_EQ(test_.reports.size(), 1u);
+  EXPECT_EQ(test_.reports[0].level, Log::FATAL);
+  EXPECT_EQ(test_.reports[0].name, "shutdown");
   EXPECT_EQ(
-    test_.actions.reports[0].text,
+    test_.reports[0].msg,
     "ShutdownRecovery [shutdown]: terminating EasyNav (unrecoverable: graph)");
-  EXPECT_EQ(test_.actions.reports[0].stamp, recovery_testing::at(6.0));
+  EXPECT_EQ(easynav::to_time(test_.reports[0].stamp), recovery_testing::at(6.0));
 }
 
 TEST_F(ShutdownRecoveryTest, TheReasonHasEveryDiagnosticItHandlesOnePerLine)
@@ -147,14 +182,14 @@ TEST_F(ShutdownRecoveryTest, TheReasonHasEveryDiagnosticItHandlesOnePerLine)
   diagnostic("planner", DiagnosticStatus::ERROR, "planner");
   diagnostic("laser", DiagnosticStatus::STALE, "drivers");
 
-  mitigation.internal_start(test_.at(1.0));
+  start(mitigation, 1.0);
 
-  ASSERT_EQ(test_.actions.shutdowns.size(), 1u);
+  ASSERT_EQ(test_.shutdowns.size(), 1u);
   EXPECT_EQ(
-    test_.actions.shutdowns[0], "recovery_manager.graph: broken ros_graph\nlaser: broken drivers");
-  ASSERT_EQ(test_.actions.reports.size(), 1u);
+    test_.shutdowns[0], "recovery_manager.graph: broken ros_graph\nlaser: broken drivers");
+  ASSERT_EQ(test_.reports.size(), 1u);
   EXPECT_EQ(
-    test_.actions.reports[0].text,
+    test_.reports[0].msg,
     "ShutdownRecovery [shutdown]: terminating EasyNav "
     "(unrecoverable: recovery_manager.graph, laser)");
 }
@@ -164,20 +199,22 @@ TEST_F(ShutdownRecoveryTest, WithNothingItHandlesInErrorTheReasonIsAGenericOne)
   auto & mitigation = make();
   diagnostic("planner", DiagnosticStatus::ERROR, "planner");
   diagnostic("graph", DiagnosticStatus::WARN, "ros_graph");
-  mitigation.internal_start(test_.at(1.0));
-  ASSERT_EQ(test_.actions.shutdowns.size(), 1u);
-  EXPECT_EQ(test_.actions.shutdowns[0], "unrecoverable diagnostic");
-  ASSERT_EQ(test_.actions.reports.size(), 1u);
+  start(mitigation, 1.0);
+  ASSERT_EQ(test_.shutdowns.size(), 1u);
+  EXPECT_EQ(test_.shutdowns[0], "unrecoverable diagnostic");
+  ASSERT_EQ(test_.reports.size(), 1u);
   EXPECT_EQ(
-    test_.actions.reports[0].text,
+    test_.reports[0].msg,
     "ShutdownRecovery [shutdown]: terminating EasyNav (unrecoverable: )");
+}
 
-  // And with no diagnostics at all.
-  auto & other = make();
-  test_.diagnostics.clear();
-  other.internal_start(test_.at(2.0));
-  ASSERT_EQ(test_.actions.shutdowns.size(), 2u);
-  EXPECT_EQ(test_.actions.shutdowns[1], "unrecoverable diagnostic");
+TEST_F(ShutdownRecoveryTest, WithNoDiagnosticsAtAllTheReasonIsAGenericOne)
+{
+  auto & mitigation = make();
+  start(mitigation, 2.0);
+  ASSERT_EQ(test_.shutdowns.size(), 1u);
+  EXPECT_EQ(test_.shutdowns[0], "unrecoverable diagnostic");
+  EXPECT_EQ(test_.cancels, 0);
 }
 
 TEST_F(ShutdownRecoveryTest, WhenItStartsItHasTheActiveMissionAborted)
@@ -185,9 +222,10 @@ TEST_F(ShutdownRecoveryTest, WhenItStartsItHasTheActiveMissionAborted)
   auto & mitigation = make();
   diagnostic("graph", DiagnosticStatus::ERROR, "ros_graph");
   test_.set_goals(1);
-  mitigation.internal_start(test_.at(1.0));
-  EXPECT_EQ(test_.actions.cancels, 1);
-  EXPECT_EQ(test_.actions.shutdowns.size(), 1u);
+  start(mitigation, 1.0);
+  EXPECT_EQ(test_.cancels, 1);
+  EXPECT_TRUE(test_.cancel_requested());
+  EXPECT_EQ(test_.shutdowns.size(), 1u);
 }
 
 TEST_F(ShutdownRecoveryTest, AMissionWithNoGoalsLeftIsNoMissionToAbort)
@@ -195,13 +233,13 @@ TEST_F(ShutdownRecoveryTest, AMissionWithNoGoalsLeftIsNoMissionToAbort)
   auto & mitigation = make();
   diagnostic("graph", DiagnosticStatus::ERROR, "ros_graph");
   test_.set_goals(0);
-  mitigation.internal_start(test_.at(1.0));
-  EXPECT_EQ(test_.actions.cancels, 0);
-  EXPECT_EQ(test_.actions.shutdowns.size(), 1u);
+  start(mitigation, 1.0);
+  EXPECT_EQ(test_.cancels, 0);
+  EXPECT_EQ(test_.shutdowns.size(), 1u);
   test_.set_goals(3);
-  mitigation.internal_start(test_.at(2.0));
-  EXPECT_EQ(test_.actions.cancels, 1) << "once, however many goals";
-  EXPECT_EQ(test_.actions.shutdowns.size(), 2u);
+  start(mitigation, 2.0);
+  EXPECT_EQ(test_.cancels, 1) << "once, however many goals";
+  EXPECT_EQ(test_.shutdowns.size(), 2u);
 }
 
 TEST_F(ShutdownRecoveryTest, ItHoldsTheRobotStillAndNeverFinishes)
@@ -209,18 +247,18 @@ TEST_F(ShutdownRecoveryTest, ItHoldsTheRobotStillAndNeverFinishes)
   auto & mitigation = make();
   // Not even started.
   for (int i = 0; i < 3; ++i) {
-    EXPECT_EQ(mitigation.internal_cycle(test_.at(1.0 + i)), RecoveryStatus::RUNNING);
+    EXPECT_EQ(cycle(mitigation, 1.0 + i), RecoveryStatus::RUNNING);
   }
-  ASSERT_EQ(test_.actions.commands.size(), 3u) << "a command in every cycle";
+  ASSERT_EQ(test_.commands.size(), 3u) << "a command in every cycle";
   for (std::size_t i = 0; i < 3; ++i) {
-    const auto & cmd = test_.actions.commands[i];
+    const auto & cmd = test_.commands[i];
     EXPECT_DOUBLE_EQ(cmd.twist.linear.x, 0.0);
     EXPECT_DOUBLE_EQ(cmd.twist.linear.y, 0.0);
     EXPECT_DOUBLE_EQ(cmd.twist.angular.z, 0.0);
     EXPECT_EQ(cmd.header.frame_id, "base_link");
     EXPECT_EQ(easynav::to_time(cmd.header.stamp), recovery_testing::at(1.0 + i));
   }
-  EXPECT_TRUE(test_.actions.shutdowns.empty()) << "it asks when it starts, not in its cycles";
+  EXPECT_TRUE(test_.shutdowns.empty()) << "it asks when it starts, not in its cycles";
 }
 
 TEST_F(ShutdownRecoveryTest, ItGoesOnEvenIfTheDiagnosticClears)
@@ -228,17 +266,17 @@ TEST_F(ShutdownRecoveryTest, ItGoesOnEvenIfTheDiagnosticClears)
   auto & mitigation = make();
   diagnostic("graph", DiagnosticStatus::ERROR, "ros_graph");
   test_.set_goals(1);
-  mitigation.internal_start(test_.at(0.0));
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(0.1)), RecoveryStatus::RUNNING);
+  start(mitigation, 0.0);
+  EXPECT_EQ(cycle(mitigation, 0.1), RecoveryStatus::RUNNING);
   diagnostic("graph", DiagnosticStatus::OK, "ros_graph");
   test_.set_goals(0);
   for (int i = 0; i < 50; ++i) {
-    ASSERT_EQ(mitigation.internal_cycle(test_.at(1.0 + 1000.0 * i)), RecoveryStatus::RUNNING);
+    ASSERT_EQ(cycle(mitigation, 1.0 + 1000.0 * i), RecoveryStatus::RUNNING);
   }
   // The time starting again changes nothing: it keeps no time.
-  EXPECT_EQ(mitigation.internal_cycle(test_.at(0.5)), RecoveryStatus::RUNNING);
-  EXPECT_EQ(test_.actions.commands.size(), 52u);
-  EXPECT_EQ(test_.actions.shutdowns.size(), 1u) << "asked once";
-  EXPECT_EQ(test_.actions.cancels, 1);
-  EXPECT_EQ(test_.actions.reports.size(), 1u);
+  EXPECT_EQ(cycle(mitigation, 0.5), RecoveryStatus::RUNNING);
+  EXPECT_EQ(test_.commands.size(), 52u);
+  EXPECT_EQ(test_.shutdowns.size(), 1u) << "asked once";
+  EXPECT_EQ(test_.cancels, 1);
+  EXPECT_EQ(test_.reports.size(), 1u);
 }

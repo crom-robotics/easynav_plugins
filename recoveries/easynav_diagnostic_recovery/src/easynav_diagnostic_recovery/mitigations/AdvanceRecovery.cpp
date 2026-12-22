@@ -29,7 +29,6 @@ namespace easynav
 
 using easynav_diagnostic_recovery::DiagnosticStatus;
 using easynav_diagnostic_recovery::RecoveryStatus;
-using easynav_diagnostic_recovery::Situation;
 using Log = crom::rcl_interfaces::msg::Log;
 
 void AdvanceRecovery::on_initialize()
@@ -45,9 +44,9 @@ bool AdvanceRecovery::can_handle(const DiagnosticStatus & status) const
   return status.hardware_id == "controller_stuck" && status.level >= DiagnosticStatus::ERROR;
 }
 
-void AdvanceRecovery::on_start(Situation & situation)
+void AdvanceRecovery::on_start(NavState & nav_state)
 {
-  const crom::Time now = situation.now;
+  const crom::Time now = easynav_diagnostic_recovery::cycle_now();
   start_position_.reset();
 
   // A stored time later than now is of a time that started again: a new episode.
@@ -60,63 +59,64 @@ void AdvanceRecovery::on_start(Situation & situation)
     episode_start_ = now;
   }
 
-  if (situation.robot_pose == nullptr) {
+  const auto * pose = easynav_diagnostic_recovery::robot_pose(nav_state);
+  if (pose == nullptr) {
     throw std::runtime_error("no robot pose: the advance cannot be measured");
   }
-  const auto & position = situation.robot_pose->pose.pose.position;
+  const auto & position = pose->pose.pose.position;
   start_position_ = {position.x, position.y};
 
   report(
-    situation, Log::WARN,
+    nav_state, Log::WARN,
     "AdvanceRecovery [" + get_plugin_name() + "]: robot commanded to move but stuck, advancing " +
     std::to_string(advance_distance_) + " m");
 }
 
-RecoveryStatus AdvanceRecovery::on_cycle(Situation & situation)
+RecoveryStatus AdvanceRecovery::on_cycle(NavState & nav_state)
 {
-  if (!start_position_.has_value() || !episode_start_.has_value() ||
-    situation.robot_pose == nullptr)
-  {
+  const auto * pose = easynav_diagnostic_recovery::robot_pose(nav_state);
+  if (!start_position_.has_value() || !episode_start_.has_value() || pose == nullptr) {
     // It did not start: nothing to measure the advance from.
-    stop_robot(situation);
+    stop_robot(nav_state);
     return RecoveryStatus::FAILED;
   }
 
-  if (situation.now < *episode_start_) {
-    episode_start_ = situation.now;  // The time started again: so does the episode.
+  const crom::Time now = easynav_diagnostic_recovery::cycle_now();
+  if (now < *episode_start_) {
+    episode_start_ = now;  // The time started again: so does the episode.
   }
-  if ((situation.now - *episode_start_).seconds() >= escalate_after_) {
+  if ((now - *episode_start_).seconds() >= escalate_after_) {
     report(
-      situation, Log::ERROR,
+      nav_state, Log::ERROR,
       "AdvanceRecovery [" + get_plugin_name() + "]: stuck episode has lasted over " +
       std::to_string(escalate_after_) + " s in total, giving up");
     episode_start_.reset();
-    stop_robot(situation);
+    stop_robot(nav_state);
     return RecoveryStatus::FAILED;
   }
 
-  const auto & position = situation.robot_pose->pose.pose.position;
+  const auto & position = pose->pose.pose.position;
   const double dx = position.x - start_position_->first;
   const double dy = position.y - start_position_->second;
 
   if (std::hypot(dx, dy) >= advance_distance_) {
     // This advance is done; the episode goes on, so coming back soon counts towards escalating.
-    stop_robot(situation);
+    stop_robot(nav_state);
     return RecoveryStatus::SUCCEEDED;
   }
 
   crom::geometry_msgs::msg::TwistStamped cmd;
-  cmd.header.stamp = easynav::to_stamp(situation.now);
+  cmd.header.stamp = easynav::to_stamp(now);
   cmd.header.frame_id = easynav::get_tf_info().robot_frame;
   cmd.twist.linear.x = advance_speed_;
 
-  command_velocity(situation, cmd);
+  command_velocity(nav_state, cmd);
   return RecoveryStatus::RUNNING;
 }
 
-void AdvanceRecovery::on_stop(Situation & situation)
+void AdvanceRecovery::on_stop(NavState &)
 {
-  last_stop_time_ = situation.now;
+  last_stop_time_ = now();
 }
 
 }  // namespace easynav

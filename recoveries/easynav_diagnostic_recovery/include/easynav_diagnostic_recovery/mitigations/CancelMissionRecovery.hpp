@@ -30,11 +30,11 @@ namespace easynav
  * The final rung of the escalation ladder: it accepts any ERROR diagnostic no other
  * mitigation resolved. Meant to have the highest priority number of all (tried last).
  *
- * It does not move the robot (requires_control() is false): when it starts it asks the
- * manager for the mission to be aborted (what setting "mission_cancel_requested" in the
- * NavState was), which the manager does in that same cycle.
+ * It does not move the robot (requires_control() is false): when it starts it asks for the
+ * mission to be aborted ("mission_cancel_requested" in the navigation state), and its cycle
+ * is RUNNING until the manager has served the request (the key is false again).
  *
- * Its cycle reports FAILED, not SUCCEEDED: cancelling the mission does not resolve the
+ * Then its cycle reports FAILED, not SUCCEEDED: cancelling the mission does not resolve the
  * diagnostic that triggered it (a lost localization stays lost), and claiming success would
  * make it eligible again at once, to cancel and report forever.
  */
@@ -47,9 +47,9 @@ public:
     const easynav_diagnostic_recovery::DiagnosticStatus & status) const override;
 
 protected:
-  void on_start(easynav_diagnostic_recovery::Situation & situation) override;
+  void on_start(easynav::NavState & nav_state) override;
   easynav_diagnostic_recovery::RecoveryStatus on_cycle(
-    easynav_diagnostic_recovery::Situation & situation) override;
+    easynav::NavState & nav_state) override;
 };
 
 }  // namespace easynav

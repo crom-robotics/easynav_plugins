@@ -37,9 +37,10 @@ namespace easynav
  * It only handles ERROR diagnostics whose hardware_id is in "handled_hardware_ids"
  * (["ros_graph"]), so it never takes diagnostics meant for the rest of the escalation ladder.
  *
- * When it starts it asks the manager for EasyNav to terminate, with the diagnostics it
- * handles as the reason ("<name>: <message>", one per line), and, only if there is a mission
- * with goals left, for the mission to be aborted, so its client is told why it ended.
+ * When it starts it asks for EasyNav to terminate ("system_shutdown_requested" in the
+ * navigation state), with the diagnostics it handles as the reason ("system_shutdown_reason":
+ * "<name>: <message>", one per line), and, only if there is a mission with goals left, for
+ * the mission to be aborted ("mission_cancel_requested"), so its client is told why it ended.
  *
  * requires_control() is true: until the process ends it holds the robot with a zero command.
  * Its cycle never finishes: there is nothing to return control to.
@@ -54,9 +55,9 @@ public:
   [[nodiscard]] bool requires_control() const override {return true;}
 
 protected:
-  void on_start(easynav_diagnostic_recovery::Situation & situation) override;
+  void on_start(easynav::NavState & nav_state) override;
   easynav_diagnostic_recovery::RecoveryStatus on_cycle(
-    easynav_diagnostic_recovery::Situation & situation) override;
+    easynav::NavState & nav_state) override;
 
 private:
   /// The hardware_id values it handles (at ERROR level or above).

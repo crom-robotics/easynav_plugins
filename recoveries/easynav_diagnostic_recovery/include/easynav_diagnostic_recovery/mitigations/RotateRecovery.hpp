@@ -64,14 +64,14 @@ public:
   [[nodiscard]] bool requires_control() const override {return true;}
 
 protected:
-  void on_start(easynav_diagnostic_recovery::Situation & situation) override;
+  void on_start(easynav::NavState & nav_state) override;
   easynav_diagnostic_recovery::RecoveryStatus on_cycle(
-    easynav_diagnostic_recovery::Situation & situation) override;
-  void on_stop(easynav_diagnostic_recovery::Situation & situation) override;
+    easynav::NavState & nav_state) override;
+  void on_stop(easynav::NavState & nav_state) override;
 
 private:
   /// The yaw of the robot; throws std::runtime_error without a robot pose.
-  double yaw(const easynav_diagnostic_recovery::Situation & situation) const;
+  double yaw(const easynav::NavState & nav_state) const;
 
   double angle_ {6.283185307179586};  ///< rad to turn (a full turn); its sign is the direction
   double angular_speed_ {0.5};        ///< rad/s

@@ -22,23 +22,28 @@
 #include "easynav_diagnostic_recovery/mitigations/CancelMissionRecovery.hpp"
 #include "easynav_diagnostic_recovery/testing/RecoveryTesting.hpp"
 
+#include "MitigationTest.hpp"
+
+using easynav::NavState;
 using easynav_diagnostic_recovery::RecoveryStatus;
 using recovery_testing::DiagnosticStatus;
 using recovery_testing::Log;
 using recovery_testing::Parameters;
 using recovery_testing::status_of;
+namespace keys = easynav_diagnostic_recovery::keys;
 
 namespace
 {
 
-class CancelMissionRecoveryTest : public ::testing::Test
+class CancelMissionRecoveryTest : public mitigation_testing::MitigationTest
 {
 protected:
   void SetUp() override {mitigation_.initialize(node_, "cancel");}
 
-  easynav::testing::Domain domain_;
+  // What the manager does once it has had the mission aborted.
+  void serve_the_request() {test_.recovery().main().set(keys::kMissionCancelRequested, false);}
+
   crom::Component node_ {"recovery_node", "/", Parameters().arguments()};
-  recovery_testing::TestSituation test_;
   easynav::CancelMissionRecovery mitigation_;
 };
 
@@ -61,70 +66,114 @@ TEST_F(CancelMissionRecoveryTest, ItHandlesAnyErrorWhateverItsHardwareId)
   EXPECT_FALSE(mitigation_.can_handle(status_of("x", DiagnosticStatus::OK, "controller_stuck")));
 }
 
+TEST_F(CancelMissionRecoveryTest, OnStartSetsTheCancelRequestFlag)
+{
+  EXPECT_FALSE(test_.cancel_requested());
+  start(mitigation_, 1.0);
+  NavState & state = test_.recovery().begin();
+  ASSERT_TRUE(state.has("mission_cancel_requested"));
+  EXPECT_TRUE(state.get<bool>("mission_cancel_requested"));
+}
+
 TEST_F(CancelMissionRecoveryTest, WhenItStartsItAsksForTheMissionToBeAbortedAndSaysSo)
 {
-  mitigation_.internal_start(test_.at(4.0));
-  EXPECT_EQ(test_.actions.cancels, 1);
-  ASSERT_EQ(test_.actions.reports.size(), 1u);
-  EXPECT_EQ(test_.actions.reports[0].level, Log::ERROR);
-  EXPECT_EQ(test_.actions.reports[0].name, "cancel");
+  start(mitigation_, 4.0);
+  EXPECT_EQ(test_.cancels, 1);
+  EXPECT_TRUE(test_.cancel_requested());
+  ASSERT_EQ(test_.reports.size(), 1u);
+  EXPECT_EQ(test_.reports[0].level, Log::ERROR);
+  EXPECT_EQ(test_.reports[0].name, "cancel");
   EXPECT_EQ(
-    test_.actions.reports[0].text,
+    test_.reports[0].msg,
     "CancelMissionRecovery [cancel]: nothing else resolved this — cancelling the active mission");
-  EXPECT_EQ(test_.actions.reports[0].stamp, recovery_testing::at(4.0));
+  EXPECT_EQ(easynav::to_time(test_.reports[0].stamp), recovery_testing::at(4.0));
   // Nothing else: it does not move the robot, nor end EasyNav.
-  EXPECT_TRUE(test_.actions.commands.empty());
-  EXPECT_TRUE(test_.actions.shutdowns.empty());
-  EXPECT_TRUE(test_.actions.said.empty());
+  EXPECT_TRUE(test_.commands.empty());
+  EXPECT_TRUE(test_.shutdowns.empty());
+  EXPECT_TRUE(test_.said.empty());
 }
 
 TEST_F(CancelMissionRecoveryTest, ItAsksWhetherThereIsAMissionOrNot)
 {
   // Aborting no mission is for the system to ignore; the request is made all the same.
-  mitigation_.internal_start(test_.at(1.0));
-  EXPECT_EQ(test_.actions.cancels, 1);
+  start(mitigation_, 1.0);
+  EXPECT_EQ(test_.cancels, 1);
+  serve_the_request();
   test_.set_goals(2);
-  mitigation_.internal_start(test_.at(2.0));
-  EXPECT_EQ(test_.actions.cancels, 2);
+  start(mitigation_, 2.0);
+  EXPECT_EQ(test_.cancels, 2);
+  EXPECT_TRUE(test_.cancel_requested());
 }
 
-TEST_F(CancelMissionRecoveryTest, ItsCycleFailsAtOnceBecauseTheDiagnosticIsNotFixed)
+TEST_F(CancelMissionRecoveryTest, RunsWhileGoalManagerHasNotConsumedTheRequestYet)
 {
+  start(mitigation_, 1.0);
+  // Nobody served the request: it waits, cycle after cycle, asking nothing more.
+  for (int i = 1; i <= 5; ++i) {
+    EXPECT_EQ(cycle(mitigation_, 1.0 + 0.1 * i), RecoveryStatus::RUNNING) << i;
+  }
+  EXPECT_EQ(test_.cancels, 1) << "asked once, when it started";
+  EXPECT_TRUE(test_.cancel_requested()) << "it never takes its own request back";
+  EXPECT_EQ(test_.reports.size(), 1u);
+  EXPECT_TRUE(test_.commands.empty()) << "it does not command: not even a stop";
+}
+
+TEST_F(CancelMissionRecoveryTest, ReportsFailedOnceGoalManagerResetsTheFlag)
+{
+  start(mitigation_, 1.0);
+  ASSERT_EQ(cycle(mitigation_, 1.1), RecoveryStatus::RUNNING);
+  serve_the_request();
   // FAILED, not SUCCEEDED: cancelling the mission does not resolve the diagnostic that
   // triggered it, so it must not claim success (and be selected again at once).
-  mitigation_.internal_start(test_.at(1.0));
-  EXPECT_EQ(mitigation_.internal_cycle(test_.at(1.1)), RecoveryStatus::FAILED);
-  EXPECT_EQ(test_.actions.cancels, 1) << "asked once, when it started";
-  EXPECT_EQ(test_.actions.reports.size(), 1u);
-  EXPECT_TRUE(test_.actions.commands.empty()) << "it does not command: not even a stop";
+  EXPECT_EQ(cycle(mitigation_, 1.2), RecoveryStatus::FAILED);
+  EXPECT_EQ(cycle(mitigation_, 1.3), RecoveryStatus::FAILED) << "and it stays failed";
+  EXPECT_EQ(test_.cancels, 1);
+  EXPECT_FALSE(test_.cancel_requested()) << "it does not ask again";
+  EXPECT_EQ(test_.reports.size(), 1u);
+  EXPECT_TRUE(test_.commands.empty());
+}
+
+TEST_F(CancelMissionRecoveryTest, ServedBeforeItsFirstCycleItFailsInThatCycle)
+{
+  // What happens in the manager: the request is served in the cycle it is made.
+  start(mitigation_, 1.0);
+  serve_the_request();
+  EXPECT_EQ(cycle(mitigation_, 1.1), RecoveryStatus::FAILED);
 }
 
 TEST_F(CancelMissionRecoveryTest, ItNeverSucceedsHoweverTheDiagnosticsAre)
 {
-  test_.diagnostics.set(status_of("localizer", DiagnosticStatus::ERROR, "localizer", "lost"));
-  mitigation_.internal_start(test_.at(1.0));
-  EXPECT_EQ(mitigation_.internal_cycle(test_.at(1.1)), RecoveryStatus::FAILED);
-  test_.diagnostics.set(status_of("localizer", DiagnosticStatus::OK, "localizer"));
-  EXPECT_EQ(mitigation_.internal_cycle(test_.at(1.2)), RecoveryStatus::FAILED);
-  test_.diagnostics.clear();
-  EXPECT_EQ(mitigation_.internal_cycle(test_.at(1.3)), RecoveryStatus::FAILED);
-  EXPECT_EQ(test_.actions.cancels, 1);
+  test_.say(status_of("localizer", DiagnosticStatus::ERROR, "localizer", "lost"));
+  start(mitigation_, 1.0);
+  // The diagnostics do not end the wait: only the request being served does.
+  EXPECT_EQ(cycle(mitigation_, 1.1), RecoveryStatus::RUNNING);
+  test_.say(status_of("localizer", DiagnosticStatus::OK, "localizer"));
+  EXPECT_EQ(cycle(mitigation_, 1.2), RecoveryStatus::RUNNING);
+  serve_the_request();
+  EXPECT_EQ(cycle(mitigation_, 1.3), RecoveryStatus::FAILED);
+  test_.say(status_of("localizer", DiagnosticStatus::ERROR, "localizer", "lost"));
+  EXPECT_EQ(cycle(mitigation_, 1.4), RecoveryStatus::FAILED);
+  EXPECT_EQ(test_.cancels, 1);
 }
 
 TEST_F(CancelMissionRecoveryTest, ACycleWithoutHavingStartedFailsAndAsksNothing)
 {
-  EXPECT_EQ(mitigation_.internal_cycle(test_.at(1.0)), RecoveryStatus::FAILED);
-  EXPECT_EQ(test_.actions.cancels, 0);
-  EXPECT_TRUE(test_.actions.reports.empty());
+  // Nobody ever asked: there is no request to wait for.
+  EXPECT_EQ(cycle(mitigation_, 1.0), RecoveryStatus::FAILED);
+  EXPECT_EQ(test_.cancels, 0);
+  EXPECT_FALSE(test_.cancel_requested());
+  EXPECT_TRUE(test_.reports.empty());
 }
 
 TEST_F(CancelMissionRecoveryTest, EveryActivationAsksAgain)
 {
   for (int activation = 1; activation <= 3; ++activation) {
-    mitigation_.internal_start(test_.at(activation));
-    EXPECT_EQ(mitigation_.internal_cycle(test_.at(activation + 0.1)), RecoveryStatus::FAILED);
-    mitigation_.internal_stop(test_.at(activation + 0.1));
-    EXPECT_EQ(test_.actions.cancels, activation);
-    EXPECT_EQ(test_.actions.reports.size(), static_cast<std::size_t>(activation));
+    start(mitigation_, activation);
+    EXPECT_EQ(cycle(mitigation_, activation + 0.1), RecoveryStatus::RUNNING);
+    serve_the_request();
+    EXPECT_EQ(cycle(mitigation_, activation + 0.2), RecoveryStatus::FAILED);
+    stop(mitigation_, activation + 0.2);
+    EXPECT_EQ(test_.cancels, activation);
+    EXPECT_EQ(test_.reports.size(), static_cast<std::size_t>(activation));
   }
 }

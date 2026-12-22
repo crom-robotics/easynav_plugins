@@ -28,7 +28,6 @@ namespace easynav
 
 using easynav_diagnostic_recovery::DiagnosticStatus;
 using easynav_diagnostic_recovery::RecoveryStatus;
-using easynav_diagnostic_recovery::Situation;
 using Log = crom::rcl_interfaces::msg::Log;
 
 void ShutdownRecovery::on_initialize()
@@ -44,11 +43,11 @@ bool ShutdownRecovery::can_handle(const DiagnosticStatus & status) const
          handled_hardware_ids_.end();
 }
 
-void ShutdownRecovery::on_start(Situation & situation)
+void ShutdownRecovery::on_start(NavState & nav_state)
 {
   std::string reason;
   std::vector<std::string> names;
-  for (const auto & status : situation.diagnostics->all()) {
+  for (const auto & status : diagnostics(nav_state)) {
     if (!can_handle(status)) {continue;}
     if (!reason.empty()) {reason += "\n";}
     reason += status.name + ": " + status.message;
@@ -62,24 +61,24 @@ void ShutdownRecovery::on_start(Situation & situation)
   }
   // The full reason goes with the request; the report only says what happens and why.
   report(
-    situation, Log::FATAL,
+    nav_state, Log::FATAL,
     "ShutdownRecovery [" + get_plugin_name() + "]: terminating EasyNav (unrecoverable: " +
     names_str + ")");
 
-  request_shutdown(situation, reason);
+  request_shutdown(nav_state, reason);
 
-  if (situation.has_goals()) {
-    cancel_mission(situation);
+  if (easynav_diagnostic_recovery::has_goals(nav_state)) {
+    cancel_mission(nav_state);
   }
 }
 
-RecoveryStatus ShutdownRecovery::on_cycle(Situation & situation)
+RecoveryStatus ShutdownRecovery::on_cycle(NavState & nav_state)
 {
   crom::geometry_msgs::msg::TwistStamped cmd;
-  cmd.header.stamp = easynav::to_stamp(situation.now);
+  cmd.header.stamp = easynav::to_stamp(now());
   cmd.header.frame_id = easynav::get_tf_info().robot_frame;
 
-  command_velocity(situation, cmd);
+  command_velocity(nav_state, cmd);
   return RecoveryStatus::RUNNING;
 }
 

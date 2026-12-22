@@ -25,7 +25,6 @@ namespace easynav
 
 using easynav_diagnostic_recovery::DiagnosticStatus;
 using easynav_diagnostic_recovery::RecoveryStatus;
-using easynav_diagnostic_recovery::Situation;
 using Log = crom::rcl_interfaces::msg::Log;
 
 void HumanAssistanceRecovery::on_initialize()
@@ -42,10 +41,10 @@ bool HumanAssistanceRecovery::can_handle(const DiagnosticStatus & status) const
          ignored_hardware_ids_.end();
 }
 
-void HumanAssistanceRecovery::on_start(Situation & situation)
+void HumanAssistanceRecovery::on_start(NavState & nav_state)
 {
   std::string summary;
-  for (const auto & status : situation.diagnostics->all()) {
+  for (const auto & status : diagnostics(nav_state)) {
     if (status.level >= DiagnosticStatus::ERROR) {
       if (!summary.empty()) {summary += ", ";}
       summary += status.name + " (" + status.message + ")";
@@ -53,20 +52,20 @@ void HumanAssistanceRecovery::on_start(Situation & situation)
   }
 
   report(
-    situation, Log::ERROR,
+    nav_state, Log::ERROR,
     "HumanAssistanceRecovery [" + get_plugin_name() + "]: no other mitigation resolved this — "
     "requesting human assistance for: " + (summary.empty() ? "unknown" : summary));
 
   last_wait_report_.reset();
   if (timeout_ > 0.0) {
-    start_time_ = situation.now;
+    start_time_ = now();
   }
 }
 
-RecoveryStatus HumanAssistanceRecovery::on_cycle(Situation & situation)
+RecoveryStatus HumanAssistanceRecovery::on_cycle(NavState & nav_state)
 {
   bool any_error = false;
-  for (const auto & status : situation.diagnostics->all()) {
+  for (const auto & status : diagnostics(nav_state)) {
     // Only errors it handles: an ignored one (e.g. ros_graph) is for another mitigation, which
     // can only be selected once this one ends.
     if (can_handle(status)) {
@@ -77,21 +76,21 @@ RecoveryStatus HumanAssistanceRecovery::on_cycle(Situation & situation)
 
   if (!any_error) {
     // What was wrong is gone, presumably fixed by a person. The mission was never failed.
-    stop_robot(situation);
+    stop_robot(nav_state);
     return RecoveryStatus::SUCCEEDED;
   }
 
-  const crom::Time now = situation.now;
+  const crom::Time now = easynav_diagnostic_recovery::cycle_now();
   if (timeout_ > 0.0) {
     if (now < start_time_) {
       start_time_ = now;  // The time started again: so does the wait.
     }
     if ((now - start_time_).seconds() >= timeout_) {
       report(
-        situation, Log::ERROR,
+        nav_state, Log::ERROR,
         "HumanAssistanceRecovery [" + get_plugin_name() + "]: no human response after " +
         std::to_string(timeout_) + " s, giving up");
-      stop_robot(situation);
+      stop_robot(nav_state);
       return RecoveryStatus::FAILED;
     }
   }
@@ -101,12 +100,12 @@ RecoveryStatus HumanAssistanceRecovery::on_cycle(Situation & situation)
     (now - *last_wait_report_).seconds() >= wait_report_period_)
   {
     report(
-      situation, Log::ERROR,
+      nav_state, Log::ERROR,
       "HumanAssistanceRecovery [" + get_plugin_name() + "]: still waiting for human assistance");
     last_wait_report_ = now;
   }
 
-  stop_robot(situation);
+  stop_robot(nav_state);
   return RecoveryStatus::RUNNING;
 }
 
