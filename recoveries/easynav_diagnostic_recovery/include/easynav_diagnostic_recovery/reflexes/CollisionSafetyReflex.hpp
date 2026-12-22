@@ -30,6 +30,7 @@
 #include "crom/crom.hpp"
 #include "crom/visualization_msgs/msg/marker_array.hpp"
 
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_diagnostic_recovery/SafetyReflexBase.hpp"
 
 namespace easynav
@@ -49,6 +50,10 @@ namespace easynav
  * brakes too. Rotating in place is allowed.
  *
  * With "debug_markers" it shows what it looks at on "collision_area", while somebody reads it.
+ *
+ * Once warm, a cycle with nothing to check allocates nothing. One with points to check
+ * allocates what its view of them does (PointPerceptionsOpsView); its warning, once a second,
+ * its text; and the markers, while somebody reads them.
  */
 class CollisionSafetyReflex : public easynav_diagnostic_recovery::SafetyReflexBase
 {
@@ -62,8 +67,8 @@ public:
   void on_initialize() override;
 
 protected:
-  bool check(easynav_diagnostic_recovery::Situation & situation) override;
-  void mitigate(easynav_diagnostic_recovery::Situation & situation) override;
+  bool check(NavState & nav_state) override;
+  void mitigate(NavState & nav_state) override;
 
 private:
   void publish_collision_zone_marker(
@@ -80,6 +85,10 @@ private:
   double brake_acc_ {0.5};
   double safety_margin_ {0.1};
   double downsample_leaf_size_ {0.1};
+
+  // The box it looks at, kept: no list made in every cycle.
+  std::vector<double> box_min_ {0.0, 0.0, 0.0};
+  std::vector<double> box_max_ {0.0, 0.0, 0.0};
 
   crom::Time collision_stamp_;
   bool no_perception_ {false};  ///< Why check() last triggered: no data, or a collision.

@@ -1,2 +1,7 @@
 ament_add_gtest(collision_safety_reflex_tests collision_safety_reflex_tests.cpp)
 target_link_libraries(collision_safety_reflex_tests recovery_reflexes)
+
+# What the reflex allocates in a real-time cycle once warm.
+ament_add_gtest(collision_safety_reflex_rt_allocation_tests
+  collision_safety_reflex_rt_allocation_tests.cpp)
+target_link_libraries(collision_safety_reflex_rt_allocation_tests recovery_reflexes)

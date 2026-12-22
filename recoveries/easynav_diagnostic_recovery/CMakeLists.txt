@@ -61,8 +61,7 @@ target_link_libraries(dummy_safety_reflex PUBLIC ${PROJECT_NAME})
 
 # The evaluators, mitigations and safety reflexes, each kind in a library of its own
 # (cmake/<kind>.cmake) with its tests (tests/<kind>). A kind is built when it is listed here.
-# Not yet on the navigation state, so left out: reflexes
-set(recovery_plugin_kinds evaluators mitigations)
+set(recovery_plugin_kinds evaluators mitigations reflexes)
 set(recovery_plugin_libraries)
 foreach(kind ${recovery_plugin_kinds})
   include(cmake/${kind}.cmake)

@@ -27,16 +27,15 @@
 
 #include "gtest/gtest.h"
 
-#include "crom/sensor_msgs/msg/point_cloud2.hpp"
 #include "crom/visualization_msgs/msg/marker_array.hpp"
 
 #include "easynav_common/RobotGeometry.hpp"
 #include "easynav_core/VelocityCommand.hpp"
 #include "easynav_diagnostic_recovery/reflexes/CollisionSafetyReflex.hpp"
 #include "easynav_diagnostic_recovery/testing/RecoveryTesting.hpp"
-#include "easynav_sensors/PointPerceptionsReader.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
 
+using easynav::NavState;
 using recovery_testing::DiagnosticStatus;
 using recovery_testing::Parameters;
 using recovery_testing::TwistStamped;
@@ -80,15 +79,17 @@ protected:
     easynav::set_tf_info(easynav::TFInfo());
   }
 
-  // A reflex "collision" in a component of its own, with a situation at second 10 with no
-  // command and no perception.
+  // A reflex "collision" in a component of its own, with a navigation state at second 10
+  // with no command and no perception.
   void make_reflex(const Parameters & parameters = Parameters())
   {
     reflex_.reset();
     test_.reset();
     node_.reset();
+    command_.reset();
+    takeover_.reset();
     node_ = std::make_unique<crom::Component>("recovery_node", "/", parameters.arguments());
-    test_.emplace(*node_);
+    test_.emplace();
     reflex_ = std::make_shared<easynav::CollisionSafetyReflex>();
     reflex_->initialize(*node_, "collision");
     time(10.0);
@@ -101,41 +102,60 @@ protected:
 
   void obstacles(const Points & points)
   {
-    test_->perceptions.clear();
+    test_->clear_points();
     test_->add_points("base_link", points);
   }
 
-  // What the controller commands now.
+  // What the controller proposes in every cycle from now on.
   void command(double vx, double vy = 0.0, double wz = 0.0)
   {
-    test_->set_controller_command(vx, vy, wz);
+    command_ = std::array<double, 3>{vx, vy, wz};
   }
 
-  // What a mitigation commands in this cycle.
+  // The controller proposes nothing from now on.
+  void no_command() {command_.reset();}
+
+  // What a mitigation proposes in every cycle from now on.
   void takeover(double vx, double wz = 0.0)
   {
-    takeover_ = TwistStamped();
-    takeover_.header.stamp = easynav::to_stamp(test_->situation.now);
-    takeover_.twist.linear.x = vx;
-    takeover_.twist.angular.z = wz;
-    test_->situation.takeover_command = &takeover_;
+    takeover_ = std::array<double, 3>{vx, 0.0, wz};
+  }
+
+  // The mitigation is over.
+  void no_takeover() {takeover_.reset();}
+
+  // One real-time cycle of a reflex, with what is commanded in it; whether it intervened.
+  bool cycle(easynav::CollisionSafetyReflex & reflex)
+  {
+    if (command_) {
+      test_->propose_controller_command((*command_)[0], (*command_)[1], (*command_)[2]);
+    }
+    if (takeover_) {
+      test_->propose_takeover(test_->twist((*takeover_)[0], (*takeover_)[1], (*takeover_)[2]));
+    }
+    const auto taken_before = test_->commands.size();
+    const bool intervened = test_->run_rt(
+      *node_, [&](NavState & nav_state) {return reflex.internal_check_and_mitigate(nav_state);});
+    // What the mitigation proposed is taken with the rest: it is not the reflex's.
+    EXPECT_EQ(test_->commands.size(), taken_before + (takeover_ ? 1u : 0u))
+      << "an override, not a takeover";
+    return intervened;
   }
 
   // Whether it brakes this cycle (an override of zero).
   bool brakes()
   {
-    auto & overrides = test_->actions.overrides;
+    auto & overrides = test_->overrides;
     const auto before = overrides.size();
-    const bool intervened = reflex_->internal_check_and_mitigate(test_->situation);
+    const bool intervened = cycle(*reflex_);
     EXPECT_EQ(overrides.size(), before + (intervened ? 1u : 0u));
-    EXPECT_TRUE(test_->actions.commands.empty()) << "an override, not a takeover";
     if (overrides.size() > before) {
       const auto & stop = overrides.back();
       EXPECT_DOUBLE_EQ(stop.twist.linear.x, 0.0);
       EXPECT_DOUBLE_EQ(stop.twist.linear.y, 0.0);
       EXPECT_DOUBLE_EQ(stop.twist.angular.z, 0.0);
       EXPECT_EQ(stop.header.frame_id, "base_link");
-      EXPECT_EQ(stop.header.stamp, easynav::to_stamp(test_->situation.now));
+      EXPECT_EQ(stop.header.stamp, easynav::to_stamp(test_->now()));
     }
     return intervened;
   }
@@ -159,9 +179,11 @@ protected:
   easynav::testing::Domain domain_;
   crom::Component viewer_ {"viewer", "/", Parameters().arguments()};
   std::unique_ptr<crom::Component> node_;
-  std::optional<recovery_testing::TestSituation> test_;
+  std::optional<recovery_testing::TestState> test_;
   std::shared_ptr<easynav::CollisionSafetyReflex> reflex_;
-  TwistStamped takeover_;
+  // vx, vy, wz of what is proposed in every cycle; none, nothing.
+  std::optional<std::array<double, 3>> command_;
+  std::optional<std::array<double, 3>> takeover_;
 };
 
 Parameters markers_on() {return Parameters().set("collision.debug_markers", true);}
@@ -183,39 +205,21 @@ protected:
     easynav::RobotGeometryRegistry::getInstance()->set_geometry(easynav::RobotGeometry{});
   }
 
-  // What the controller commands now.
-  void command(double vx)
-  {
-    TwistStamped cmd;
-    cmd.header.stamp = easynav::to_stamp(easynav_.now());
-    cmd.header.frame_id = "base_link";
-    cmd.twist.linear.x = vx;
-    command_out_.set(cmd);
-  }
+  // What the controller proposes in the next real-time cycle.
+  void command(double vx) {world_.propose_controller_command(vx);}
 
   // What the only sensor sees now.
   void obstacle_at(float x, float y, float z = 0.2f)
   {
-    pcl::PointCloud<pcl::PointXYZ> cloud;
-    cloud.push_back(pcl::PointXYZ(x, y, z));
-    auto msg = easynav::points_to_rosmsg(cloud);
-    msg.header.frame_id = "base_link";
-    msg.header.stamp = easynav::to_stamp(easynav_.now());
-    points_out_.set(msg);
+    world_.set_points("laser", "base_link", {{x, y, z}});
   }
-
-  crom::Out<TwistStamped> command_out_ {easynav_.connect_out<TwistStamped>(
-      easynav::kControllerVelocityTopic)};
-  crom::Out<crom::sensor_msgs::msg::PointCloud2> points_out_ {
-    easynav_.connect_out<crom::sensor_msgs::msg::PointCloud2>(
-      easynav::kPointPerceptionsTopic, crom::Options::with_capacity(1024 * 1024))};
 };
 
 }  // namespace
 
 // ─── Without a command ───────────────────────────────────────────────────────────────────
 
-TEST_F(CollisionSafetyReflexTest, TwoReflexesOnTheSameComponentDoNotThrow)
+TEST_F(CollisionSafetyReflexTest, InitializeTwiceOnSameNodeDoesNotThrow)
 {
   crom::Component node("recovery_node", "/", Parameters().arguments());
   auto reflex1 = std::make_shared<easynav::CollisionSafetyReflex>();
@@ -253,39 +257,45 @@ TEST_F(CollisionSafetyReflexTest, WithoutACommandAnObstacleInsideTheRobotDoesNot
   EXPECT_FALSE(brakes());
 }
 
-TEST_F(CollisionSafetyReflexTest, ACommandOfTheControllerThatIsOldIsNoCommand)
+TEST_F(CollisionSafetyReflexTest, ACommandAlreadySentIsNoCommand)
 {
+  // What counts is what is proposed in this cycle: once taken, it moves the robot no more.
   make_reflex();
-  command(0.5);  // Stamped at 10.0; command_max_age is 0.5
-  time(10.5);
-  EXPECT_TRUE(brakes()) << "exactly as old as it may be: it still moves the robot";
-  time(10.5001);
-  EXPECT_FALSE(brakes()) << "too old: the robot is not moved by it, even with no perception";
+  test_->propose_controller_command(0.5);
+  EXPECT_TRUE(brakes()) << "no perception: fail safe";
+  EXPECT_FALSE(brakes()) << "nobody proposed in this cycle, even with no perception";
   obstacle_at(0.5, 0.0);
   EXPECT_FALSE(brakes());
 
-  command(0.5);  // A new one
+  test_->propose_controller_command(0.5);  // A new one
   EXPECT_TRUE(brakes());
-}
-
-TEST_F(CollisionSafetyReflexTest, ACommandStampedAheadOfNowIsNoCommand)
-{
-  make_reflex();
-  time(11.0);
-  command(0.5);
-  time(10.0);  // Time started again
   EXPECT_FALSE(brakes());
 }
 
-TEST_F(CollisionSafetyReflexTest, HowOldACommandMayBeIsWhatTheSituationSays)
+TEST_F(CollisionSafetyReflexTest, TheLastCommandOfTheControllerIsNotWhatItChecks)
+{
+  // "cmd_vel" is what the controller last computed, however old: not what goes out now.
+  make_reflex();
+  test_->set_controller_command(0.5);
+  EXPECT_FALSE(brakes());
+  obstacle_at(0.5, 0.0);
+  EXPECT_FALSE(brakes());
+  command(0.5);
+  EXPECT_TRUE(brakes());
+}
+
+TEST_F(CollisionSafetyReflexTest, ACommandIsCheckedWhateverItsStamp)
 {
   make_reflex();
-  test_->situation.command_max_age = crom::Duration::from_seconds(2.0);
-  command(0.5);
-  time(12.0);
+  obstacle_at(0.5, 0.0);
+  time(5.0);
+  test_->propose_controller_command(0.5);  // Stamped long ago
+  time(10.0);
   EXPECT_TRUE(brakes());
-  time(12.1);
-  EXPECT_FALSE(brakes());
+  time(20.0);
+  test_->propose_controller_command(0.5);  // Stamped ahead of now
+  time(10.0);
+  EXPECT_TRUE(brakes());
 }
 
 // ─── When it brakes ──────────────────────────────────────────────────────────────────────
@@ -755,15 +765,51 @@ TEST_F(CollisionSafetyReflexTest, InvalidPerceptionsCountAsNone)
   EXPECT_FALSE(brakes()) << "rotating in place is still allowed";
 }
 
-TEST_F(CollisionSafetyReflexTest, APerceptionThatIsNotThereCountsAsNone)
+TEST_F(CollisionSafetyReflexTest, ASensorLeftWithoutDataCountsAsNone)
 {
   make_reflex();
-  test_->perceptions.push_back(nullptr);
+  test_->set_points("front", "base_link", {{5.0f, 0.0f, 0.2f}});
+  test_->clear_points();  // Its key stays in the state, with nothing usable
   command(0.5);
   EXPECT_TRUE(brakes());
 
-  test_->add_points("base_link", {{5.0f, 0.0f, 0.2f}});
-  EXPECT_FALSE(brakes()) << "the one that is there sees the path clear";
+  test_->set_points("rear", "base_link", {{5.0f, 0.0f, 0.2f}});
+  EXPECT_FALSE(brakes()) << "the one that has data sees the path clear";
+}
+
+TEST_F(CollisionSafetyReflexTest, WhatIsNotAPointPerceptionIsNotLookedAt)
+{
+  make_reflex();
+  // Other things the state has, under any name.
+  test_->set_pose(0.5, 0.0);
+  test_->set_goals(1);
+  command(0.5);
+  EXPECT_TRUE(brakes()) << "still no perception";
+  obstacle_at(5.0, 0.0);
+  EXPECT_FALSE(brakes());
+}
+
+TEST_F(CollisionSafetyReflexTest, ASensorThatAppearsLaterIsLookedAt)
+{
+  // The sensors it reads are looked up again when the state has a new key.
+  make_reflex();
+  command(0.5);
+  test_->set_points("front", "base_link", {{5.0f, 0.0f, 0.2f}});
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_FALSE(brakes());
+  }
+  test_->set_points("rear", "base_link", {{0.5f, 0.0f, 0.2f}});
+  EXPECT_TRUE(brakes());
+}
+
+TEST_F(CollisionSafetyReflexTest, ItLooksAtEverySensorWhateverItsGroup)
+{
+  make_reflex();
+  command(0.5);
+  test_->set_points("front", "base_link", {{5.0f, 0.0f, 0.2f}});
+  test_->set_points("bumper", "base_link", {{0.5f, 0.0f, 0.2f}});
+  easynav::testing::Sensors(test_->state()).group("low", {"bumper"});
+  EXPECT_TRUE(brakes());
 }
 
 TEST_F(CollisionSafetyReflexTest, OneValidPerceptionIsEnough)
@@ -793,7 +839,7 @@ TEST_F(CollisionSafetyReflexTest, ItMovesAgainWhenFreshDataArrives)
   command(0.5);
   EXPECT_FALSE(brakes());
 
-  test_->perceptions.clear();  // And it is lost again
+  test_->clear_points();  // And it is lost again
   EXPECT_TRUE(brakes());
 }
 
@@ -810,7 +856,7 @@ TEST_F(CollisionSafetyReflexTest, AnObstacleSeenByAnySensorBrakes)
   test_->add_points("base_link", {{0.5f, 0.0f, 0.2f}});
   EXPECT_TRUE(brakes()) << "the third one sees it";
 
-  test_->perceptions.back()->valid = false;
+  test_->set_points("sensor_2", "base_link", {{0.5f, 0.0f, 0.2f}}, false);
   EXPECT_FALSE(brakes()) << "it does not count any more";
 }
 
@@ -829,7 +875,7 @@ TEST_F(CollisionSafetyReflexTest, ChecksTheCommandAboutToBeSent)
   takeover(-0.1);  // Backing away
   EXPECT_FALSE(brakes());
 
-  test_->situation.takeover_command = nullptr;  // The mitigation is over
+  no_takeover();
   EXPECT_TRUE(brakes()) << "the controller's again";
 }
 
@@ -840,9 +886,7 @@ TEST_F(CollisionSafetyReflexTest, ATakeoverIsCheckedThoughTheControllerSaysNothi
   takeover(0.5);
   EXPECT_TRUE(brakes()) << "the controller never commanded";
 
-  command(0.5);
-  time(20.0);  // Its command is old
-  takeover(0.5);
+  test_->set_controller_command(0.5);  // What it last computed, not proposed in this cycle
   EXPECT_TRUE(brakes());
   takeover(0.0);
   EXPECT_FALSE(brakes());
@@ -862,7 +906,7 @@ TEST_F(CollisionSafetyReflexTest, ATakeoverWithoutPerceptionsFailsSafeToo)
 TEST_F(CollisionSafetyReflexTest, ItsDiagnosticIsSaidWhenItStartsAndStopsBraking)
 {
   make_reflex();
-  auto & said = test_->actions.said;
+  auto & said = test_->said;
   obstacle_at(1.5, 0.0);
   command(0.5);
   for (int i = 0; i < 3; ++i) {
@@ -884,7 +928,7 @@ TEST_F(CollisionSafetyReflexTest, ItsDiagnosticIsSaidWhenItStartsAndStopsBraking
   EXPECT_EQ(said[1].level, DiagnosticStatus::WARN);
   EXPECT_EQ(said[1].message, "triggered");
 
-  test_->perceptions.clear();  // Another reason to brake: the same diagnostic
+  test_->clear_points();  // Another reason to brake: the same diagnostic
   EXPECT_TRUE(brakes());
   EXPECT_EQ(said.size(), 2u);
 
@@ -897,7 +941,13 @@ TEST_F(CollisionSafetyReflexTest, ItsDiagnosticIsSaidWhenItStartsAndStopsBraking
   EXPECT_TRUE(brakes());
   ASSERT_EQ(said.size(), 4u);
   EXPECT_EQ(said[3].level, DiagnosticStatus::WARN);
-  EXPECT_EQ(test_->actions.overrides.size(), 5u) << "a stop in each cycle it braked";
+  EXPECT_EQ(test_->overrides.size(), 5u) << "a stop in each cycle it braked";
+  const auto now = test_->diagnostic("collision");
+  ASSERT_TRUE(now);
+  EXPECT_EQ(now->level, DiagnosticStatus::WARN);
+  EXPECT_EQ(
+    test_->state().get_group_keys("diagnostics"),
+    std::vector<std::string>{"diagnostics.collision"});
 }
 
 TEST_F(CollisionSafetyReflexTest, ItWarnsOfACollisionOnceASecondNotInEveryCycle)
@@ -937,7 +987,7 @@ TEST_F(CollisionSafetyReflexTest, ItSaysNothingWhileItDoesNotBrake)
   obstacle_at(1.5, 0.0);
   EXPECT_FALSE(brakes());
   command(0.0, 0.0, 1.0);
-  test_->perceptions.clear();
+  test_->clear_points();
   EXPECT_FALSE(brakes());
   EXPECT_EQ(log.count({"CollisionSafetyReflex"}, ""), 0u);
 }
@@ -950,7 +1000,7 @@ TEST_F(CollisionSafetyReflexTest, EachReflexWarnsOnItsOwn)
   command(0.5);
   easynav::testing::LogCapture log;
   EXPECT_TRUE(brakes());
-  EXPECT_TRUE(other.internal_check_and_mitigate(test_->situation));
+  EXPECT_TRUE(cycle(other));
   EXPECT_EQ(log.count({"CollisionSafetyReflex [collision]:"}), 1u);
   EXPECT_EQ(log.count({"CollisionSafetyReflex [rear]:"}), 1u);
 }
@@ -1106,7 +1156,7 @@ TEST_F(CollisionSafetyReflexTest, ItShowsNoMarkersWhenThereIsNothingToCheck)
   auto in = viewer();
   obstacle_at(0.5, 0.0);
   EXPECT_FALSE(brakes()) << "no command";
-  test_->perceptions.clear();
+  test_->clear_points();
   command(0.5);
   EXPECT_TRUE(brakes()) << "no perception";
   EXPECT_FALSE(last(in));

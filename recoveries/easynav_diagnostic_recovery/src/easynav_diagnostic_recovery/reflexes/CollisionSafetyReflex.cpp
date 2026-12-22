@@ -67,16 +67,16 @@ CollisionSafetyReflex::on_initialize()
 }
 
 bool
-CollisionSafetyReflex::check(easynav_diagnostic_recovery::Situation & situation)
+CollisionSafetyReflex::check(NavState & nav_state)
 {
   bool imminent = false;
 
   // The command about to be sent this cycle (a recovery mitigation's or the controller's).
-  const auto commanded = commanded_velocity(situation);
+  const auto commanded = commanded_velocity(nav_state);
   if (!commanded) {return false;}
 
   const auto & twist = *commanded;
-  const auto & perceptions = *situation.perceptions;
+  const auto & perceptions = point_perceptions(nav_state);
   const bool has_data = std::any_of(
     perceptions.begin(), perceptions.end(), [](const auto & p) {return p && p->valid;});
   no_perception_ = !has_data;
@@ -101,14 +101,18 @@ CollisionSafetyReflex::check(easynav_diagnostic_recovery::Situation & situation)
   const double stop_distance = v_norm * v_norm / (2.0 * a_brake);
   const double ext_x = v_norm > 1e-6 ? stop_distance * vx / v_norm : 0.0;
   const double ext_y = v_norm > 1e-6 ? stop_distance * vy / v_norm : 0.0;
-  std::vector<double> min({-reach + std::min(0.0, ext_x), -reach + std::min(0.0, ext_y),
-      z_min_filter_});
-  std::vector<double> max({reach + std::max(0.0, ext_x), reach + std::max(0.0, ext_y),
-      robot_height_});
+  std::vector<double> & min = box_min_;
+  std::vector<double> & max = box_max_;
+  min[0] = -reach + std::min(0.0, ext_x);
+  min[1] = -reach + std::min(0.0, ext_y);
+  min[2] = z_min_filter_;
+  max[0] = reach + std::max(0.0, ext_x);
+  max[1] = reach + std::max(0.0, ext_y);
+  max[2] = robot_height_;
 
   auto view = PointPerceptionsOpsView(perceptions);
   view.downsample(downsample_leaf_size_)
-  .fuse(*situation.tf, robot_frame)
+  .fuse(tf(), robot_frame)
   .filter(min, max);
 
   collision_stamp_ = view.get_latest_stamp();
@@ -152,7 +156,7 @@ CollisionSafetyReflex::check(easynav_diagnostic_recovery::Situation & situation)
 }
 
 void
-CollisionSafetyReflex::mitigate(easynav_diagnostic_recovery::Situation & situation)
+CollisionSafetyReflex::mitigate(NavState & nav_state)
 {
   if (stopping_log_()) {
     get_component().warn(
@@ -160,7 +164,7 @@ CollisionSafetyReflex::mitigate(easynav_diagnostic_recovery::Situation & situati
       no_perception_ ? "no valid point perception to check against" : "imminent collision");
   }
 
-  stop_robot(situation);
+  stop_robot(nav_state);
 }
 
 void
