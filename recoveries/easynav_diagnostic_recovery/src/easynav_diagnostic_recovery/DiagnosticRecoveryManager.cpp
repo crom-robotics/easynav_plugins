@@ -161,6 +161,12 @@ DiagnosticRecoveryManager::on_initialize()
   crom::Options kept;
   kept.history = 32;  // Whoever reads gets the last ones, not only the latest.
   mitigation_out_.emplace(component.connect_out<Log>(kMitigationTopic, kept));
+  report_receiver_.reset();
+  report_sender_.reset();
+  // Room for a burst: a start, its first cycle and a stop are three.
+  reports_.emplace(get_plugin_name() + ".reports", 32);
+  report_sender_ = std::make_shared<crom::MailboxSender<Log>>(reports_->sender());
+  report_receiver_.emplace(reports_->receiver());
   active_ = ActiveMitigation{};
   active_.instance = instance_id_;
 
@@ -218,6 +224,7 @@ DiagnosticRecoveryManager::load_mitigations()
   std::stable_sort(
     loaded.begin(), loaded.end(), [](const auto & a, const auto & b) {return a.first < b.first;});
   for (auto & [priority, mitigation] : loaded) {
+    mitigation->set_reports(report_sender_);
     mitigations_.push_back(mitigation);
   }
 }
@@ -276,10 +283,6 @@ DiagnosticRecoveryManager::reset_shared_state_on_first_cycle(easynav::NavState &
     status.values.clear();
     nav_state.set(key, status);
   }
-  // What a mitigation of the manager before told was already told.
-  if (nav_state.has(keys::kPendingReport)) {
-    last_published_report_seq_ = nav_state.get<MitigationReport>(keys::kPendingReport).seq;
-  }
 }
 
 void
@@ -308,7 +311,7 @@ DiagnosticRecoveryManager::end_active_mitigation(bool failed, easynav::NavState 
   // One that commands the robot was stopped where it ran: in the real-time loop.
   if (!active_mitigation_->requires_control()) {
     active_mitigation_->internal_stop(nav_state);
-    publish_mitigation_log(nav_state);
+    publish_mitigation_log();
   }
   active_mitigation_.reset();
   active_diagnostic_key_.clear();
@@ -358,7 +361,7 @@ DiagnosticRecoveryManager::try_select_mitigation(easynav::NavState & nav_state)
         nav_state.set(keys::kControlOwner, kRecoveryOwner + active_.mitigation);
       } else {
         mitigation->internal_start(nav_state);
-        publish_mitigation_log(nav_state);
+        publish_mitigation_log();
       }
       nav_state.set(keys::kActiveMitigation, active_);
       return;
@@ -423,18 +426,10 @@ DiagnosticRecoveryManager::publish_diagnostics(easynav::NavState & nav_state)
 }
 
 void
-DiagnosticRecoveryManager::publish_mitigation_log(easynav::NavState & nav_state)
+DiagnosticRecoveryManager::publish_mitigation_log()
 {
-  if (!nav_state.has(keys::kPendingReport)) {
-    return;
-  }
-  // One slot, not a queue: its number tells a new report from the one already published.
-  const auto & report = nav_state.get<MitigationReport>(keys::kPendingReport);
-  if (report.seq == last_published_report_seq_) {
-    return;
-  }
-  last_published_report_seq_ = report.seq;
-  mitigation_out_->set(report.log);
+  // Every report, in the order they were made, whichever loop made them.
+  report_receiver_->drain([this](const Log & report) {mitigation_out_->set(report);});
 }
 
 void
@@ -465,7 +460,7 @@ DiagnosticRecoveryManager::update(easynav::NavState & nav_state)
     // One that commands the robot is run by the real-time loop, which tells how it ended.
     if (!active_mitigation_->requires_control()) {
       const RecoveryStatus result = active_mitigation_->internal_cycle(nav_state);
-      publish_mitigation_log(nav_state);
+      publish_mitigation_log();
       if (result != RecoveryStatus::RUNNING) {
         end_active_mitigation(result == RecoveryStatus::FAILED, nav_state);
       }
@@ -479,7 +474,7 @@ DiagnosticRecoveryManager::update(easynav::NavState & nav_state)
   handle_system_requests(nav_state);
   update_mission_hold(nav_state);
   publish_diagnostics(nav_state);
-  publish_mitigation_log(nav_state);
+  publish_mitigation_log();
 }
 
 // ---------------------------------------------------------------------------------------

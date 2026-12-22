@@ -20,8 +20,10 @@
 #define EASYNAV_DIAGNOSTIC_RECOVERY__RECOVERYMITIGATIONBASE_HPP_
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "crom/crom.hpp"
 #include "crom/geometry_msgs/msg/twist_stamped.hpp"
@@ -60,6 +62,13 @@ public:
   RecoveryMitigationBase() = default;
   virtual ~RecoveryMitigationBase() = default;
 
+  /// @brief Where its reports go besides the navigation state: the mailbox of the manager
+  /// that loaded it, so that none is lost between two looks of the loop that tells them.
+  void set_reports(std::shared_ptr<crom::MailboxSender<crom::rcl_interfaces::msg::Log>> reports)
+  {
+    reports_ = std::move(reports);
+  }
+
   /// @brief Whether this mitigation handles a diagnostic (by its hardware_id and level).
   [[nodiscard]] virtual bool can_handle(const DiagnosticStatus & status) const = 0;
 
@@ -94,10 +103,11 @@ protected:
   /// @brief Commands the robot to stop in this cycle. Only with requires_control().
   void stop_robot(easynav::NavState & nav_state);
 
-  /// @brief Tells people what it does: in the log at `level` (rcl_interfaces/msg/Log) and,
-  /// through "mitigation.pending_report", on "mitigation", where the TUI shows it. Only the
-  /// latest report between two cycles of the manager reaches "mitigation": one that would
-  /// report in every cycle must not.
+  /// @brief Tells people what it does: in the log at `level` (rcl_interfaces/msg/Log), in
+  /// "mitigation.pending_report" (the last one, for whoever looks at the navigation state)
+  /// and on "mitigation", where the TUI shows it: every report reaches it, in order (a
+  /// mailbox of CROM takes them to the manager). One that would report in every cycle must
+  /// not: the mailbox has room for a burst, not for a stream.
   void report(easynav::NavState & nav_state, std::uint8_t level, const std::string & msg);
 
   /// @brief Asks for the mission to be aborted ("mission_cancel_requested"): the manager
@@ -111,6 +121,8 @@ protected:
   [[nodiscard]] bool runs_in_real_time() const final {return requires_control();}
 
 private:
+  // What it tells people, in order, for the manager to publish: sending never waits.
+  std::shared_ptr<crom::MailboxSender<crom::rcl_interfaces::msg::Log>> reports_;
   // "<plugin>.start", ".cycle" and ".stop" in `crom trace`.
   std::optional<crom::SpanName> start_span_;
   std::optional<crom::SpanName> cycle_span_;

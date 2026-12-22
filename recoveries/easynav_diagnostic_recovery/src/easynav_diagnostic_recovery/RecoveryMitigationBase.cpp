@@ -116,6 +116,14 @@ RecoveryMitigationBase::report(
   entry.log.name = get_plugin_name();
   entry.log.msg = msg;
   nav_state.set(keys::kPendingReport, entry);
+  // The key holds the last one, for people; every one goes to the manager, in order.
+  if (reports_ && !reports_->send(entry.log)) {
+    static crom::Throttle rarely(std::chrono::seconds(5));
+    if (rarely()) {
+      component.warn(
+        "[%s] its reports are not being told: too many at once", get_plugin_name().c_str());
+    }
+  }
 }
 
 void

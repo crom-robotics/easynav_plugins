@@ -162,7 +162,7 @@ private:
   void handle_system_requests(easynav::NavState & nav_state);
   void update_mission_hold(easynav::NavState & nav_state);
   void publish_diagnostics(easynav::NavState & nav_state);
-  void publish_mitigation_log(easynav::NavState & nav_state);
+  void publish_mitigation_log();
   void publish_mitigation_resolved(const std::string & name);
 
   std::unique_ptr<pluginlib::ClassLoader<SafetyReflexBase>> safety_reflex_loader_;
@@ -185,7 +185,11 @@ private:
   std::vector<std::string> own_diagnostics_;
   std::optional<easynav::Diagnostics> said_;
   std::optional<crom::Out<Log>> mitigation_out_;
-  std::uint64_t last_published_report_seq_ {0};
+  // What the mitigations tell, from either loop, to the loop that publishes it: a mailbox,
+  // so that a start and the first cycle after it are both told.
+  std::optional<crom::Mailbox<Log>> reports_;
+  std::shared_ptr<crom::MailboxSender<Log>> report_sender_;
+  std::optional<crom::MailboxReceiver<Log>> report_receiver_;
   ActiveMitigation active_;
   std::shared_ptr<RecoveryMitigationBase> active_mitigation_;
   // The key of the diagnostic the active mitigation was selected for.

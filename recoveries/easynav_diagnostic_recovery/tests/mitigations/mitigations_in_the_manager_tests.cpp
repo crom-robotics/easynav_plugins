@@ -94,12 +94,15 @@ TEST_F(MitigationsInTheManagerTest, SafeRetreatIsSelectedForAnObstacleTooCloseAn
   EXPECT_EQ(world_.control_owner(), "controller") << "given back where it ended";
   decide();
   EXPECT_EQ(active().mitigation, "");
-  // It started and ended in one real-time cycle: "mitigation" has its last report, the log
-  // has both.
+  // It started and ended in one real-time cycle: "mitigation" has both reports, in order,
+  // and so has the log.
   const auto texts = report_texts();
-  ASSERT_EQ(texts.size(), 1u);
+  ASSERT_EQ(texts.size(), 2u);
   EXPECT_EQ(
-    texts[0], "SafeRetreatRecovery [recovery_manager.retreat]: no perception, cannot retreat "
+    texts[0], "SafeRetreatRecovery [recovery_manager.retreat]: retreating from a too-close "
+    "obstacle");
+  EXPECT_EQ(
+    texts[1], "SafeRetreatRecovery [recovery_manager.retreat]: no perception, cannot retreat "
     "safely");
   EXPECT_EQ(
     log.count(
@@ -240,12 +243,13 @@ TEST_F(MitigationsInTheManagerTest, HumanAssistanceHoldsTheRobotUntilTheErrorIsG
     decide();
     EXPECT_EQ(active().mitigation, "recovery_manager.human");
   }
-  // It asks and says it waits in its first real-time cycle: "mitigation" has the last of
-  // the two, the log has both.
+  // It asks and says it waits in its first real-time cycle: "mitigation" has both, in
+  // order, and so has the log.
   const auto texts = report_texts();
-  ASSERT_EQ(texts.size(), 1u);
+  ASSERT_EQ(texts.size(), 2u);
+  EXPECT_NE(texts[0].find("requesting human assistance for"), std::string::npos) << texts[0];
   EXPECT_EQ(
-    texts[0], "HumanAssistanceRecovery [recovery_manager.human]: still waiting for human "
+    texts[1], "HumanAssistanceRecovery [recovery_manager.human]: still waiting for human "
     "assistance");
   EXPECT_EQ(
     log.count(
