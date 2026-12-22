@@ -29,9 +29,11 @@
 
 #include "crom/crom.hpp"
 
+#include "easynav_common/Cycles.hpp"
 #include "easynav_common/RobotGeometry.hpp"
 #include "easynav_common/testing/Domain.hpp"
 #include "easynav_common/testing/LogCapture.hpp"
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_maps_manager/filters/InflationFilter.hpp"
@@ -183,9 +185,11 @@ struct InflationBench
   {
     easynav::testing::in_cycles(
       node, [&](crom::Cycle & cycle) {
-        easynav::CostmapLayers layers{base, map};
+        const easynav::CycleInProgress in_progress(cycle);
+        nav_state.begin_cycle();
+        easynav::CostmapLayers layers{base, map, crom::Time(), std::nullopt};
         layers.obstacle_bounds = bounds;
-        filter.update(cycle, tf, layers);
+        filter.internal_update(nav_state, tf, layers);
       });
   }
 
@@ -200,6 +204,8 @@ struct InflationBench
   easynav::Costmap2D base;
   easynav::Costmap2D map;
   std::optional<easynav::ObstacleBounds> bounds;  // Unknown: the whole map.
+  easynav::NavState state;
+  easynav::NavState nav_state {state.view("maps_manager_node")};
 };
 
 }  // namespace

@@ -22,10 +22,9 @@
 #include <string>
 
 #include "crom/crom.hpp"
-#include "crom/nav_msgs/msg/odometry.hpp"
 
-#include "easynav_sensors/PointPerceptionsReader.hpp"
-
+#include "easynav_common/types/NavState.hpp"
+#include "easynav_sensors/types/PointPerception.hpp"
 
 #include "easynav_costmap_maps_manager/filters/CostmapFilter.hpp"
 
@@ -40,11 +39,12 @@ public:
 
   /// @throws std::runtime_error if a parameter is not a number.
   void on_initialize() override;
-  void update(
-    crom::Cycle & cycle, crom::Tf & tf,
-    CostmapLayers & layers) override;
 
 protected:
+  /// Marks in the map of `layers` the points of the perceptions of the navigation state
+  /// (sensors in no group), around "robot_pose" if there is one.
+  void update(NavState & nav_state, CostmapLayers & layers) override;
+
   /// Points below this height (m, map frame) are ignored: floor hits ("<plugin>.min_height")
   double min_height_ {0.1};
 
@@ -54,8 +54,8 @@ protected:
 
   /// One warning per second of each thing that may be missing in every cycle.
   crom::Throttle no_perceptions_ {std::chrono::seconds(1)};
-  std::optional<crom::In<crom::nav_msgs::msg::Odometry>> robot_pose_;  ///< "odometry/filtered".
-  std::optional<PointPerceptionsReader> perceptions_;  ///< "perceptions/points".
+  PointPerceptionsReader perceptions_;  ///< The point perceptions of the sensors in no group.
+  bool initialized_ {false};
 };
 
 }  // namespace easynav

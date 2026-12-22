@@ -24,6 +24,8 @@
 
 #include "crom/crom.hpp"
 
+#include "easynav_common/Cycles.hpp"
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 
 namespace easynav
@@ -45,9 +47,11 @@ struct ObstacleBounds
 };
 
 /// What the filters of a maps manager work on, one after another, in each of its updates.
+/// It is the manager's own: the navigation state gets the finished map, and nothing in the
+/// navigation state is ever changed.
 struct CostmapLayers
 {
-  const Costmap2D & base;  ///< The static map (the one on "map").
+  const Costmap2D & base;  ///< The static map ("map.base" in the navigation state).
   Costmap2D & map;  ///< The map in the making: the base, and then what each filter adds.
   crom::Time stamp {};  ///< The instant of what it shows; zero until a filter says.
   /// Where this update's obstacles are: unknown (none said), none, or a box.
@@ -61,7 +65,8 @@ struct CostmapLayers
  *
  * A filter works with the component of the maps manager that makes it: there it declares its
  * parameters ("<maps manager>.<filter>.<name>") and says things for people. Its update is
- * given the cycle it runs in and the transforms as that cycle sees them.
+ * given the navigation state of the cycle, to read (perceptions, "robot_pose"), and the
+ * layers, to work on; the cycle it runs in is cycle(), and its transforms get_tf().
  */
 class CostmapFilter
 {
@@ -81,19 +86,33 @@ public:
   virtual void on_initialize() = 0;
 
   /**
-   * @brief The work of the filter.
-   * @param cycle The cycle it runs in: its time is the time of the whole update.
+   * @brief Runs update() with the transforms of the cycle in progress: called by the maps
+   * manager, inside its own update.
+   * @param nav_state The navigation state as the maps manager sees it in this cycle.
    * @param tf The transforms as that cycle sees them.
    * @param layers The maps of this update.
    */
-  virtual void update(
-    crom::Cycle & cycle, crom::Tf & tf, CostmapLayers & layers) = 0;
+  void internal_update(NavState & nav_state, crom::Tf & tf, CostmapLayers & layers);
 
   const std::string & get_plugin_name() const;
 
 protected:
+  /**
+   * @brief The work of the filter.
+   * @param nav_state The navigation state: what the filter reads. The maps are not there
+   * to be changed: they are in `layers`.
+   * @param layers The maps of this update.
+   */
+  virtual void update(NavState & nav_state, CostmapLayers & layers) = 0;
+
   /// @brief The component of the maps manager that made this filter.
   crom::Component & get_component() const;
+
+  /// @brief The cycle the update in progress runs in: `cycle().now()` is its time.
+  [[nodiscard]] static crom::Cycle & cycle() {return current_cycle();}
+
+  /// @brief The transforms as the update in progress sees them. Only inside update().
+  [[nodiscard]] crom::Tf & get_tf() const;
 
   /// @brief The value of a parameter of this filter: "<plugin_name>.<name>".
   template<typename T>
@@ -116,6 +135,7 @@ protected:
 
 private:
   crom::Component * component_ {nullptr};
+  crom::Tf * tf_ {nullptr};  // Of the update in progress.
 };
 }  // namespace easynav
 

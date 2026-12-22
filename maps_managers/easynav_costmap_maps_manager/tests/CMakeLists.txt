@@ -14,3 +14,6 @@ target_link_libraries(costmap_obstacle_filter_tests ${PROJECT_NAME})
 
 ament_add_gtest(costmap_map_io_tests costmap_map_io_tests.cpp)
 target_link_libraries(costmap_map_io_tests ${PROJECT_NAME})
+
+ament_add_gtest(costmap_mapsmanager_allocation_tests costmap_mapsmanager_allocation_tests.cpp)
+target_link_libraries(costmap_mapsmanager_allocation_tests ${PROJECT_NAME})

@@ -18,15 +18,16 @@
 /// called twice on the same node (as happens across a cleanup/reconfigure
 /// cycle) without throwing.
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "gtest/gtest.h"
 
-#include "crom/easynav_interfaces/msg/costmap.hpp"
-
 #include "easynav_common/testing/Domain.hpp"
+#include "easynav_common/types/NavState.hpp"
+#include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_maps_manager/CostmapMapsManager.hpp"
 
 using easynav::testing::Parameters;
@@ -63,18 +64,27 @@ TEST_F(CostmapMapsManagerReconfigureTest, InitializeTwiceOnSameNodeDoesNotThrow)
 TEST_F(CostmapMapsManagerReconfigureTest, InitializeAgainAfterTheFirstOneIsGone)
 {
   crom::Component node("costmap_maps_manager_reconfigure_test", "/", with_filters().arguments());
-  crom::Component planner("planner_node", "/", Parameters().arguments());
-  auto costmap =
-    planner.connect_in<crom::easynav_interfaces::msg::Costmap>("/global_costmap/costmap_raw");
-  for (int round = 0; round < 3; ++round) {
+  // The navigation state outlives each plugin, as in its node.
+  easynav::NavState state;
+  easynav::NavState mine = state.view("maps_manager_node");
+  easynav::NavState planner = state.view("planner_node");
+  for (std::uint64_t round = 0; round < 3; ++round) {
     auto plugin = std::make_shared<easynav::CostmapMapsManager>();
     ASSERT_NO_THROW(plugin->initialize(node, "test_maps_manager")) << "round " << round;
 
-    // And it works: its topics and its service are its own again.
+    // And it works: its topics and its service are its own again, and it writes the maps.
     easynav::testing::in_cycles(
-      node, [&](crom::Cycle & cycle) {plugin->internal_update(cycle);});
-    EXPECT_TRUE(costmap.updated()) << "round " << round;
-    (void)costmap.get();
+      node, [&](crom::Cycle & cycle) {
+        mine.begin_cycle();
+        plugin->internal_update(cycle, mine);
+      });
+    EXPECT_EQ(state.changes("map"), round + 1) << "round " << round;
+    EXPECT_EQ(state.changes("map_time"), round + 1) << "round " << round;
+    // No map of its own in any round: the base map of the first one is still the one.
+    EXPECT_EQ(state.changes("map.base"), 1u) << "round " << round;
+    planner.begin_cycle();
+    ASSERT_TRUE(planner.has("map"));
+    EXPECT_EQ(planner.get<easynav::Costmap2D>("map").getSizeInCellsX(), 0u);
   }
 }
 

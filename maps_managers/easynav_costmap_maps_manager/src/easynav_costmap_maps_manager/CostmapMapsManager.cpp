@@ -39,6 +39,14 @@ namespace easynav
 {
 CostmapMapsManager::CostmapMapsManager()
 {
+  NavState::register_printer<Costmap2D>(
+    [](const Costmap2D & map) {
+      std::ostringstream oss;
+      oss << "Costmap2D of (" << map.getSizeInCellsX() << " x " << map.getSizeInCellsY()
+          << ") with resolution " << map.getResolution();
+      return oss.str();
+    });
+
   costmap_filters_loader_ = std::make_unique<pluginlib::ClassLoader<CostmapFilter>>(
     "easynav_costmap_maps_manager", "easynav::CostmapFilter");
 }
@@ -137,21 +145,21 @@ CostmapMapsManager::on_initialize()
   crom::Options base_options = crom::Options::with_capacity(map_capacity_).as_fixed();
   base_options.depth = 1;
   base_options.transient_local = true;
-  base_occ_pub_.emplace(component.connect_out<crom::nav_msgs::msg::OccupancyGrid>("map",
-      base_options));
+  base_occ_pub_.emplace(
+    component.connect_out<crom::nav_msgs::msg::OccupancyGrid>(topic("map"), base_options));
 
   dynamic_occ_pub_.emplace(
     component.connect_out<crom::nav_msgs::msg::OccupancyGrid>(
-      "global_costmap/costmap", crom::Options::with_capacity(map_capacity_).as_fixed()));
-  costmap_pub_.emplace(
-    component.connect_out<crom::easynav_interfaces::msg::Costmap>(
-      "global_costmap/costmap_raw", crom::Options::with_capacity(map_capacity_).as_fixed()));
+      topic("dynamic_map"), crom::Options::with_capacity(map_capacity_).as_fixed()));
 
   const auto tf_info = get_tf_info();
 
   map_base_ = Costmap2D();
   dynamic_map_ = Costmap2D();
   base_grid_msg_ = crom::nav_msgs::msg::OccupancyGrid();
+  // What the navigation state has of a configuration before this one is not this one's.
+  base_changed_ = false;
+  base_sets_.reset();
 
   map_path_ = "/tmp/default.map.yaml";
   if (!package_name.empty() && !map_path_file.empty()) {
@@ -181,6 +189,7 @@ CostmapMapsManager::on_initialize()
     base_grid_msg_.info.map_load_time = base_grid_msg_.header.stamp;
 
     map_base_ = Costmap2D(base_grid_msg_);
+    base_changed_ = true;
     publish_base_map();
   }
 
@@ -226,31 +235,6 @@ CostmapMapsManager::publish_dynamic_map()
 }
 
 void
-CostmapMapsManager::publish_costmap(crom::Time stamp)
-{
-  if (!costmap_pub_) {return;}
-  dynamic_map_.toCostmapMsg(costmap_msg_);
-  costmap_msg_.header.frame_id = get_tf_info().map_frame;
-  costmap_msg_.header.stamp = to_stamp(stamp);
-  try {
-    costmap_pub_->set(costmap_msg_);
-  } catch (const crom::Error & e) {
-    // The planner must not plan on an old map as if it were this one: no map instead.
-    if (costmap_not_published_()) {
-      get_component().error(
-        "[%s] costmap of %u x %u cells not published (map_capacity is %zu bytes): %s. An empty "
-        "one instead: nothing is planned", get_plugin_name().c_str(), costmap_msg_.width,
-        costmap_msg_.height, map_capacity_, e.what());
-    }
-    crom::easynav_interfaces::msg::Costmap empty;
-    empty.header = costmap_msg_.header;
-    empty.resolution = costmap_msg_.resolution;
-    empty.origin = costmap_msg_.origin;
-    costmap_pub_->set(empty);
-  }
-}
-
-void
 CostmapMapsManager::take_incoming_map(crom::Time now)
 {
   if (!incoming_map_sub_) {return;}
@@ -267,6 +251,7 @@ CostmapMapsManager::take_incoming_map(crom::Time now)
       base_grid_msg_.header.stamp = to_stamp(now);
 
       map_base_ = Costmap2D(base_grid_msg_);
+      base_changed_ = true;
       publish_base_map();
       return;
     }
@@ -338,6 +323,7 @@ void
 CostmapMapsManager::set_base_map(const Costmap2D & new_map)
 {
   map_base_ = new_map;
+  base_changed_ = true;
 
   map_base_.toOccupancyGridMsg(base_grid_msg_);
   base_grid_msg_.header.frame_id = get_tf_info().map_frame;
@@ -346,22 +332,69 @@ CostmapMapsManager::set_base_map(const Costmap2D & new_map)
 
 
 void
-CostmapMapsManager::update(crom::Cycle & cycle)
+CostmapMapsManager::sync_base_map(NavState & nav_state)
 {
+  static const std::string kBaseMapKey {"map.base"};
+
+  const std::uint64_t sets = nav_state.changes(kBaseMapKey);
+  // What is there is this manager's last one: only its own changes count.
+  const bool mine = base_sets_ && *base_sets_ == sets;
+  bool publish = base_changed_;
+
+  if (sets > 0 && !mine) {
+    // Of a manager before this one, or of another writer the system opened the key to:
+    // the newest stamp wins, as always.
+    const Costmap2D & external_base = nav_state.get<Costmap2D>(kBaseMapKey);
+    const crom::Time internal_stamp = map_base_.getLastModifiedStamp();
+    const crom::Time external_stamp = external_base.getLastModifiedStamp();
+
+    if (external_stamp > internal_stamp ||
+      (external_stamp == internal_stamp && !base_changed_))
+    {
+      // Nothing newer of its own: the one there is the base map.
+      map_base_ = external_base;
+      map_base_.toOccupancyGridMsg(base_grid_msg_);
+      base_grid_msg_.header.frame_id = get_tf_info().map_frame;
+      if (map_base_.getSizeInCellsX() > 0 && map_base_.getSizeInCellsY() > 0) {
+        publish_base_map();
+      }
+      publish = false;
+    } else {
+      publish = true;
+    }
+    base_sets_ = sets;
+  }
+
+  if (publish || sets == 0) {
+    nav_state.set(kBaseMapKey, map_base_);
+    base_sets_ = nav_state.changes(kBaseMapKey);
+  }
+  base_changed_ = false;
+}
+
+void
+CostmapMapsManager::update(NavState & nav_state)
+{
+  // Keys made once: an update makes no texts.
+  static const std::string kMapKey {"map"};
+  static const std::string kMapTimeKey {"map_time"};
+
   // The same instant for everything this update does
-  const crom::Time now = cycle.now();
+  const crom::Time now = cycle().now();
 
   take_incoming_map(now);
   serve_savemap();
+  sync_base_map(nav_state);
 
-  // The costmap of this update: the base map, and what the filters add to it.
+  // The map of this update, on maps of its own: the base map, and what the filters add to
+  // it. Nothing in the navigation state is changed in place.
   dynamic_map_ = map_base_;
   CostmapLayers layers{map_base_, dynamic_map_, crom::Time(), std::nullopt};
 
   for (auto & [filter, failed, span] : costmap_filters_) {
     try {
-      auto traced = cycle.span(span);
-      filter->update(cycle, get_tf(), layers);
+      auto traced = cycle().span(span);
+      filter->internal_update(nav_state, get_tf(), layers);
     } catch (const std::exception & e) {
       // The filters that follow still run, and the map is still told
       if (failed()) {
@@ -374,7 +407,11 @@ CostmapMapsManager::update(crom::Cycle & cycle)
 
   // The instant of what it shows: the perceptions it was made with, or this update's.
   const crom::Time map_stamp = layers.stamp != crom::Time() ? layers.stamp : now;
-  publish_costmap(map_stamp);
+
+  // The finished map, by value: one copy into cells the navigation state reuses, and what
+  // its readers hold is never touched again.
+  nav_state.set(kMapKey, dynamic_map_);
+  nav_state.set(kMapTimeKey, map_stamp);
 
   // Converting the map is only worth it when somebody looks at it
   if (dynamic_occ_pub_ && dynamic_occ_pub_->readers() > 0) {

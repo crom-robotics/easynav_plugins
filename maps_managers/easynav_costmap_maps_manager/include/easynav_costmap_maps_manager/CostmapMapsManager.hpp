@@ -30,7 +30,6 @@
 
 #include "crom/crom.hpp"
 
-#include "crom/easynav_interfaces/msg/costmap.hpp"
 #include "crom/nav_msgs/msg/occupancy_grid.hpp"
 #include "crom/std_srvs/srv/trigger.hpp"
 #include "easynav_core/MapsManagerBase.hpp"
@@ -45,16 +44,21 @@ namespace easynav
  * @class CostmapMapsManager
  * @brief A plugin-based map manager using the Costmap2D data structure.
  *
- * It keeps a base map (from a file, or from "<node>/<plugin>/incoming_map"), published on
- * "map" (latched), and in every cycle makes the costmap from it with its filters: on
- * "global_costmap/costmap_raw" with its exact costs (what the planner reads), and on
- * "global_costmap/costmap" as an occupancy grid, only while somebody looks.
- * "<node>/<plugin>/savemap" saves the base map.
+ * It keeps a base map (from a file, or from "<node>/<plugin>/incoming_map") and in every
+ * update makes the dynamic map from it with its filters, on maps of its own. What it leaves
+ * in the navigation state, for the localizer, the planner and whoever needs a map:
+ *  - "map.base" (Costmap2D): the static map, set when it changes;
+ *  - "map" (Costmap2D): the finished dynamic map, set by value once in every update;
+ *  - "map_time" (crom::Time): the instant of what "map" shows.
+ * For people and tools: "<node>/<plugin>/map" (the base map, latched) and
+ * "<node>/<plugin>/dynamic_map" (only while somebody looks), both occupancy grids, and the
+ * service "<node>/<plugin>/savemap", which saves the base map.
  */
 class CostmapMapsManager : public easynav::MapsManagerBase
 {
 public:
-  /// Largest map that is published or received (bytes), by default: "<plugin>.map_capacity".
+  /// Largest map that is published on a topic or received (bytes), by default:
+  /// "<plugin>.map_capacity". The maps in the navigation state have no such limit.
   static constexpr std::int64_t kDefaultMapCapacity = 16 * 1024 * 1024;
   /// Limits of "<plugin>.map_capacity" (bytes).
   static constexpr std::int64_t kMinMapCapacity = 1024;
@@ -81,12 +85,12 @@ public:
   void on_initialize() override;
 
   /**
-   * @brief Updates the maps: takes the map and the requests that arrived, and makes the
-   * dynamic map.
+   * @brief Updates the maps: takes the map and the requests that arrived, makes the dynamic
+   * map and leaves the maps in the navigation state.
    *
-   * @param cycle The cycle it runs in: its time is the time of the whole update.
+   * @param nav_state The navigation state: its filters read it (perceptions, "robot_pose").
    */
-  void update(crom::Cycle & cycle) override;
+  void update(NavState & nav_state) override;
 
   /**
    * @brief Replaces the current static map.
@@ -129,8 +133,10 @@ private:
   /// @brief Publishes the dynamic map as an occupancy grid, if somebody reads it.
   void publish_dynamic_map();
 
-  /// @brief Publishes the costmap with its exact costs; one that cannot be goes out empty.
-  void publish_costmap(crom::Time stamp);
+  /// @brief Keeps the base map and "map.base" the same: a new one of this manager is left
+  /// there; one somebody else left there (a manager before this one, a writer the key was
+  /// opened to) is taken unless this manager has a newer one.
+  void sync_base_map(NavState & nav_state);
 
   /// @brief Makes the map that arrived on "incoming_map", if any, the base map.
   void take_incoming_map(crom::Time now);
@@ -151,17 +157,21 @@ private:
    */
   Costmap2D dynamic_map_;
 
-  /// Largest map that is published or received (bytes).
+  /// The base map is a new one of this manager, not yet left in the navigation state.
+  bool base_changed_ {false};
+
+  /// How many times "map.base" had been set when this manager last looked: more, and
+  /// somebody else set it. None until its first update.
+  std::optional<std::uint64_t> base_sets_;
+
+  /// Largest map that is published on a topic or received (bytes).
   std::size_t map_capacity_ {static_cast<std::size_t>(kDefaultMapCapacity)};
 
-  /// @brief The base map: "map", latched.
+  /// @brief The base map: "<node>/<plugin>/map", latched.
   std::optional<crom::Out<crom::nav_msgs::msg::OccupancyGrid>> base_occ_pub_;
 
-  /// @brief The costmap for people: "global_costmap/costmap".
+  /// @brief The dynamic map for people: "<node>/<plugin>/dynamic_map".
   std::optional<crom::Out<crom::nav_msgs::msg::OccupancyGrid>> dynamic_occ_pub_;
-
-  /// @brief The costmap with its exact costs: "global_costmap/costmap_raw".
-  std::optional<crom::Out<crom::easynav_interfaces::msg::Costmap>> costmap_pub_;
 
   /**
    * @brief Input of external static maps: read in update().
@@ -183,16 +193,12 @@ private:
    */
   crom::nav_msgs::msg::OccupancyGrid dynamic_grid_msg_;
 
-  /// @brief Reused message of the costmap with its exact costs.
-  crom::easynav_interfaces::msg::Costmap costmap_msg_;
-
   std::unique_ptr<pluginlib::ClassLoader<CostmapFilter>> costmap_filters_loader_;
 
 
   /// One warning per second of each thing that may fail in every cycle.
   crom::Throttle base_not_published_ {std::chrono::seconds(1)};
   crom::Throttle dynamic_not_published_ {std::chrono::seconds(1)};
-  crom::Throttle costmap_not_published_ {std::chrono::seconds(1)};
   crom::Throttle incoming_refused_ {std::chrono::seconds(1)};
 };
 

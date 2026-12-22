@@ -83,9 +83,6 @@ public:
 
   /// @throws std::runtime_error if a parameter is out of range.
   void on_initialize() override;
-  void update(
-    crom::Cycle & cycle, crom::Tf & tf,
-    CostmapLayers & layers) override;
 
   /// Largest inflation radius, in cells: what the caches of distances are sized for.
   static constexpr unsigned int kMaxCellInflationRadius = 1024;
@@ -152,6 +149,9 @@ public:
   }
 
 protected:
+  /// Inflates the map of `layers`: the navigation state is not read.
+  void update(NavState & nav_state, CostmapLayers & layers) override;
+
   /**
    * @brief  Lookup pre-computed distances
    * @param mx The x coordinate of the current cell

@@ -43,9 +43,6 @@ ObstacleFilter::on_initialize()
 {
   min_height_ = parameter("min_height", min_height_);
   update_distance_ = parameter("update_distance", update_distance_);
-  robot_pose_.emplace(get_component().connect_in<crom::nav_msgs::msg::Odometry>(
-      "odometry/filtered"));
-  perceptions_.emplace(get_component());
 
   for (const auto & [name, value] : {std::pair{"min_height", min_height_},
       {"update_distance", update_distance_}})
@@ -54,17 +51,19 @@ ObstacleFilter::on_initialize()
       throw std::runtime_error("[" + plugin_name_ + "] " + name + " is not a number");
     }
   }
+  initialized_ = true;
 }
 
 void
-ObstacleFilter::update(
-  crom::Cycle & cycle, crom::Tf & tf,
-  CostmapLayers & layers)
+ObstacleFilter::update(NavState & nav_state, CostmapLayers & layers)
 {
-  if (!perceptions_) {
+  static const std::string kRobotPose {"robot_pose"};
+
+  if (!initialized_) {
     throw std::runtime_error("the obstacle filter was not initialized");
   }
-  const auto & perceptions = perceptions_->read(cycle.now());
+  crom::Tf & tf = get_tf();
+  const auto & perceptions = perceptions_.read(nav_state);
   if (perceptions.empty()) {
     if (no_perceptions_()) {
       get_component().warn("[%s] There are no points perceptions", plugin_name_.c_str());
@@ -89,9 +88,9 @@ ObstacleFilter::update(
 
   auto view = PointPerceptionsOpsView(perceptions);
   bool cropped = false;
-  const crom::nav_msgs::msg::Odometry * robot_pose = robot_pose_->get();
-  if (update_distance_ > 0.0 && robot_pose != nullptr) {
-    const auto robot = robot_pose->pose.pose.position;
+  if (update_distance_ > 0.0 && nav_state.has(kRobotPose)) {
+    const auto & robot =
+      nav_state.get<crom::nav_msgs::msg::Odometry>(kRobotPose).pose.pose.position;
     // A robot that is nowhere has no square around it
     if (std::isfinite(robot.x) && std::isfinite(robot.y)) {
       // Only the square around the robot updates the map. Cropped first, eagerly in the map
@@ -113,7 +112,7 @@ ObstacleFilter::update(
   const auto & fused = view.as_points();
 
   // Points already in the map frame carry no transform: the map is of this cycle
-  layers.stamp = stamp != crom::Time() ? stamp : cycle.now();
+  layers.stamp = stamp != crom::Time() ? stamp : cycle().now();
 
   // Where the map is, to tell the points that fall in it
   const double map_min_x = dynamic_map.getOriginX();

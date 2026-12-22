@@ -108,8 +108,7 @@ InflationFilter::on_initialize()
 }
 
 void
-InflationFilter::update(
-  crom::Cycle & /*cycle*/, crom::Tf & /*tf*/, CostmapLayers & layers)
+InflationFilter::update(NavState & /*nav_state*/, CostmapLayers & layers)
 {
   Costmap2D & dynamic_map = layers.map;
 

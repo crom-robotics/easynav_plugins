@@ -32,9 +32,11 @@
 #include "crom/crom.hpp"
 
 #include "easynav_sensors/testing/Sensors.hpp"
+#include "easynav_common/Cycles.hpp"
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/testing/Domain.hpp"
 #include "easynav_common/testing/LogCapture.hpp"
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_common/cost_values.hpp"
 #include "easynav_costmap_maps_manager/filters/ObstacleFilter.hpp"
@@ -43,29 +45,29 @@
 
 using easynav::testing::Parameters;
 
-// The maps of one update, as the maps manager gives them to its filters, and what they say.
+// The maps of one update, as the maps manager gives them to its filters, and what they say;
+// and the navigation state of that update, as the maps manager node sees it.
 struct Maps
 {
   easynav::Costmap2D base;
   easynav::Costmap2D map;
   crom::Time stamp;
   std::optional<easynav::ObstacleBounds> bounds;
+  easynav::NavState state;
+  easynav::NavState mine {state.view("maps_manager_node")};
 };
 
-// What a localizer gives: the robot's pose on "/odometry/filtered".
+// What a localizer gives: the robot's pose, "robot_pose" in the navigation state.
 class Localizer
 {
 public:
-  Localizer()
-  : node_("localizer_node", "/", easynav::testing::Parameters().arguments()),
-    out_(node_.connect_out<crom::nav_msgs::msg::Odometry>("/odometry/filtered"))
-  {}
+  explicit Localizer(const easynav::NavState & state)
+  : nav_state_(state.view("localizer_node")) {}
 
-  void tell(const crom::nav_msgs::msg::Odometry & pose) {out_.set(pose);}
+  void tell(const crom::nav_msgs::msg::Odometry & pose) {nav_state_.set("robot_pose", pose);}
 
 private:
-  crom::Component node_;
-  crom::Out<crom::nav_msgs::msg::Odometry> out_;
+  easynav::NavState nav_state_;
 };
 
 class CostmapObstacleFilterTest : public ::testing::Test
@@ -84,8 +86,11 @@ protected:
     easynav::testing::in_cycles(
       node, [&](crom::Cycle & cycle) {
         now = cycle.now();
-        easynav::CostmapLayers layers{maps.base, maps.map};
-        filter.update(cycle, tf, layers);
+        // As its maps manager runs it: in the cycle, with a new cycle of its view.
+        const easynav::CycleInProgress in_progress(cycle);
+        maps.mine.begin_cycle();
+        easynav::CostmapLayers layers{maps.base, maps.map, crom::Time(), std::nullopt};
+        filter.internal_update(maps.mine, tf, layers);
         maps.stamp = layers.stamp;
         maps.bounds = layers.obstacle_bounds;
       });
@@ -139,7 +144,7 @@ protected:
     }
 
     Maps maps;
-    easynav::testing::Sensors sensors_;
+    easynav::testing::Sensors sensors_ {maps.state};
     maps.map = easynav::Costmap2D(20, 20, 0.1, 0.0, 0.0, easynav::FREE_SPACE);
 
     std::vector<pcl::PointXYZ> points;
@@ -177,11 +182,11 @@ protected:
     }
 
     Maps maps;
-    easynav::testing::Sensors sensors_;
+    easynav::testing::Sensors sensors_ {maps.state};
     maps.map = easynav::Costmap2D(400, 400, 0.1, -20.0, -20.0, easynav::FREE_SPACE);
     std::optional<Localizer> localizer;
     if (robot) {
-      localizer.emplace();
+      localizer.emplace(maps.state);
       crom::nav_msgs::msg::Odometry pose;
       pose.header.frame_id = "map";
       pose.pose.pose.position.x = robot->first;
@@ -342,8 +347,8 @@ struct FilterBench
   crom::Tf tf;
   easynav::ObstacleFilter filter;
   Maps maps;
-  Localizer localizer;
-  easynav::testing::Sensors sensors;
+  Localizer localizer {maps.state};
+  easynav::testing::Sensors sensors {maps.state};
 };
 
 }  // namespace
@@ -589,8 +594,60 @@ TEST_F(CostmapObstacleFilterTest, AFilterThatWasNotInitializedSaysSo)
   // Nothing to warn with: an exception its maps manager contains, not a crash.
   easynav::testing::in_cycles(
     node, [&](crom::Cycle & cycle) {
+      const easynav::CycleInProgress in_progress(cycle);
       Maps maps;
-      easynav::CostmapLayers layers{maps.base, maps.map};
-      EXPECT_THROW(filter.update(cycle, tf, layers), std::runtime_error);
+      easynav::CostmapLayers layers{maps.base, maps.map, crom::Time(), std::nullopt};
+      EXPECT_THROW(filter.internal_update(maps.mine, tf, layers), std::runtime_error);
     });
+}
+
+// ─── What it reads from the navigation state ────────────────────────────────────────────────
+
+TEST_F(CostmapObstacleFilterTest, OnlyTheSensorsInNoGroupUpdateTheMap)
+{
+  FilterBench bench;
+  bench.sensors.tell("scan",
+    perception_of({pcl::PointXYZ(0.52f, 0.52f, 0.3f)}, "map", bench.node.now()));
+  bench.sensors.tell("camera",
+    perception_of({pcl::PointXYZ(2.52f, 2.52f, 0.3f)}, "map", bench.node.now()));
+  bench.sensors.group("localization", {"camera"});
+
+  update(bench.node, bench.tf, bench.filter, bench.maps);
+  EXPECT_TRUE(is_marked(bench.map(), 0.52, 0.52));
+  EXPECT_FALSE(is_marked(bench.map(), 2.52, 2.52));
+  EXPECT_EQ(marked_cells(bench.map()), 1u);
+}
+
+TEST_F(CostmapObstacleFilterTest, TheRobotPoseAndThePerceptionsAreThoseOfEachUpdate)
+{
+  FilterBench bench(Parameters().set("costmap.obstacles.update_distance", 1.0));
+  const auto see = [&](float x, float y) {
+      bench.sensors.tell("scan", perception_of(
+          {pcl::PointXYZ(x, y, 0.3f), pcl::PointXYZ(3.52f, 3.52f, 0.3f)}, "map",
+          bench.node.now()));
+    };
+  crom::nav_msgs::msg::Odometry pose;
+  pose.pose.pose.orientation.w = 1.0;
+
+  // No pose yet: every point updates.
+  see(0.52f, 0.52f);
+  update(bench.node, bench.tf, bench.filter, bench.maps);
+  EXPECT_EQ(marked_cells(bench.map()), 2u);
+
+  // The localizer says where the robot is: only around it, from the next update on.
+  for (const double at : {0.5, 3.5, 0.5}) {
+    pose.pose.pose.position.x = at;
+    pose.pose.pose.position.y = at;
+    bench.localizer.tell(pose);
+    bench.reset_map();
+    update(bench.node, bench.tf, bench.filter, bench.maps);
+    EXPECT_EQ(marked_cells(bench.map()), 1u) << "robot at " << at;
+    EXPECT_EQ(is_marked(bench.map(), 0.52, 0.52), at < 1.0) << "robot at " << at;
+    EXPECT_EQ(is_marked(bench.map(), 3.52, 3.52), at > 1.0) << "robot at " << at;
+  }
+
+  // The filter leaves nothing in the navigation state.
+  EXPECT_FALSE(bench.maps.mine.has("map"));
+  EXPECT_FALSE(bench.maps.mine.has("map_time"));
+  EXPECT_FALSE(bench.maps.mine.has("map.obstacle_bounds"));
 }

@@ -47,7 +47,7 @@ At the core of this stack lies the Costmap2D data structure. `Costmap2D` extends
 | `<plugin>.map_path_file` | `string` | `""` | Relative path (inside the package) to a ROS 1–style YAML map (with `image`, `resolution`, `origin`, etc.). |
 | `<plugin>.filters` | `string[]` | `[]` | List of filter identifiers to be instantiated (see section below). |
 | `<plugin>.<filter>.plugin` | `string` | `""` | Type of filter plugin (e.g., `easynav_costmap_maps_manager/InflationFilter`). |
-| `<plugin>.map_capacity` | `int` | `16777216` | Largest map (bytes, one per cell plus the header) that is published or received: 1024 to 1 GiB. A larger map is still used, but not published (with a warning). |
+| `<plugin>.map_capacity` | `int` | `16777216` | Largest map (bytes, one per cell plus the header) that is published on a topic or received: 1024 to 1 GiB. A larger map is still used and left in `NavState`, but not published on its topics (with a warning). |
 
 ---
 
@@ -76,9 +76,10 @@ Downsampling resolution and frame fusion use the costmap's own resolution and `m
 
 | Key | Type | Access | Description |
 |---|---|---|---|
-| `points` | `crom::sensor_msgs::msg::PointCloud2` | **Read** | Input point clouds to detect obstacles. |
-| `map` | `Costmap2D` | **Write** | Marks cells as `LETHAL_OBSTACLE` (254). |
-| `map.obstacle_bounds` | `ObstacleBounds` | **Write** | Bounding box of updated obstacles for incremental inflation. |
+| `<sensor>` | `PointPerception` | **Read** | Point perceptions of the sensors in no group. |
+| `robot_pose` | `nav_msgs/msg/Odometry` | **Read** (optional) | Centre of the square that updates the map (`update_distance`). |
+
+The filter marks cells as `LETHAL_OBSTACLE` (254) in the map its maps manager is making (`CostmapLayers`), and leaves there the bounding box of the obstacles (`ObstacleBounds`) for the inflation. It writes nothing in `NavState`.
 
 #### **InflationFilter**
 
@@ -86,7 +87,7 @@ Downsampling resolution and frame fusion use the costmap's own resolution and `m
 - **Type:** `easynav::InflationFilter`
 - **Description:**  
   Expands obstacle information in the costmap by assigning graded costs around `LETHAL_OBSTACLE` cells based on distance. Uses a breadth-first wavefront propagation algorithm (distance bins) to efficiently inflate obstacles up to `inflation_radius`.  
-  The filter reads both the base map and the dynamic filtered map, applies inflation to each, and merges results. If `ObstacleBounds` is available in `NavState`, inflation is restricted to the updated region for performance.
+  The filter reads both the base map and the dynamic filtered map, applies inflation to each, and merges results. If the `ObstacleBounds` of the update are known, inflation is restricted to the updated region for performance.
 
 **Parameters:**
 
@@ -100,9 +101,7 @@ Downsampling resolution and frame fusion use the costmap's own resolution and `m
 
 | Key | Type | Access | Description |
 |---|---|---|---|
-| `map.base` | `Costmap2D` | **Read** | Base costmap to inflate. |
-| `map` | `Costmap2D` | **Read/Write** | Dynamic costmap input and output after inflation. |
-| `map.obstacle_bounds` | `ObstacleBounds` | **Read** (optional) | Restricts inflation to updated region for performance. |
+None: the filter works on the maps its maps manager gives it (`CostmapLayers`: the base map, the map in the making and the `ObstacleBounds` of the update).
 
 **Cost Model:**  
 Uses exponential decay: `cost = exp(-cost_scaling_factor * (distance - inscribed_radius)) * 253` for distances beyond inscribed radius.
@@ -152,10 +151,11 @@ The incoming map and the requests to save the map are attended in the update of 
 
 | Key | Type | Access | Notes |
 |---|---|---|---|
-| `map.base` | `Costmap2D` | **Write** | Base map loaded from YAML. |
-| `map` | `Costmap2D` | **Read/Write** | Dynamic map after applying filters; if an existing filtered `map` is available, the manager may use it as input. |
-| `map.obstacle_bounds` | `ObstacleBounds` | **Read** | Bounding box of updated obstacles (used to limit inflation region). |
-| `map_time` | `crom::Time` | **Read/Write** | Time of the dynamic map: that of the transforms the obstacles were fused with, or of the cycle. |
+| `map.base` | `Costmap2D` | **Write** | Base map (from YAML or `incoming_map`), set when it changes. A newer one somebody else left there is taken as the base map. |
+| `map` | `Costmap2D` | **Write** | Finished dynamic map (base map plus filters), set by value once in every update. Never changed in place: the filters work on maps of the manager. |
+| `map_time` | `crom::Time` | **Write** | Time of the dynamic map: that of the transforms the obstacles were fused with, or of the cycle. |
+
+Readers use `nav_state.get<Costmap2D>("map")`: a reference to the map, not a copy, that holds still for their whole cycle.
 
 ---
 

@@ -35,6 +35,29 @@ CostmapFilter::initialize(crom::Component & component, const std::string & plugi
   on_initialize();
 }
 
+void
+CostmapFilter::internal_update(NavState & nav_state, crom::Tf & tf, CostmapLayers & layers)
+{
+  // Only while the update lasts: the transforms are those of this cycle.
+  struct During
+  {
+    During(crom::Tf * & slot, crom::Tf & tf)
+    : slot(slot) {slot = &tf;}
+    ~During() {slot = nullptr;}
+    crom::Tf * & slot;
+  } during(tf_, tf);
+  update(nav_state, layers);
+}
+
+crom::Tf &
+CostmapFilter::get_tf() const
+{
+  if (tf_ == nullptr) {
+    throw std::logic_error("get_tf() is only for the update of a filter");
+  }
+  return *tf_;
+}
+
 crom::Component &
 CostmapFilter::get_component() const
 {
