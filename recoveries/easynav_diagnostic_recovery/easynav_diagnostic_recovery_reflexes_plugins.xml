@@ -1,0 +1,11 @@
+<class_libraries>
+  <library path="recovery_reflexes">
+    <class name="easynav_diagnostic_recovery/CollisionSafetyReflex" type="easynav::CollisionSafetyReflex" base_class_type="easynav_diagnostic_recovery::SafetyReflexBase">
+      <description>
+      Reference level-0 safety reflex. Stops the robot when the command about to go out
+      would make it hit a perceived point within its braking distance, or when it is told to
+      move with no valid point perception to check against.
+      </description>
+    </class>
+  </library>
+</class_libraries>
