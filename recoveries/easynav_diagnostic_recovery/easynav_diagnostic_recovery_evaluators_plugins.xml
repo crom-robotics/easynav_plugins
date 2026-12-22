@@ -1,0 +1,25 @@
+<class_libraries>
+  <library path="recovery_evaluators">
+    <class name="easynav_diagnostic_recovery/ControllerStuckEvaluator" type="easynav::ControllerStuckEvaluator" base_class_type="easynav_diagnostic_recovery::RecoveryEvaluatorBase">
+      <description>
+      Diagnoses a robot commanded to move (the command of the controller above threshold) that
+      is not making progress (the robot pose barely changing). Skips evaluation while the
+      navigation is paused, while a recovery mitigation commands the robot, while any safety
+      reflex is intervening, or without an active goal.
+      </description>
+    </class>
+    <class name="easynav_diagnostic_recovery/NoPathEvaluator" type="easynav::NoPathEvaluator" base_class_type="easynav_diagnostic_recovery::RecoveryEvaluatorBase">
+      <description>
+      Diagnoses a missing or empty planner path: WARN if the planner has not published one yet,
+      or while an empty one is being confirmed (debounce_duration), ERROR once it stays empty,
+      OK otherwise.
+      </description>
+    </class>
+    <class name="easynav_diagnostic_recovery/ObstacleTooCloseEvaluator" type="easynav::ObstacleTooCloseEvaluator" base_class_type="easynav_diagnostic_recovery::RecoveryEvaluatorBase">
+      <description>
+      Diagnoses the robot being stopped (near-zero measured velocity) too close to an
+      obstacle. Deliberately compound: it does not fire while the robot is still moving/braking.
+      </description>
+    </class>
+  </library>
+</class_libraries>
