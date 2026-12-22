@@ -40,7 +40,8 @@ namespace easynav_diagnostic_recovery
  *
  * Its diagnostic (hardware_id "safety_reflex", the name of the plugin) is said when its
  * level changes: OK "not triggered", WARN "triggered", ERROR if its code failed (the robot
- * is stopped then).
+ * is stopped then). Each cycle is traced: "<plugin>.reflex", and its check inside it,
+ * "<plugin>.check".
  */
 class SafetyReflexBase : public easynav::MethodBase
 {
@@ -73,9 +74,13 @@ protected:
   void stop_robot(Situation & situation);
 
 private:
+  bool check_and_mitigate(Situation & situation);
   void report_diagnostic(Situation & situation, std::uint8_t level, const std::string & message);
 
   std::optional<std::uint8_t> last_reported_level_;
+  // "<plugin>.reflex" (all of it) and "<plugin>.check" in `crom trace`.
+  std::optional<crom::SpanName> reflex_span_;
+  std::optional<crom::SpanName> check_span_;
   // Its own: what one plugin says does not silence another.
   crom::Throttle rarely_ {std::chrono::seconds(1)};
 };

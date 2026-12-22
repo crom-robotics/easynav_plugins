@@ -584,6 +584,7 @@ DiagnosticRecoveryManager::update(crom::Cycle & cycle)
 {
   Situation situation;
   situation.now = cycle.now();
+  situation.cycle = &cycle;
   situation.command_max_age = command_max_age_;
   situation.diagnostics = &table_;
   situation.tf = &get_tf();
@@ -671,6 +672,7 @@ DiagnosticRecoveryManager::update_rt(crom::Cycle & cycle)
 
   Situation situation;
   situation.now = cycle.now();
+  situation.cycle = &cycle;
   situation.command_max_age = command_max_age_;
   situation.tf = &get_rt_tf();
   situation.actions = real_time_.get();

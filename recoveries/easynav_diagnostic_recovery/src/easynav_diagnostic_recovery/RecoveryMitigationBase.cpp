@@ -23,11 +23,20 @@
 namespace easynav_diagnostic_recovery
 {
 
+const crom::SpanName &
+RecoveryMitigationBase::span_name(std::optional<crom::SpanName> & name, const char * what)
+{
+  if (!name) {
+    name.emplace(get_plugin_name() + "." + what);
+  }
+  return *name;
+}
+
 void
 RecoveryMitigationBase::internal_start(Situation & situation)
 {
   try {
-    on_start(situation);
+    traced(situation, span_name(start_span_, "start"), [&] {on_start(situation);});
   } catch (const std::exception & e) {
     get_component().error(
       "Exception in on_start() of mitigation [%s]: %s", get_plugin_name().c_str(), e.what());
@@ -38,7 +47,8 @@ RecoveryStatus
 RecoveryMitigationBase::internal_cycle(Situation & situation)
 {
   try {
-    return on_cycle(situation);
+    return traced(
+      situation, span_name(cycle_span_, "cycle"), [&] {return on_cycle(situation);});
   } catch (const std::exception & e) {
     get_component().error(
       "Exception in on_cycle() of mitigation [%s]: %s -- failing safe (stopping)",
@@ -55,7 +65,7 @@ void
 RecoveryMitigationBase::internal_stop(Situation & situation)
 {
   try {
-    on_stop(situation);
+    traced(situation, span_name(stop_span_, "stop"), [&] {on_stop(situation);});
   } catch (const std::exception & e) {
     get_component().error(
       "Exception in on_stop() of mitigation [%s]: %s", get_plugin_name().c_str(), e.what());

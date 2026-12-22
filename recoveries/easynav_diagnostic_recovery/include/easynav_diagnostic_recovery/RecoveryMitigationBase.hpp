@@ -20,6 +20,7 @@
 #define EASYNAV_DIAGNOSTIC_RECOVERY__RECOVERYMITIGATIONBASE_HPP_
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "crom/crom.hpp"
@@ -49,7 +50,8 @@ enum class RecoveryStatus
  * cycle (a command lasts one). One that does not runs in the loop that is not real-time and
  * never commands the robot. can_handle() and requires_control() are asked from the loop
  * that decides whichever the mitigation runs in: they must only read what on_initialize()
- * set.
+ * set. Its start, each of its cycles and its stop are traced ("<plugin>.start", ".cycle",
+ * ".stop").
  */
 class RecoveryMitigationBase : public easynav::MethodBase
 {
@@ -98,6 +100,13 @@ protected:
 
   /// @brief Asks for EasyNav to terminate, because of \p reason.
   void request_shutdown(Situation & situation, const std::string & reason);
+
+private:
+  // "<plugin>.start", ".cycle" and ".stop" in `crom trace`: made once, nothing copied later.
+  const crom::SpanName & span_name(std::optional<crom::SpanName> & name, const char * what);
+  std::optional<crom::SpanName> start_span_;
+  std::optional<crom::SpanName> cycle_span_;
+  std::optional<crom::SpanName> stop_span_;
 };
 
 }  // namespace easynav_diagnostic_recovery

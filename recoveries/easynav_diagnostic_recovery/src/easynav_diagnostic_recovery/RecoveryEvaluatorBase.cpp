@@ -51,7 +51,7 @@ RecoveryEvaluatorBase::internal_update(crom::Cycle & cycle, Situation & situatio
     return;
   }
   try {
-    auto traced = cycle.span(update_span());
+    auto span = cycle.span(update_span());
     update(situation);
   } catch (const std::exception & e) {
     if (rarely_()) {

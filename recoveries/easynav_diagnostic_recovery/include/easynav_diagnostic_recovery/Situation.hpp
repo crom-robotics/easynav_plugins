@@ -175,6 +175,9 @@ struct Situation
   /// The time of the cycle.
   crom::Time now;
 
+  /// The cycle itself, for what is traced in it (`crom trace`); nullptr outside one.
+  crom::Cycle * cycle {nullptr};
+
   /// The robot pose ("odometry/filtered"); nullptr before the first.
   const crom::nav_msgs::msg::Odometry * robot_pose {nullptr};
 
@@ -229,6 +232,19 @@ struct Situation
     return controller_command;
   }
 };
+
+/// @brief Runs `work` as a stretch of the cycle with a name of its own, which `crom trace`
+/// shows with how long it took (what a traced event of YAETS was). Without a cycle, it
+/// just runs.
+template<typename Work>
+auto traced(Situation & situation, const crom::SpanName & name, Work && work)
+{
+  if (situation.cycle == nullptr) {
+    return work();
+  }
+  auto span = situation.cycle->span(name);
+  return work();
+}
 
 }  // namespace easynav_diagnostic_recovery
 

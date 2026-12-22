@@ -26,9 +26,19 @@ namespace easynav_diagnostic_recovery
 bool
 SafetyReflexBase::internal_check_and_mitigate(Situation & situation)
 {
+  if (!reflex_span_) {
+    reflex_span_.emplace(get_plugin_name() + ".reflex");
+    check_span_.emplace(get_plugin_name() + ".check");
+  }
+  return traced(situation, *reflex_span_, [&] {return check_and_mitigate(situation);});
+}
+
+bool
+SafetyReflexBase::check_and_mitigate(Situation & situation)
+{
   bool triggered = false;
   try {
-    triggered = check(situation);
+    triggered = traced(situation, *check_span_, [&] {return check(situation);});
   } catch (const std::exception & e) {
     if (rarely_()) {
       get_component().error(
