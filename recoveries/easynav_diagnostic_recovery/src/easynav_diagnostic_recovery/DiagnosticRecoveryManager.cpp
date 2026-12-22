@@ -36,9 +36,6 @@ namespace
 {
 
 // Room for what crosses the loops: taken once, when the manager is made.
-constexpr std::size_t kTableRoom = 64 * 1024;
-constexpr std::size_t kStatusRoom = 4 * 1024;
-constexpr std::size_t kNoticeRoom = 2 * 1024;
 constexpr std::size_t kNotices = 16;
 constexpr std::size_t kSaid = 32;
 
@@ -298,11 +295,11 @@ DiagnosticRecoveryManager::on_initialize()
 
   // Between the loops.
   const auto & name = get_plugin_name();
-  order_.emplace(instance_name(name, "order"), Status{}, kStatusRoom);
-  table_for_rt_.emplace(instance_name(name, "diagnostics"), DiagnosticArray{}, kTableRoom);
-  notices_.emplace(instance_name(name, "notices"), kNotices, Notice{}, kNoticeRoom);
-  reports_.emplace(instance_name(name, "reports"), kSaid, Log{}, kNoticeRoom);
-  said_in_rt_.emplace(instance_name(name, "said"), kSaid, DiagnosticStatus{}, kNoticeRoom);
+  order_.emplace(instance_name(name, "order"));
+  table_for_rt_.emplace(instance_name(name, "diagnostics"));
+  notices_.emplace(instance_name(name, "notices"), kNotices);
+  reports_.emplace(instance_name(name, "reports"), kSaid);
+  said_in_rt_.emplace(instance_name(name, "said"), kSaid);
 
   // The loop that decides.
   deciding_ = std::make_unique<Deciding>(*this);
