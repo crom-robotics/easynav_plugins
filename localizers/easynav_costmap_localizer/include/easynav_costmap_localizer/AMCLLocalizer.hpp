@@ -35,12 +35,12 @@
 #include "crom/geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 #include "crom/geometry_msgs/msg/twist.hpp"
 #include "crom/diagnostic_msgs/msg/diagnostic_array.hpp"
-#include "crom/nav_msgs/msg/occupancy_grid.hpp"
 #include "crom/nav_msgs/msg/odometry.hpp"
 
 #include "easynav_common/Diagnostics.hpp"
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_core/LocalizerMethodBase.hpp"
-#include "easynav_sensors/PointPerceptionsReader.hpp"
+#include "easynav_sensors/types/PointPerception.hpp"
 #include "easynav_costmap_common/costmap_2d.hpp"
 #include "easynav_costmap_localizer/LocalizationQuality.hpp"
 
@@ -80,9 +80,13 @@ crom::geometry_msgs::msg::Twist twist_between(
 /**
  * The real-time update reads the odometry (topic "odom", or the transform odom -> robot
  * footprint), moves the particles and tells map -> odom. The other update attends the initial
- * poses (topic "initialpose"), weighs the particles against "map.base" with the point
- * perceptions, reseeds them and publishes them ("<node>/<plugin>/particles"). The estimate is
- * published on "<node>/<plugin>/pose", and given as the robot's (on "odometry/filtered").
+ * poses (topic "initialpose"), weighs the particles against the static map of the NavState
+ * ("map.base") with its point perceptions, reseeds them and publishes them
+ * ("<node>/<plugin>/particles"). The estimate is published on "<node>/<plugin>/pose".
+ *
+ * Both updates leave in the NavState "robot_pose" (nav_msgs/Odometry) and
+ * "localizer.amcl.covariance_trace"; the other update also "localizer.amcl.match_score" and
+ * "localizer.amcl.quality_ratio" once it weighed the particles.
  */
 class AMCLLocalizer : public LocalizerMethodBase
 {
@@ -105,16 +109,17 @@ public:
   /**
    * @brief Real-time update: odometry, prediction and map -> odom.
    *
-   * @param cycle The cycle it runs in.
+   * @param nav_state The navigation state: "robot_pose" and the spread of the estimate.
    */
-  void update_rt(crom::Cycle & cycle) override;
+  void update_rt(NavState & nav_state) override;
 
   /**
    * @brief The update that is not real-time: initial poses, correction, reseed, particles.
    *
-   * @param cycle The cycle it runs in: its time is the time of the whole update.
+   * @param nav_state The navigation state: it reads "map.base" and the point perceptions,
+   *   and leaves "robot_pose" and its metrics.
    */
-  void update(crom::Cycle & cycle) override;
+  void update(NavState & nav_state) override;
 
   /**
    * @brief Gets the current estimated pose as a transform.
@@ -158,11 +163,10 @@ protected:
   void predict();
 
   /**
-   * @brief Applies the sensor model to update particle weights, with the perceptions at
-   * most a second old at \p now (time of the domain).
-   *
+   * @brief Applies the sensor model to update particle weights: the valid point perceptions
+   * of \p nav_state against its "map.base".
    */
-  void correct(crom::Time now);
+  void correct(NavState & nav_state);
 
   /**
    * @brief Replaces the worse half of the particles with copies of the better half.
@@ -238,19 +242,18 @@ protected:
   /// Initial poses: read in the update that is not real-time.
   std::optional<crom::In<crom::geometry_msgs::msg::PoseWithCovarianceStamped>> init_pose_in_;
 
-  /// The map the particles are weighed against: "map", latched.
-  std::optional<crom::In<crom::nav_msgs::msg::OccupancyGrid>> map_in_;
   /// How sure it is, for whoever looks: "diagnostics", from the update that is not real-time.
   std::optional<Diagnostics> diagnostics_;
   void publish_diagnostics(crom::Time now, const crom::nav_msgs::msg::Odometry & odom);
-  /// What the sensors see, each in its frame: "perceptions/points".
-  std::optional<PointPerceptionsReader> perceptions_;
-  /// The last map from "map" that made sense, as a costmap; none yet at first.
-  std::optional<Costmap2D> base_map_;
+  /// What the sensors in no group see, each in its frame: read from the NavState.
+  PointPerceptionsReader points_;
 
-  /// @brief The base map, taken again when a new one arrived; nullptr while there is none.
-  /// Only from the update that is not real-time: the one that weighs and reseeds.
-  const Costmap2D * base_map();
+  /// @brief Leaves the pose and the spread of the estimate in the NavState.
+  void leave_pose(NavState & nav_state, const crom::nav_msgs::msg::Odometry & odom);
+
+  /// Room for get_pose() and getEstimatedPose(): the real-time update allocates nothing.
+  std::vector<Particle> sorted_particles_;
+  mutable std::vector<std::size_t> order_;
 
   /// @brief Whether to start from the last known pose after a reconfiguration.
   bool use_last_known_pose_ {true};

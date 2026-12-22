@@ -106,7 +106,7 @@ TEST_F(CostmapAMCLReseedTest, PredictAndReseedOnTwoThreadsKeepEveryParticleOnThe
       schedule.handle_signals(false);
       node_->run(
         schedule, crom::Inputs(), [&](crom::Cycle & cycle) {
-          (void)localizer->internal_update(cycle);
+          localizer->internal_update(cycle, nav_state_.begin());
           ++corrected;
           if (done.load()) {cycle.stop();}
         });
@@ -121,7 +121,7 @@ TEST_F(CostmapAMCLReseedTest, PredictAndReseedOnTwoThreadsKeepEveryParticleOnThe
       odom.pose.pose.position.x = k * kStep;
       odom.pose.pose.orientation.w = 1.0;
       odom_pub.set(odom);
-      (void)localizer->internal_update_rt(cycle);
+      localizer->internal_update_rt(cycle, nav_state_.begin_rt());
       ++k;
     }, kSteps + 1);
   done.store(true);
@@ -431,10 +431,10 @@ TEST_F(CostmapAMCLReseedTest, TheUpdateReseedsWhenItsTimeComesAndNotBefore)
   for (unsigned int y = 0; y < 80; ++y) {
     map.setCost(cx, y, easynav::LETHAL_OBSTACLE);
   }
-  map_server_.tell(map);
 
   // Never: the hits pile up
   make(localizer_testing::exact("test").set("test.reseed_freq", 0.0));
+  map_server_.tell(map);
   sensors_.tell("scan", wall_ahead());
   update();
   const int points = localizer_->particles_[0].possible_hits;
@@ -446,6 +446,7 @@ TEST_F(CostmapAMCLReseedTest, TheUpdateReseedsWhenItsTimeComesAndNotBefore)
 
   // In every update: they start again each time
   make(localizer_testing::exact("test").set("test.reseed_freq", 1e9));
+  map_server_.tell(map);
   sensors_.tell("scan", wall_ahead());
   update(5);
   for (const auto & p : localizer_->particles_) {

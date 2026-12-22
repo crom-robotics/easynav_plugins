@@ -22,6 +22,7 @@
 #include <exception>
 #include <numeric>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -200,6 +201,17 @@ bool is_positive(double value) {return std::isfinite(value) && value > 0.0;}
 // Finite and not negative.
 bool is_not_negative(double value) {return std::isfinite(value) && value >= 0.0;}
 
+// The keys of the NavState: made once, the real-time update makes no string.
+struct Keys
+{
+  std::string robot_pose {"robot_pose"};
+  std::string base_map {"map.base"};
+  std::string covariance_trace {"localizer.amcl.covariance_trace"};
+  std::string match_score {"localizer.amcl.match_score"};
+  std::string quality_ratio {"localizer.amcl.quality_ratio"};
+};
+const Keys kKeys;
+
 }  // namespace
 
 OdometryDelta
@@ -232,6 +244,14 @@ twist_between(const Eigen::Isometry3d & from, const Eigen::Isometry3d & to, doub
 AMCLLocalizer::AMCLLocalizer()
 : rng_(std::random_device{}())
 {
+  NavState::register_printer<crom::nav_msgs::msg::Odometry>(
+    [](const crom::nav_msgs::msg::Odometry & odom) {
+      std::ostringstream ret;
+      ret << "{" << to_time(odom.header.stamp).seconds() << " } Odometry with pose: (x: " <<
+        odom.pose.pose.position.x << ", y: " << odom.pose.pose.position.y << ", yaw: " <<
+        extractYaw(to_eigen(odom.pose.pose)) << ")";
+      return ret.str();
+    });
 }
 
 AMCLLocalizer::~AMCLLocalizer()
@@ -314,6 +334,8 @@ AMCLLocalizer::on_initialize()
   std::normal_distribution<double> noise_yaw(yaw_init, std::max(std_dev_yaw, 1e-12));
 
   particles_.assign(static_cast<std::size_t>(num_particles), Particle());
+  sorted_particles_.reserve(particles_.size());
+  order_.reserve(particles_.size());
   for (auto & p : particles_) {
     const double yaw = noise_yaw(rng_);
     const double x = noise_x(rng_);
@@ -351,14 +373,9 @@ AMCLLocalizer::on_initialize()
     get_component().connect_out<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(topic(
       "pose")));
 
-  // The map, also when it was published before this localizer existed.
-  crom::Options map_options;
-  map_options.transient_local = true;
-  map_in_.emplace(get_component().connect_in<crom::nav_msgs::msg::OccupancyGrid>("map",
-      map_options));
-  perceptions_.emplace(get_component());
+  // A localizer initialized again looks up the sensors again
+  points_ = PointPerceptionsReader();
   diagnostics_.emplace(get_component());
-  base_map_.reset();
 
   init_pose_in_.emplace(
     get_component().connect_in<crom::geometry_msgs::msg::PoseWithCovarianceStamped>("initialpose"));
@@ -376,17 +393,24 @@ AMCLLocalizer::on_initialize()
 }
 
 void
-AMCLLocalizer::update_rt(crom::Cycle & cycle)
+AMCLLocalizer::update_rt(NavState & nav_state)
 {
   std::lock_guard<std::mutex> lock(particles_mutex_);
   // The odometry from TF was stamped by the time before.
-  if (cycle.time_reset()) {odom_tf_stamp_ = crom::Time();}
-  apply_last_known_pose(cycle.now(), *tf_rt_);
+  if (cycle().time_reset()) {odom_tf_stamp_ = crom::Time();}
+  apply_last_known_pose(cycle().now(), *tf_rt_);
   read_odometry();
   predict();
 
-  const auto odom = get_pose();
-  set_pose(odom);
+  leave_pose(nav_state, get_pose());
+}
+
+void
+AMCLLocalizer::leave_pose(NavState & nav_state, const crom::nav_msgs::msg::Odometry & odom)
+{
+  nav_state.set(kKeys.robot_pose, odom);
+  // Read by AmclConvergenceEvaluator and AmclRelocalizeMitigation, as the scores.
+  nav_state.set(kKeys.covariance_trace, covariance_trace(odom));
 }
 
 void
@@ -414,52 +438,36 @@ AMCLLocalizer::publish_diagnostics(crom::Time now, const crom::nav_msgs::msg::Od
   diagnostics_->publish(now);
 }
 
-const Costmap2D *
-AMCLLocalizer::base_map()
-{
-  if (map_in_ && map_in_->updated()) {
-    const crom::nav_msgs::msg::OccupancyGrid * grid = map_in_->get();
-    // A grid whose cells are not its size, or with no length per cell, is no map: the one
-    // there was is kept.
-    // One with no cells is an empty map, not one that makes no sense.
-    const bool no_cells = grid != nullptr && (grid->info.width == 0 || grid->info.height == 0);
-    const bool sound = grid != nullptr &&
-      static_cast<std::uint64_t>(grid->info.width) * grid->info.height == grid->data.size() &&
-      (no_cells || (is_positive(grid->info.resolution) &&
-      std::isfinite(grid->info.origin.position.x) && std::isfinite(grid->info.origin.position.y)));
-    if (sound) {
-      base_map_.emplace(*grid);
-    } else if (rarely_no_map_()) {
-      get_component().warn("A map on /map that makes no sense: the one there was is kept");
-    }
-  }
-  return base_map_ ? &*base_map_ : nullptr;
-}
-
 void
-AMCLLocalizer::update(crom::Cycle & cycle)
+AMCLLocalizer::update(NavState & nav_state)
 {
   // The same instant for everything this update does
-  const crom::Time now = cycle.now();
+  const crom::Time now = cycle().now();
 
   std::lock_guard<std::mutex> lock(particles_mutex_);
   // The time started again (a simulator, a recording): what was timed is timed afresh.
-  if (cycle.time_reset()) {
+  if (cycle().time_reset()) {
     last_reseed_ = now;
     last_input_time_ = now;
   }
   apply_last_known_pose(now, *tf_);
   read_initial_poses(now);
-  correct(now);
+  correct(nav_state);
 
   if ((now - last_reseed_).seconds() > reseed_time_) {
-    const Costmap2D * map = base_map();
+    // The value of this cycle: it stays where it is until the next one of the view.
+    const Costmap2D * map =
+      nav_state.has(kKeys.base_map) ? &nav_state.get<Costmap2D>(kKeys.base_map) : nullptr;
     reseed(now, map, map ? random_particles_to_inject() : 0);
     last_reseed_ = now;
   }
 
   const auto odom = get_pose();
-  set_pose(odom);
+  leave_pose(nav_state, odom);
+  if (quality_.has_data()) {
+    nav_state.set(kKeys.match_score, quality_.match_score());
+    nav_state.set(kKeys.quality_ratio, quality_.quality_ratio());
+  }
   publish_diagnostics(now, odom);
 
   publishParticles();
@@ -802,12 +810,10 @@ AMCLLocalizer::predict()
 }
 
 void
-AMCLLocalizer::correct(crom::Time now)
+AMCLLocalizer::correct(NavState & nav_state)
 {
-  if (!perceptions_) {
-    throw std::runtime_error("AMCLLocalizer: not initialized");
-  }
-  const auto & perceptions = perceptions_->read(now);
+  // Those that are not valid count for nothing: the view below leaves them out.
+  const auto & perceptions = points_.read(nav_state);
   if (perceptions.empty()) {
     if (rarely_no_perceptions_()) {
       get_component().warn("There are no points perceptions");
@@ -815,20 +821,19 @@ AMCLLocalizer::correct(crom::Time now)
     return;
   }
 
-  const Costmap2D * base = base_map();
-  if (base == nullptr) {
+  if (!nav_state.has(kKeys.base_map)) {
     if (rarely_no_map_()) {
-      get_component().warn("There is no map on /map yet");
+      get_component().warn("There is no map.base map yet");
     }
     return;
   }
 
-  const auto & map_static = *base;
+  const auto & map_static = nav_state.get<Costmap2D>(kKeys.base_map);
   if (map_static.getSizeInCellsX() == 0 || map_static.getSizeInCellsY() == 0 ||
     !is_positive(map_static.getResolution()))
   {
     if (rarely_no_map_()) {
-      get_component().warn("The map on /map is empty");
+      get_component().warn("The map.base map is empty");
     }
     return;
   }
@@ -1062,7 +1067,8 @@ AMCLLocalizer::getEstimatedPose() const
       return (a.pose.translation() - b.pose.translation()).squaredNorm() <= r2;
     };
   // Candidates to center: the heaviest particles (linear cost in the number of particles)
-  std::vector<std::size_t> order(particles_.size());
+  std::vector<std::size_t> & order = order_;
+  order.resize(particles_.size());
   std::iota(order.begin(), order.end(), 0);
   const std::size_t n_centers = std::min<std::size_t>(order.size(), 20);
   std::partial_sort(
@@ -1153,7 +1159,8 @@ AMCLLocalizer::get_pose()
     const std::size_t N = particles_.size();
     const std::size_t N_top = N / 2;
 
-    std::vector<Particle> sorted_particles = particles_;
+    std::vector<Particle> & sorted_particles = sorted_particles_;
+    sorted_particles = particles_;
     std::sort(
       sorted_particles.begin(), sorted_particles.end(),
       [](const Particle & a, const Particle & b) {

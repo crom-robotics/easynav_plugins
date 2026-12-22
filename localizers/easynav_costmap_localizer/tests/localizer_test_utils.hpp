@@ -30,13 +30,14 @@
 
 #include "crom/diagnostic_msgs/msg/diagnostic_array.hpp"
 #include "crom/geometry_msgs/msg/pose_with_covariance_stamped.hpp"
-#include "crom/nav_msgs/msg/occupancy_grid.hpp"
 #include "crom/nav_msgs/msg/odometry.hpp"
 
 #include "easynav_common/TFInfo.hpp"
 #include "easynav_common/Time.hpp"
 #include "easynav_common/Transforms.hpp"
+#include "easynav_common/NodeNavState.hpp"
 #include "easynav_common/testing/Domain.hpp"
+#include "easynav_common/types/NavState.hpp"
 #include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_costmap_localizer/AMCLLocalizer.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
@@ -66,6 +67,8 @@ public:
 
   double min_height() const {return min_height_;}
   double reseed_time() const {return reseed_time_;}
+
+  using easynav::AMCLLocalizer::points_;
 
   /// An initial pose as the update that is not real-time attends it, at time \p now.
   bool set_initial_pose(
@@ -144,35 +147,18 @@ inline easynav::testing::Parameters exact(
          .set(plugin + ".min_noise_yaw", 1e-12);
 }
 
-/// What the maps manager does for a localizer: the map on "/map", latched.
+/// What the maps manager does for a localizer: the static map, "map.base" in the NavState,
+/// written as "maps_manager_node".
 class MapServer
 {
 public:
-  MapServer()
-  : node_("maps_manager_node", "/", easynav::testing::Parameters().arguments()),
-    out_(node_.connect_out<crom::nav_msgs::msg::OccupancyGrid>("/map", latched()))
-  {}
+  explicit MapServer(const easynav::NavState & state)
+  : nav_state_(state.view("maps_manager_node")) {}
 
-  void tell(const easynav::Costmap2D & map)
-  {
-    crom::nav_msgs::msg::OccupancyGrid grid;
-    map.toOccupancyGridMsg(grid);
-    grid.header.frame_id = easynav::get_tf_info().map_frame;
-    out_.set(grid);
-  }
-
-  void tell(const crom::nav_msgs::msg::OccupancyGrid & grid) {out_.set(grid);}
+  void tell(const easynav::Costmap2D & map) {nav_state_.set("map.base", map);}
 
 private:
-  static crom::Options latched()
-  {
-    auto options = crom::Options::with_capacity(16 * 1024 * 1024);
-    options.transient_local = true;
-    return options;
-  }
-
-  crom::Component node_;
-  crom::Out<crom::nav_msgs::msg::OccupancyGrid> out_;
+  easynav::NavState nav_state_;
 };
 
 /// What a monitor sees of the localizer on "/diagnostics": its last status.
@@ -219,8 +205,18 @@ class LocalizerTest : public ::testing::Test
 protected:
   static constexpr char kPlugin[] = "test";
 
-  /// The localizer, in a new component "localizer_node". The ones there were go first.
+  /// The localizer, in a new component "localizer_node", with a navigation state of its
+  /// own: a first start. The ones there were go first.
   std::shared_ptr<TestAMCLLocalizer> make(
+    const easynav::testing::Parameters & parameters = easynav::testing::Parameters(),
+    const std::string & plugin = kPlugin)
+  {
+    new_state();
+    return make_again(parameters, plugin);
+  }
+
+  /// The localizer made again on the navigation state there was: what a reconfiguration does.
+  std::shared_ptr<TestAMCLLocalizer> make_again(
     const easynav::testing::Parameters & parameters = easynav::testing::Parameters(),
     const std::string & plugin = kPlugin)
   {
@@ -233,13 +229,24 @@ protected:
     return localizer_;
   }
 
+  /// An empty navigation state, and the views of who writes and reads in it.
+  void new_state()
+  {
+    state_ = easynav::NavState();
+    nav_state_.use(state_);
+    map_server_ = MapServer(state_);
+    sensors_ = easynav::testing::Sensors(state_);
+    reader_ = state_.view("controller_node");
+  }
+
   /// Real-time updates, in real-time cycles of the component, as its node runs them.
   void update_rt(std::uint64_t cycles = 1)
   {
     easynav::testing::in_rt_cycles(
       *node_, [&](crom::Cycle & cycle) {
-        if (auto pose = localizer_->internal_update_rt(cycle)) {last_pose_ = pose;}
+        localizer_->internal_update_rt(cycle, nav_state_.begin_rt());
       }, cycles);
+    read_pose();
   }
 
   /// The other updates, in main cycles of the component, as its node runs them.
@@ -247,15 +254,36 @@ protected:
   {
     easynav::testing::in_cycles(
       *node_, [&](crom::Cycle & cycle) {
-        if (auto pose = localizer_->internal_update(cycle)) {last_pose_ = pose;}
+        localizer_->internal_update(cycle, nav_state_.begin());
       }, cycles);
+    read_pose();
   }
 
-  /// The last pose the localizer gave (what its node publishes on "/odometry/filtered").
+  /// One correction alone, on the view of the cycle that is not real-time.
+  void correct() {localizer_->correct(nav_state_.begin());}
+
+  /// What another node reads now in the NavState: "robot_pose", if somebody left it.
+  void read_pose()
+  {
+    reader_.begin_cycle();
+    if (reader_.has("robot_pose")) {
+      last_pose_ = reader_.get<crom::nav_msgs::msg::Odometry>("robot_pose");
+    }
+  }
+
+  /// The pose another node reads in the NavState ("robot_pose").
   crom::nav_msgs::msg::Odometry last_pose() const
   {
     EXPECT_TRUE(last_pose_.has_value()) << "the localizer gave no pose";
     return last_pose_.value_or(crom::nav_msgs::msg::Odometry());
+  }
+
+  /// A metric of the localizer as another node reads it now ("localizer.amcl.<name>").
+  std::optional<double> metric(const std::string & name)
+  {
+    const std::string key = "localizer.amcl." + name;
+    reader_.begin_cycle();
+    return reader_.has(key) ? std::optional<double>(reader_.get<double>(key)) : std::nullopt;
   }
 
   /// A component of somebody else: the robot, RViz...
@@ -281,8 +309,12 @@ protected:
   std::unique_ptr<crom::Component> node_;
   std::shared_ptr<TestAMCLLocalizer> localizer_;
   std::optional<crom::nav_msgs::msg::Odometry> last_pose_;
-  MapServer map_server_;
-  easynav::testing::Sensors sensors_;
+  /// The state, the views of the node of the localizer, and of who it shares it with.
+  easynav::NavState state_;
+  easynav::NodeNavState nav_state_ {"localizer_node"};
+  MapServer map_server_ {state_};
+  easynav::testing::Sensors sensors_ {state_};
+  easynav::NavState reader_ {state_.view("controller_node")};
 };
 
 }  // namespace localizer_testing
