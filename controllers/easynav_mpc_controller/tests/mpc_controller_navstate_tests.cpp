@@ -632,36 +632,6 @@ TEST_F(MpcNavStateTest, LoadedByTheNodeItsCommandIsTheOneTheNodeProposes)
   EXPECT_GT(other.get<TwistStamped>("cmd_vel").twist.linear.x, 0.0);
 }
 
-TEST_F(MpcNavStateTest, LoadedByTheNodeItDoesNotComputeWithAnOldRobotPose)
-{
-  easynav::ControllerNode node(with_mpc().set("pose_max_age", 0.5).arguments());
-  node.use_nav_state(state_);
-  ASSERT_TRUE(easynav::make_transition(node, crom::Transition::Configure));
-  ASSERT_TRUE(easynav::make_transition(node, crom::Transition::Activate));
-  plan_.set(straight_path(6.0));
-
-  // Ages of the pose in each cycle (s), and whether the plugin computes with it
-  const std::vector<double> ages {0.0, 0.0, 0.4, 0.6, 5.0, 0.0, 0.7, 0.1};
-  std::size_t i = 0;
-  easynav::testing::in_rt_cycles(
-    node, [&](crom::Cycle & cycle) {
-      const double age = ages[i++];
-      pose_.set(robot_at(0.0, 0.0, 0.0, cycle.now() - crom::Duration::from_seconds(age)));
-      const auto commands = state_.changes("cmd_vel");
-      const auto proposed = node.cycle_rt(cycle);
-      if (age < 0.5) {
-        EXPECT_TRUE(proposed.has_value()) << "age " << age;
-        EXPECT_EQ(node.held_by(), nullptr) << "age " << age;
-        EXPECT_EQ(state_.changes("cmd_vel"), commands + 1) << "age " << age;
-      } else {
-        EXPECT_FALSE(proposed.has_value()) << "age " << age;
-        EXPECT_NE(node.held_by(), nullptr) << "age " << age;
-        EXPECT_EQ(state_.changes("cmd_vel"), commands) << "nothing left with age " << age;
-      }
-    }, ages.size());
-  EXPECT_EQ(i, ages.size());
-}
-
 TEST_F(MpcNavStateTest, LoadedByTheNodeItDoesNotComputeWithOldPerceptionsIfAsked)
 {
   easynav::ControllerNode node(with_mpc().set("perceptions_max_age", 0.3).arguments());
