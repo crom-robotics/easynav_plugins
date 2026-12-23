@@ -23,6 +23,7 @@
 
 #include "gtest/gtest.h"
 
+#include "easynav_core/SafetyChannel.hpp"
 #include "easynav_diagnostic_recovery/evaluators/ControllerStuckEvaluator.hpp"
 
 #include "EvaluatorTest.hpp"
@@ -63,8 +64,9 @@ class ControllerStuckFreshWindowTest : public ControllerStuckEvaluatorTest
 protected:
   using Interruption = std::function<void (bool)>;
 
-  // Robot not moving all along; \p interrupt(active) toggles the interruption.
-  void check_fresh_window(const Interruption & interrupt)
+  // Robot not moving all along; \p interrupt(active) toggles the interruption. The window
+  // starts at \p armed: the first update after it (11.1), or the last one of a stop (11.0).
+  void check_fresh_window(const Interruption & interrupt, double armed = 11.1)
   {
     ready(Parameters().set("eval.stuck_time_threshold", 0.5));
     EXPECT_EQ(update(10.0).level, DiagnosticStatus::OK);  // Reference armed
@@ -77,9 +79,9 @@ protected:
     interrupt(false);
     EXPECT_EQ(update(11.1).level, DiagnosticStatus::OK)
       << "a fresh window, not the one armed before the interruption";
-    EXPECT_EQ(update(11.5).level, DiagnosticStatus::OK);
+    EXPECT_EQ(update(armed + 0.49).level, DiagnosticStatus::OK);
 
-    EXPECT_EQ(update(11.7).level, DiagnosticStatus::ERROR)
+    EXPECT_EQ(update(armed + 0.5).level, DiagnosticStatus::ERROR)
       << "still detected after a full window";
   }
 };
@@ -382,6 +384,41 @@ TEST_F(ControllerStuckEvaluatorTest, PausedWithoutAPoseTheWindowStartsWithTheFir
   EXPECT_EQ(update(10.0).level, DiagnosticStatus::OK);
   EXPECT_EQ(update(10.4).level, DiagnosticStatus::OK);
   EXPECT_EQ(update(10.5).level, DiagnosticStatus::ERROR);
+}
+
+TEST_F(ControllerStuckFreshWindowTest, AfterAProtectiveStop)
+{
+  check_fresh_window([this](bool active) {test_->set_protective_stop(active);}, 11.0);
+}
+
+TEST_F(ControllerStuckFreshWindowTest, AfterLosingTheSafetyStatus)
+{
+  check_fresh_window([this](bool active) {test_->set_protective_stop(active, active);}, 11.0);
+}
+
+TEST_F(ControllerStuckEvaluatorTest, ReportsTheProtectiveStop)
+{
+  ready();
+  test_->set_protective_stop(true);
+  auto status = update(1.0);
+  EXPECT_EQ(status.level, DiagnosticStatus::OK);
+  EXPECT_EQ(status.message, "protective stop by the safety channel");
+  // Paused too: the stop is what it says.
+  pause(true);
+  EXPECT_EQ(update(2.0).message, "protective stop by the safety channel");
+  test_->set_protective_stop(false);
+  EXPECT_EQ(update(3.0).message, "navigation paused");
+}
+
+TEST_F(ControllerStuckEvaluatorTest, ASpeedLimitDoesNotHideAStuckRobot)
+{
+  ready();
+  easynav::SafetyChannelState state;
+  state.max_linear_vel = 0.1;
+  state.max_angular_vel = 0.1;
+  test_->set_safety_channel(state);
+  EXPECT_EQ(update(10.0).level, DiagnosticStatus::OK);
+  EXPECT_EQ(update(12.0).level, DiagnosticStatus::ERROR);
 }
 
 TEST_F(ControllerStuckEvaluatorTest, WhileAMitigationCommandsTheWindowIsFrozen)

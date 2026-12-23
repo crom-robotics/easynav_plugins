@@ -37,6 +37,7 @@
 #include "crom/rcl_interfaces/msg/log.hpp"
 
 #include "easynav_common/types/NavState.hpp"
+#include "easynav_core/SafetyChannel.hpp"
 
 namespace easynav_diagnostic_recovery
 {
@@ -57,6 +58,7 @@ inline const std::string kGoals {"goals"};                       ///< nav_msgs G
 inline const std::string kPath {"path"};                         ///< nav_msgs Path.
 inline const std::string kNavigationPaused {"navigation_paused"};  ///< bool.
 inline const std::string kCmdVel {"cmd_vel"};                    ///< TwistStamped.
+inline const std::string kSafetyStatus {easynav::kSafetyStatusKey};  ///< SafetyChannelState.
 /// The group of the diagnostics of all of EasyNav: its members are "diagnostics.<...>".
 inline const std::string kDiagnostics {"diagnostics"};
 /// Written by the recovery system (the node "recovery_node").
@@ -120,6 +122,14 @@ void set_time(std::optional<crom::Time> time);
 [[nodiscard]] inline bool paused(const easynav::NavState & nav_state)
 {
   return nav_state.has(keys::kNavigationPaused) && nav_state.get<bool>(keys::kNavigationPaused);
+}
+
+/// @brief What the safety channel imposes ("safety_status"); nullptr if nobody says it.
+[[nodiscard]] inline const easynav::SafetyChannelState * safety_channel(
+  const easynav::NavState & nav_state)
+{
+  return nav_state.has(keys::kSafetyStatus) ?
+         &nav_state.get<easynav::SafetyChannelState>(keys::kSafetyStatus) : nullptr;
 }
 
 /// @brief The path of the planner ("path"); nullptr until a planner gives one.

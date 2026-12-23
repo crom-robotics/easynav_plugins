@@ -32,6 +32,7 @@ using easynav_diagnostic_recovery::control_owner;
 using easynav_diagnostic_recovery::has_goals;
 using easynav_diagnostic_recovery::paused;
 using easynav_diagnostic_recovery::robot_pose;
+using easynav_diagnostic_recovery::safety_channel;
 
 void ControllerStuckEvaluator::on_initialize()
 {
@@ -52,12 +53,16 @@ void ControllerStuckEvaluator::update(NavState & nav_state)
   // While paused the controller keeps commanding as if still navigating. Freezing the
   // reference would not be enough: the robot does not move while paused, so a frozen
   // reference would already be too old when the navigation resumes. It is re-armed in every
-  // cycle: a full window of real non-progress is required again after resuming.
+  // cycle: a full window of real non-progress is required again after resuming. The same
+  // during a protective stop of the safety channel.
   const crom::Time now = this->now();
   const auto * pose = robot_pose(nav_state);
 
-  if (paused(nav_state)) {
-    status.message = "navigation paused";
+  const auto * channel = safety_channel(nav_state);
+  const bool protective_stop = channel != nullptr && channel->protective_stop;
+  if (paused(nav_state) || protective_stop) {
+    status.message =
+      protective_stop ? "protective stop by the safety channel" : "navigation paused";
     if (pose != nullptr) {
       const auto & position = pose->pose.pose.position;
       reference_position_ = {position.x, position.y};

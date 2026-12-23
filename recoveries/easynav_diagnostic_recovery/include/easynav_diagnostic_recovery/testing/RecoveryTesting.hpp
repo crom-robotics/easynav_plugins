@@ -70,6 +70,7 @@
 #include "easynav_common/testing/Domain.hpp"
 #include "easynav_common/testing/LogCapture.hpp"
 #include "easynav_common/types/NavState.hpp"
+#include "easynav_core/SafetyChannel.hpp"
 #include "easynav_core/SystemActions.hpp"
 #include "easynav_core/VelocityCommand.hpp"
 #include "easynav_sensors/testing/Sensors.hpp"
@@ -210,6 +211,21 @@ public:
 
   /// Whether the navigation is paused ("navigation_paused", as the goal manager).
   void set_paused(bool paused) {system_.set(keys::kNavigationPaused, paused);}
+
+  /// What the safety channel imposes ("safety_status", as the system): a protective stop or
+  /// not, by losing its status or not.
+  void set_protective_stop(bool stop, bool lost = false)
+  {
+    easynav::SafetyChannelState state;
+    state.protective_stop = stop;
+    state.status_lost = lost;
+    set_safety_channel(state);
+  }
+
+  void set_safety_channel(const easynav::SafetyChannelState & state)
+  {
+    system_.set(keys::kSafetyStatus, state);
+  }
 
   /// A path of this many poses ("path", as the planner): 0, an empty one.
   void set_path(std::size_t poses)

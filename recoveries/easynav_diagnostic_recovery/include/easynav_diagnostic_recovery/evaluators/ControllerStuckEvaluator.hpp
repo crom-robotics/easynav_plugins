@@ -42,7 +42,8 @@ namespace easynav
  * - The navigation must not be paused: the controller keeps commanding while paused (only
  *   what reaches the robot is zeroed, elsewhere). The reference is re-armed in every paused
  *   cycle, not frozen: the robot really does not move while paused, and a frozen reference
- *   would fire a false ERROR the instant the navigation resumes.
+ *   would fire a false ERROR the instant the navigation resumes. The same during a protective
+ *   stop of the safety channel.
  * - The controller must own the control: while a mitigation commands the robot, this would
  *   diagnose the very recovery it is part of as a new failure. The reference is frozen.
  * - No safety reflex may be intervening: a robot held back from a real obstacle is not

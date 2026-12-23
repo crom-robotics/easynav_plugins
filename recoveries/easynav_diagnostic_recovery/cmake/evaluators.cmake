@@ -18,6 +18,7 @@ add_library(recovery_evaluators SHARED
   src/easynav_diagnostic_recovery/evaluators/ControllerStuckEvaluator.cpp
   src/easynav_diagnostic_recovery/evaluators/NoPathEvaluator.cpp
   src/easynav_diagnostic_recovery/evaluators/ObstacleTooCloseEvaluator.cpp
+  src/easynav_diagnostic_recovery/evaluators/SafetyChannelEvaluator.cpp
 )
 target_link_libraries(recovery_evaluators PUBLIC ${PROJECT_NAME})
 list(APPEND recovery_plugin_libraries recovery_evaluators)

@@ -4,7 +4,7 @@
       <description>
       Diagnoses a robot commanded to move (the command of the controller above threshold) that
       is not making progress (the robot pose barely changing). Skips evaluation while the
-      navigation is paused, while a recovery mitigation commands the robot, while any safety
+      navigation is paused, during a protective stop of the safety channel, while a recovery mitigation commands the robot, while any safety
       reflex is intervening, or without an active goal.
       </description>
     </class>
@@ -19,6 +19,13 @@
       <description>
       Diagnoses the robot being stopped (near-zero measured velocity) too close to an
       obstacle. Deliberately compound: it does not fire while the robot is still moving/braking.
+      </description>
+    </class>
+    <class name="easynav_diagnostic_recovery/SafetyChannelEvaluator" type="easynav::SafetyChannelEvaluator" base_class_type="easynav_diagnostic_recovery::RecoveryEvaluatorBase">
+      <description>
+      Reports protective stops of the safety channel ("safety_status") as WARN, and as ERROR
+      once one lasts max_stop_time seconds, so a mitigation (e.g. asking for human assistance)
+      can handle it.
       </description>
     </class>
   </library>
