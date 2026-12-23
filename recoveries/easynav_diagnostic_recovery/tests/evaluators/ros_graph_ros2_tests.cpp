@@ -95,7 +95,6 @@ protected:
     if (!router_) {GTEST_SKIP() << "rmw_zenoh, rclpy or cromd is not installed";}
     setenv("ROS_DOMAIN_ID", "58", 1);
     daemon_ = daemon();
-    watch();
   }
 
   static std::unique_ptr<Process> daemon()

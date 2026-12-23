@@ -24,15 +24,9 @@ add_library(recovery_evaluators SHARED
 )
 target_link_libraries(recovery_evaluators PUBLIC ${PROJECT_NAME})
 
-# What looks at the graph for RosGraphEvaluator, in a program of its own.
-find_package(crom_std_srvs REQUIRED)
+# What CROM tells of the system is JSON (RosGraphEvaluator).
 find_package(nlohmann_json REQUIRED)
-target_link_libraries(recovery_evaluators PUBLIC crom::std_srvs PRIVATE nlohmann_json::nlohmann_json)
-add_executable(ros_graph_watcher
-  src/easynav_diagnostic_recovery/evaluators/ros_graph_watcher.cpp
-)
-target_link_libraries(ros_graph_watcher PRIVATE recovery_evaluators)
-install(TARGETS ros_graph_watcher RUNTIME DESTINATION lib/${PROJECT_NAME})
+target_link_libraries(recovery_evaluators PRIVATE nlohmann_json::nlohmann_json)
 
 list(APPEND recovery_plugin_libraries recovery_evaluators)
 

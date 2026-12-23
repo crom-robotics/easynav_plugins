@@ -16,8 +16,8 @@
 /// \file
 
 /// \file
-/// \brief What the tests of RosGraphEvaluator share: the evaluator in "recovery_node", the
-/// program that looks for it, and components that play the rest of the graph.
+/// \brief What the tests of RosGraphEvaluator share: the evaluator in "recovery_node", and
+/// components that play the rest of the graph.
 
 #ifndef RECOVERIES__EASYNAV_DIAGNOSTIC_RECOVERY__TESTS__EVALUATORS__ROSGRAPHTEST_HPP_
 #define RECOVERIES__EASYNAV_DIAGNOSTIC_RECOVERY__TESTS__EVALUATORS__ROSGRAPHTEST_HPP_
@@ -93,12 +93,6 @@ protected:
     if (activate) {evaluator_->on_activate();}
   }
 
-  void watch()
-  {
-    watcher_ = std::make_unique<Process>(
-      Names{ROS_GRAPH_WATCHER, "--ros-args", "-r", "__ns:=" + ns_});
-  }
-
   crom::Component & component(const std::string & name)
   {
     components_.push_back(std::make_unique<crom::Component>(name, ns_, Parameters().arguments()));
@@ -167,7 +161,6 @@ protected:
   std::unique_ptr<crom::Component> recovery_;
   std::unique_ptr<recovery_testing::TestState> test_;
   std::unique_ptr<easynav::RosGraphEvaluator> evaluator_;
-  std::unique_ptr<Process> watcher_;
 
 private:
   static inline int counter_ {0};

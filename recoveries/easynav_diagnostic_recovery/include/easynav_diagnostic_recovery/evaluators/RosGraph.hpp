@@ -14,81 +14,66 @@
 // limitations under the License.
 
 /// \file
-/// \brief Who writes and reads each topic, CROM components and ROS 2 nodes, and how to look.
+/// \brief Who is connected to whom, CROM components and ROS 2 nodes, as CROM tells it.
 
 #ifndef EASYNAV_DIAGNOSTIC_RECOVERY__EVALUATORS__ROSGRAPH_HPP_
 #define EASYNAV_DIAGNOSTIC_RECOVERY__EVALUATORS__ROSGRAPH_HPP_
 
-#include <optional>
+#include <cstddef>
+#include <map>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "crom/crom.hpp"
-
 namespace easynav
 {
 
-/// @brief The service a watcher of the graph answers, relative to the namespace of EasyNav.
-inline constexpr char kRosGraphService[] = "ros_graph/look";
-
-/// @brief How it is served and asked: between two programs of this machine, nobody else.
-inline crom::Options ros_graph_options()
+/// @brief One end of a connection.
+struct GraphNode
 {
-  crom::Options options;
-  options.local = true;
-  return options;
-}
-
-/// @brief Someone who writes or reads a topic.
-struct GraphEndpoint
-{
-  std::string node;             ///< Its full name; empty for a writer outside.
-  std::string topic;
-  /// Its type; several if CROM does not tell which one of those of the topic it is.
-  std::set<std::string> types;
-  bool publisher {false};
+  std::string name;             ///< Its full name; empty for nobody.
   bool here {false};            ///< A component of this machine.
 };
 
-/// @brief The graph at one instant, as CROM tells it.
+/// @brief Who writes a topic and who reads it: at least one end is of this machine.
+struct GraphConnection
+{
+  GraphNode from;
+  GraphNode to;
+  /// Data goes through shared memory: both ends have the same type.
+  bool in_memory {false};
+};
+
+/// @brief A topic. Its types are those of all its ends: not known which each one has.
+struct GraphTopic
+{
+  std::vector<GraphConnection> connections;
+  std::set<std::string> types;
+  std::size_t outside {0};      ///< How many ends it has outside this machine.
+  bool leftovers {false};       ///< One type may be of a writer that is gone.
+
+  /// @brief Whether the ends of a connection may both have this type: with several types they
+  /// cannot only if one end is the single one whose type is not known.
+  /// @param known The nodes whose types are known, and `known_types` those they have.
+  bool may_have(
+    const GraphConnection & connection, const std::string & type,
+    const std::set<std::string> & known, const std::set<std::string> & known_types) const;
+};
+
+/// @brief The graph at one instant.
 struct RosGraph
 {
-  std::set<std::string> nodes;  ///< The components of this machine.
-  std::vector<GraphEndpoint> endpoints;
-  /// (node, topic) that never leave this machine: what is outside neither feeds nor reads them.
+  std::map<std::string, GraphTopic> topics;
+  /// (node, topic) that never leave this machine: what is outside does not feed them.
   std::set<std::pair<std::string, std::string>> kept;
   /// Why ROS 2 and the other machines are not seen; empty if they are.
   std::string unseen;
 };
 
-/// @brief What the answers of CROM say, put together.
-/// @param components `crom::remote::ports()`.
-/// @param nodes, graph, top The JSON of `crom node list`, `crom graph` and `crom top`.
-/// @throws std::exception If one is not what CROM says.
-RosGraph make_ros_graph(
-  const std::vector<crom::remote::Component> & components, const std::string & nodes,
-  const std::string & graph, const std::string & top);
-
-/// @brief A graph as text, and back; nothing if the text is not a graph.
-std::string to_text(const RosGraph & graph);
-std::optional<RosGraph> ros_graph_from_text(const std::string & text);
-
-/// @brief Looks at the graph of the domain of a component. A look asks the other machines and
-/// may wait for them: outside a step only.
-class RosGraphLooker
-{
-public:
-  explicit RosGraphLooker(const crom::Component & component)
-  : component_(component), top_(component.system_watch()) {}
-
-  RosGraph look();
-
-private:
-  const crom::Component & component_;
-  crom::SystemWatch top_;
-};
+/// @brief Reads what `crom graph --json` says.
+/// @throws std::exception If it is not that.
+RosGraph read_ros_graph(const std::string & json);
 
 }  // namespace easynav
 

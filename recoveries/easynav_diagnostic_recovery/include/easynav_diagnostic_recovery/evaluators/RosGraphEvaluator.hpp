@@ -27,7 +27,6 @@
 #include <vector>
 
 #include "crom/crom.hpp"
-#include "crom/std_srvs/srv/trigger.hpp"
 
 #include "easynav_common/types/NavState.hpp"
 #include "easynav_diagnostic_recovery/RecoveryEvaluatorBase.hpp"
@@ -44,13 +43,13 @@ namespace easynav
  * - no velocity output (Twist or TwistStamped) has a reader outside EasyNav: nothing drives
  *   the robot. Tools that only watch ("ignored_consumers") do not count.
  *
- * What EasyNav reads and writes is discovered once per activation, in the first look after it:
+ * What EasyNav reads and writes is discovered once per activation:
  * its nodes are known by their names, in the namespace of this evaluator and on this machine.
  *
- * Looking at the graph may wait for other machines, which a step must not do. The program
- * `ros_graph_watcher`, run in the namespace of EasyNav, looks when it is asked: a step asks
- * and a later one takes the answer, at most a look every kLookPeriod. Without that program
- * nothing is known of the graph, and the diagnostic is WARN and says so.
+ * Looking at the graph may wait for other machines, which a step must not do: a step asks CROM
+ * for a view of the system and a later one takes it, at most one every kLookPeriod. When a look
+ * fails or does not come in kLookTimeout, the one before is not used either: the diagnostic is
+ * WARN and says so.
  *
  * WARN instead of ERROR during "startup_grace" seconds after the activation, and until a
  * problem has lasted "error_debounce" seconds. All its times are those of the wall: with a
@@ -61,18 +60,18 @@ class RosGraphEvaluator : public easynav_diagnostic_recovery::RecoveryEvaluatorB
 public:
   using WallTime = std::chrono::steady_clock::time_point;
 
-  /// @brief The least time between two looks: a look costs milliseconds, and asks every
-  /// machine of the domain.
+  /// @brief The least time between two looks: each costs milliseconds of a thread of CROM, and
+  /// asks every machine of the domain.
   static constexpr std::chrono::milliseconds kLookPeriod {1000};
-  /// @brief How long an answer may take (a machine that is silent takes seconds).
-  static constexpr std::chrono::seconds kAnswerTimeout {10};
+  /// @brief How long a look is waited for (a silent machine delays it).
+  static constexpr std::chrono::seconds kLookTimeout {5};
 
   RosGraphEvaluator() = default;
   ~RosGraphEvaluator() = default;
 
   void on_initialize() override;
 
-  /// @brief What EasyNav reads and writes is discovered again.
+  /// @brief What EasyNav reads and writes is discovered again. Outside a step.
   void on_activate() override;
 
   /// @brief Forgets it until the next activation.
@@ -95,6 +94,7 @@ private:
 
   struct Output
   {
+    std::string node;
     std::string topic;
     std::string type;
   };
@@ -111,18 +111,18 @@ private:
   {
     std::vector<Subscription> unfed_subscriptions;
     std::optional<Output> consumed;
+    std::string unseen;  ///< Why the rest of the graph is not seen; empty if it is.
   };
 
   void look(WallTime now);
-  Topology discover(const RosGraph & graph) const;
+  Topology discover() const;
   Report check(const Topology & topology, const RosGraph & graph) const;
+  std::set<std::string> types_of(const Topology & topology, const std::string & topic) const;
   std::vector<std::string> problems_of(const Topology & topology, const Report & report) const;
   bool is_ignored(const std::string & topic) const;
   bool is_ignored_consumer(const std::string & node) const;
   std::string describe_unfed(const std::vector<Subscription> & unfed) const;
   std::string ignored_topics_entry(const std::string & topic) const;
-
-  using Look = crom::std_srvs::srv::Trigger;
 
   /// @brief Topics that may have no writer: a full name, or the end of one.
   std::vector<std::string> ignored_topics_ {
@@ -134,13 +134,13 @@ private:
 
   std::string namespace_;               ///< With its last "/".
   std::set<std::string> easynav_nodes_;
-  std::optional<crom::Client<Look>> watcher_;
+  std::optional<crom::Manager> manager_;
 
   std::optional<WallTime> next_update_;
-  std::optional<WallTime> asked_at_;    ///< The last look asked.
-  bool waiting_ {false};                ///< Its answer has not come.
-  std::string failure_;                 ///< Why the last look could not be; empty if it was.
-  std::optional<RosGraph> graph_;       ///< The last look.
+  std::optional<crom::AskedRequest> request_;  ///< The look in flight.
+  std::optional<WallTime> asked_at_;    ///< When the last look was asked.
+  std::string failure_;                 ///< Why there is no look; empty while the first comes.
+  std::optional<Report> report_;        ///< What the last look says of EasyNav.
 
   bool active_ {false};
   WallTime activated_at_ {};

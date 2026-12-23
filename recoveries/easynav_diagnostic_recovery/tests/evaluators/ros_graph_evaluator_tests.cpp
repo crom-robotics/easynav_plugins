@@ -18,6 +18,8 @@
 /// \file
 /// \brief Tests of RosGraphEvaluator with CROM components: the official ones, and its own.
 
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <utility>
 
@@ -30,8 +32,6 @@ using namespace graph_testing;  // NOLINT
 class RosGraphEvaluatorTestCase : public RosGraphTest
 {
 protected:
-  void SetUp() override {watch();}
-
   /// EasyNav writes cmd_vel and a driver of another node reads it.
   void wire_velocity()
   {
@@ -233,7 +233,6 @@ TEST_F(RosGraphEvaluatorTestCase, IgnoredTopicsMatchInTheRootNamespace)
 {
   // Without a namespace, "goal_pose" must still match "/goal_pose".
   ns_ = "/";
-  watch();
   auto & system = component("system_node");
   writes<Twist>(system, "root_cmd_vel");
   reads<Twist>(component("root_base_driver"), "root_cmd_vel");
@@ -475,111 +474,97 @@ TEST_F(RosGraphEvaluatorTestCase, ItRunsAtItsRateByTheClockOfTheWall)
   EXPECT_LE(said, 11u);
 }
 
-// ---- Without who looks
+// ---- Looks that fail or are late
 
-class RosGraphWithoutWatcherTest : public RosGraphTest {};
-
-TEST_F(RosGraphWithoutWatcherTest, NobodyThatLooksIsSaidAndIsNotAnError)
+TEST_F(RosGraphEvaluatorTestCase, ALookIsNotTakenInTheUpdateThatAsksForIt)
 {
-  writes<Twist>(component("system_node"), "cmd_vel");
+  wire_velocity();
   start();
-  auto status = settled();
+  const auto status = update();
   EXPECT_EQ(status.level, DiagnosticStatus::WARN);
-  EXPECT_EQ(status.hardware_id, "ros_graph");
-  EXPECT_EQ(
-    status.message, "ROS graph not seen: nobody serves " + ns_ +
-    "/ros_graph/look (is ros_graph_watcher running?)");
+  EXPECT_EQ(status.message, "ROS graph not seen yet");
+}
 
-  // It may come later.
-  watch();
-  status = wait_for_level(DiagnosticStatus::ERROR);
+TEST_F(RosGraphEvaluatorTestCase, WhatWasSeenLongAgoIsNotTakenForWhatThereIs)
+{
+  // The loop stops for a while (a debugger, a machine that sleeps) and the driver dies.
+  writes<Twist>(component("system_node"), "cmd_vel");
+  auto driver = other("base_driver", "in", "cmd_vel", "Twist");
+  start();
+  ASSERT_EQ(wait_for_level(DiagnosticStatus::OK).level, DiagnosticStatus::OK) << update().message;
+  driver->end(SIGKILL);
+  std::this_thread::sleep_for(easynav::RosGraphEvaluator::kLookTimeout + 100ms);
+
+  auto status = update();
+  EXPECT_EQ(status.level, DiagnosticStatus::WARN);
+  EXPECT_EQ(status.message, "ROS graph not seen: no answer in 5 s");
+  status = wait_for([](const DiagnosticStatus & s) {return s.level != DiagnosticStatus::WARN;});
   EXPECT_EQ(status.level, DiagnosticStatus::ERROR) << status.message;
 }
 
-TEST_F(RosGraphWithoutWatcherTest, AWatcherThatDiesIsSaidAndMayComeBack)
+TEST_F(RosGraphEvaluatorTestCase, ALookThatFailsIsSaidAndAskedAgain)
 {
-  writes<Twist>(component("system_node"), "cmd_vel");
-  reads<Twist>(component("base_driver"), "cmd_vel");
-  watch();
+  wire_velocity();
   start();
   ASSERT_EQ(wait_for_level(DiagnosticStatus::OK).level, DiagnosticStatus::OK) << update().message;
 
-  watcher_->end(SIGKILL);
-  auto status = wait_for_level(DiagnosticStatus::WARN, 15000ms);
-  EXPECT_EQ(status.level, DiagnosticStatus::WARN) << status.message;
-  EXPECT_TRUE(contains(status.message, "ROS graph not seen")) << status.message;
+  // What CROM reads to answer cannot be read for a while.
+  const std::string dir = domain_.dir() + "/endpoints";
+  ASSERT_TRUE(std::filesystem::is_directory(dir));
+  std::filesystem::rename(dir, dir + "-away");
+  std::ofstream(dir) << "not a directory";
+  auto status = wait_for_level(DiagnosticStatus::WARN);
+  EXPECT_TRUE(contains(status.message, "ROS graph not seen: ")) << status.message;
 
-  watch();
-  status = wait_for_level(DiagnosticStatus::OK, 15000ms);
+  std::filesystem::remove(dir);
+  std::filesystem::rename(dir + "-away", dir);
+  status = wait_for_level(DiagnosticStatus::OK);
   EXPECT_EQ(status.level, DiagnosticStatus::OK) << status.message;
 }
 
-TEST_F(RosGraphWithoutWatcherTest, AWatcherThatDoesNotAnswerIsSaid)
+TEST_F(RosGraphEvaluatorTestCase, ItIsActivatedAndDeactivatedAtAnyMoment)
 {
-  writes<Twist>(component("system_node"), "cmd_vel");
-  reads<Twist>(component("base_driver"), "cmd_vel");
-  watch();
+  wire_velocity();
   start();
-  ASSERT_EQ(wait_for_level(DiagnosticStatus::OK).level, DiagnosticStatus::OK) << update().message;
-
-  watcher_->stop();
-  auto status = wait_for_level(DiagnosticStatus::WARN, 20000ms);
-  EXPECT_EQ(status.message, "ROS graph not seen: ros_graph_watcher does not answer");
-  watcher_->go_on();
-  status = wait_for_level(DiagnosticStatus::OK, 20000ms);
-  EXPECT_EQ(status.level, DiagnosticStatus::OK) << status.message;
-}
-
-TEST_F(RosGraphWithoutWatcherTest, AnAnswerThatIsNotAGraphIsSaid)
-{
-  using Look = crom::std_srvs::srv::Trigger;
-  auto server = component("not_a_watcher").serve<Look>(
-    easynav::kRosGraphService, easynav::ros_graph_options());
-  Look::Response answer;
-  const auto until_said = [&](const std::string & text) {
-      return wait_for(
-        [&](const DiagnosticStatus & s) {
-          server.serve([&](const Look::Request &) {return answer;});
-          return contains(s.message, text);
-        }).message;
-    };
-  start();
-  answer.success = true;
-  answer.message = "hello";
-  EXPECT_EQ(until_said("answer"), "ROS graph not seen: its answer is not a graph");
-  answer.success = false;
-  answer.message = "the domain is broken";
-  EXPECT_EQ(until_said("broken"), "ROS graph not seen: the domain is broken");
-}
-
-TEST_F(RosGraphWithoutWatcherTest, AWatcherEndsWellWhenItIsAskedTo)
-{
-  watch();
-  start();
-  wait_for([](const DiagnosticStatus & s) {return s.level == DiagnosticStatus::ERROR;});
-  const int status = watcher_->end(SIGINT);
-  EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << status;
-}
-
-TEST_F(RosGraphWithoutWatcherTest, AWatcherThatCannotStartEndsWithAnError)
-{
-  setenv("CROM_SHM_DIR", "/proc/no-such-domain", 1);
-  watch();
-  setenv("CROM_SHM_DIR", domain_.dir().c_str(), 1);
-  for (int i = 0; i < 500 && watcher_->running(); ++i) {
-    std::this_thread::sleep_for(10ms);
+  for (int i = 0; i < 20; ++i) {
+    update();
+    evaluator_->on_deactivate();
+    EXPECT_TRUE(contains(update().message, "node not activated"));
+    evaluator_->on_activate();
+    // The look asked before is not of this activation.
+    EXPECT_EQ(update().message, "ROS graph not seen yet");
   }
-  ASSERT_FALSE(watcher_->running());
-  const int status = watcher_->end(SIGKILL);
-  EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 1) << status;
+  EXPECT_EQ(wait_for_level(DiagnosticStatus::OK).level, DiagnosticStatus::OK);
+}
+
+TEST_F(RosGraphEvaluatorTestCase, ALocalNodeWithAnotherTypeIsAsIfItWereNotThere)
+{
+  auto & system = component("system_node");
+  writes<Twist>(system, "cmd_vel");
+  reads<Odometry>(system, "odom");
+  start();
+  ASSERT_EQ(wait_for_level(DiagnosticStatus::ERROR).level, DiagnosticStatus::ERROR);
+  // CROM does not let in a reader of another type; a writer, it does.
+  const auto driver = other("base_driver", "in", "cmd_vel", "TwistStamped");
+  const auto sensor = other("odom_source", "out", "odom", "Twist");
+  const auto deadline = std::chrono::steady_clock::now() + 10s;
+  while (driver->running() ||
+    !contains(recovery_->system_view("topic info", ns_ + "/odom"), "msg/Twist"))
+  {
+    ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+    std::this_thread::sleep_for(20ms);
+  }
+  const auto status = settled();
+  EXPECT_EQ(status.level, DiagnosticStatus::ERROR) << status.message;
+  EXPECT_TRUE(contains(status.message, "no subscriber for velocity output")) << status.message;
+  EXPECT_TRUE(contains(status.message, ns_ + "/odom [nav_msgs/Odometry]")) << status.message;
 }
 
 // ---- In the manager
 
-TEST_F(RosGraphWithoutWatcherTest, TheManagerLoadsItByItsName)
+TEST_F(RosGraphEvaluatorTestCase, TheManagerLoadsItByItsName)
 {
   ns_ = "/";
-  watch();
   crom::Component node(
     "recovery_node", "/", Parameters().set("recovery_manager.evaluator_types", Names{"graph"})
     .set("recovery_manager.graph.plugin", "easynav_diagnostic_recovery/RosGraphEvaluator")

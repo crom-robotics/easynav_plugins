@@ -19,8 +19,11 @@
 
 #include "easynav_diagnostic_recovery/evaluators/RosGraphEvaluator.hpp"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <chrono>
+#include <exception>
 #include <optional>
 #include <set>
 #include <string>
@@ -97,13 +100,14 @@ void RosGraphEvaluator::on_initialize()
   for (const char * node : kEasyNavNodes) {
     easynav_nodes_.insert(namespace_ + node);
   }
-  watcher_.emplace(get_component().client<Look>(kRosGraphService, ros_graph_options()));
+  manager_.emplace(get_component().manager());
 }
 
 void RosGraphEvaluator::on_activate()
 {
   on_deactivate();
   active_ = true;
+  topology_ = discover();
   activated_at_ = std::chrono::steady_clock::now();
 }
 
@@ -111,10 +115,10 @@ void RosGraphEvaluator::on_deactivate()
 {
   active_ = false;
   // A look asked before is not of the next activation: its answer is not taken.
-  waiting_ = false;
+  request_.reset();
   asked_at_.reset();
   failure_.clear();
-  graph_.reset();
+  report_.reset();
   topology_.reset();
   problem_since_.reset();
   next_update_.reset();
@@ -136,57 +140,72 @@ bool RosGraphEvaluator::is_time_to_update()
 
 void RosGraphEvaluator::look(WallTime now)
 {
-  if (waiting_) {
-    if (const auto answer = watcher_->answer()) {
-      waiting_ = false;
-      graph_ = answer->success ? ros_graph_from_text(answer->message) : std::nullopt;
-      failure_ = graph_ ? "" : answer->success ? "its answer is not a graph" : answer->message;
-    } else if (now - *asked_at_ >= kAnswerTimeout) {
-      waiting_ = false;
-      graph_.reset();
-      failure_ = "ros_graph_watcher does not answer";
+  // Neither the look in flight nor the last one tell how things are now.
+  if (asked_at_ && now - *asked_at_ >= kLookTimeout) {
+    request_.reset();
+    report_.reset();
+    failure_ = "no answer in " + std::to_string(kLookTimeout.count()) + " s";
+  }
+  if (request_) {
+    if (const auto outcome = request_->outcome()) {
+      request_.reset();
+      report_.reset();
+      try {
+        failure_ = outcome->done ? "" : outcome->why;
+        if (outcome->done) {report_ = check(*topology_, read_ros_graph(outcome->told));}
+      } catch (const std::exception & e) {
+        failure_ = e.what();
+      }
     }
   }
-  if (!watcher_->server_ready()) {
-    waiting_ = false;
-    asked_at_.reset();
-    graph_.reset();
-    failure_ = "nobody serves " + namespace_ + kRosGraphService +
-      " (is ros_graph_watcher running?)";
-  } else if (!waiting_ && (!asked_at_ || now - *asked_at_ >= kLookPeriod)) {
-    watcher_->call(Look::Request());
+  if (!request_ && (!asked_at_ || now - *asked_at_ >= kLookPeriod)) {
+    request_ = manager_->system_view("graph");
     asked_at_ = now;
-    waiting_ = true;
   }
 }
 
-RosGraphEvaluator::Topology RosGraphEvaluator::discover(const RosGraph & graph) const
+RosGraphEvaluator::Topology RosGraphEvaluator::discover() const
 {
+  const auto components = crom::remote::ports();
+  const auto self = std::find_if(
+    components.begin(), components.end(), [](const crom::remote::Component & component) {
+      return component.pid == static_cast<std::uint32_t>(getpid());
+    });
+
   Topology topology;
-  for (const char * name : kEasyNavNodes) {
-    if (graph.nodes.count(namespace_ + name) == 0) {
-      topology.missing_nodes.push_back(namespace_ + name);
+  std::set<std::string> present;
+  std::set<std::tuple<std::string, std::string, std::string, bool>> seen;
+  for (const auto & component : components) {
+    if (easynav_nodes_.count(component.node) == 0 || self == components.end() ||
+      component.machine != self->machine)
+    {
+      continue;
+    }
+    present.insert(component.node);
+    for (const auto & port : component.ports) {
+      const bool input = port.kind == "in";
+      // A node may read a topic twice (two of its plugins).
+      if ((!input && port.kind != "out") ||
+        !seen.emplace(component.node, port.current, port.ros_type, input).second)
+      {
+        continue;
+      }
+      if (input && !is_ignored(port.current)) {
+        topology.subscriptions.push_back({component.node, port.current, port.ros_type});
+      } else if (!input && (port.ros_type == kTwistType || port.ros_type == kTwistStampedType)) {
+        topology.velocity_outputs.push_back({component.node, port.current, port.ros_type});
+      }
     }
   }
-  std::set<std::tuple<std::string, std::string, std::string, bool>> seen;
-  for (const auto & endpoint : graph.endpoints) {
-    if (!endpoint.here || easynav_nodes_.count(endpoint.node) == 0) {continue;}
-    for (const auto & type : endpoint.types) {
-      // A node may read a topic twice (two of its plugins).
-      if (!seen.emplace(endpoint.node, endpoint.topic, type, endpoint.publisher).second) {continue;}
-      if (!endpoint.publisher) {
-        if (!is_ignored(endpoint.topic)) {
-          topology.subscriptions.push_back({endpoint.node, endpoint.topic, type});
-        }
-      } else if (type == kTwistType || type == kTwistStampedType) {
-        topology.velocity_outputs.push_back({endpoint.topic, type});
-      }
+  for (const char * name : kEasyNavNodes) {
+    if (present.count(namespace_ + name) == 0) {
+      topology.missing_nodes.push_back(namespace_ + name);
     }
   }
   get_component().info(
     "RosGraphEvaluator [%s]: discovered %zu subscriptions and %zu velocity outputs in %zu "
     "EasyNav nodes%s", get_plugin_name().c_str(), topology.subscriptions.size(),
-    topology.velocity_outputs.size(), easynav_nodes_.size() - topology.missing_nodes.size(),
+    topology.velocity_outputs.size(), present.size(),
     topology.missing_nodes.empty() ? "" :
     (" (missing: " + join(topology.missing_nodes, ", ") + ")").c_str());
   return topology;
@@ -215,16 +234,38 @@ bool RosGraphEvaluator::is_ignored_consumer(const std::string & node) const
     });
 }
 
+std::set<std::string> RosGraphEvaluator::types_of(
+  const Topology & topology, const std::string & topic) const
+{
+  std::set<std::string> types;
+  for (const auto & sub : topology.subscriptions) {
+    if (sub.topic == topic) {types.insert(sub.type);}
+  }
+  for (const auto & output : topology.velocity_outputs) {
+    if (output.topic == topic) {types.insert(output.type);}
+  }
+  return types;
+}
+
 RosGraphEvaluator::Report RosGraphEvaluator::check(
   const Topology & topology, const RosGraph & graph) const
 {
   Report report;
+  report.unseen = graph.unseen;
+  static const GraphTopic nothing;
+  const auto told_of = [&graph](const std::string & topic) -> const GraphTopic & {
+      const auto found = graph.topics.find(topic);
+      return found != graph.topics.end() ? found->second : nothing;
+    };
   for (const auto & sub : topology.subscriptions) {
     const bool kept = graph.kept.count({sub.node, sub.topic}) != 0;
+    const auto types = types_of(topology, sub.topic);
+    const GraphTopic & topic = told_of(sub.topic);
     const bool fed = std::any_of(
-      graph.endpoints.begin(), graph.endpoints.end(), [&](const GraphEndpoint & writer) {
-        return writer.publisher && writer.topic == sub.topic && writer.types.count(sub.type) != 0 &&
-               (writer.here || !kept);
+      topic.connections.begin(), topic.connections.end(), [&](const GraphConnection & c) {
+        return c.to.here && c.to.name == sub.node &&
+               !c.from.name.empty() && (c.from.here || !kept) &&
+               topic.may_have(c, sub.type, easynav_nodes_, types);
       });
     if (!fed) {
       report.unfed_subscriptions.push_back(sub);
@@ -232,12 +273,14 @@ RosGraphEvaluator::Report RosGraphEvaluator::check(
   }
   // A plugin of EasyNav that listens to its own cmd_vel does not move the robot.
   for (const auto & output : topology.velocity_outputs) {
+    const auto types = types_of(topology, output.topic);
+    const GraphTopic & topic = told_of(output.topic);
     const bool consumed = std::any_of(
-      graph.endpoints.begin(), graph.endpoints.end(), [&](const GraphEndpoint & reader) {
-        return !reader.publisher && reader.topic == output.topic &&
-               reader.types.count(output.type) != 0 &&
-               !(reader.here && easynav_nodes_.count(reader.node) != 0) &&
-               !is_ignored_consumer(reader.node);
+      topic.connections.begin(), topic.connections.end(), [&](const GraphConnection & c) {
+        return c.from.here && c.from.name == output.node &&
+               !c.to.name.empty() && !(c.to.here && easynav_nodes_.count(c.to.name) != 0) &&
+               !is_ignored_consumer(c.to.name) &&
+               topic.may_have(c, output.type, easynav_nodes_, types);
       });
     if (consumed) {
       report.consumed = output;
@@ -310,21 +353,17 @@ void RosGraphEvaluator::update(NavState & nav_state)
   if (active_) {
     look(now);
   }
-  if (!graph_) {
+  if (!report_) {
     // Nothing is known: neither well nor badly wired.
     problem_since_.reset();
     status.level = DiagnosticStatus::WARN;
     status.message = !active_ ? "ROS graph topology not discovered yet (node not activated)" :
-      failure_.empty() ? "ROS graph topology not discovered yet" :
+      failure_.empty() ? "ROS graph not seen yet" :
       "ROS graph not seen: " + failure_;
     publish_diagnostic(nav_state, status);
     return;
   }
-  if (!topology_) {
-    topology_ = discover(*graph_);
-  }
-
-  const Report report = check(*topology_, *graph_);
+  const Report & report = *report_;
   std::vector<std::string> problems = problems_of(*topology_, report);
 
   if (report.consumed) {
@@ -342,8 +381,8 @@ void RosGraphEvaluator::update(NavState & nav_state)
   }
 
   // Details only when something is wrong.
-  if (!graph_->unseen.empty()) {
-    problems.push_back("(" + graph_->unseen + ")");
+  if (!report.unseen.empty()) {
+    problems.push_back("(" + report.unseen + ")");
   }
   add_value(status, "unfed_subscriptions", std::to_string(report.unfed_subscriptions.size()));
   for (const auto & sub : report.unfed_subscriptions) {

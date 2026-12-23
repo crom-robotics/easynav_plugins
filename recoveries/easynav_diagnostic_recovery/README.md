@@ -53,7 +53,7 @@ Each plugin's parameters are under `recovery_manager.<type>.`. Every mitigation 
 | `easynav_diagnostic_recovery/NoPathEvaluator` | `ERROR` (`planner`) if there is a goal but the path has been empty for `debounce_duration` s (`WARN` until the first path, and while it is confirming): a planner may fail for one cycle and plan again at once. | `debounce_duration` (1.0) |
 | `easynav_diagnostic_recovery/ObstacleTooCloseEvaluator` | `ERROR` (`obstacle_proximity`) if the robot is stopped closer than `safe_distance` (from the robot center) to an obstacle (after `debounce_duration` s stopped). Points below `z_min_filter` or above the robot height (`robot_geometry`) are ignored. | `safe_distance` (0.6), `z_min_filter` (0.0), `debounce_duration` (0.2), `linear_velocity_epsilon` (0.02), `angular_velocity_epsilon` (0.05) |
 | `easynav_diagnostic_recovery/ControllerStuckEvaluator` | `ERROR` (`controller_stuck`) if commanded to move but not progressing (not while paused or during a protective stop). | `linear_velocity_threshold` (0.02), `progress_distance_threshold` (0.05), `stuck_time_threshold` (2.0) |
-| `easynav_diagnostic_recovery/RosGraphEvaluator` | `ERROR` (`ros_graph`) if an EasyNav subscription has no publisher, or its velocity output has no consumer; `WARN` while the graph is not seen. Needs [`ros_graph_watcher`](#the-graph). | `freq` (10.0), `startup_grace` (15.0), `error_debounce` (2.0), `ignored_topics`, `ignored_consumers` |
+| `easynav_diagnostic_recovery/RosGraphEvaluator` | `ERROR` (`ros_graph`) if an EasyNav subscription has no publisher, or its velocity output has no consumer; `WARN` while the graph is not seen. See [the graph](#the-graph). | `freq` (10.0), `startup_grace` (15.0), `error_debounce` (2.0), `ignored_topics`, `ignored_consumers` |
 | `easynav_diagnostic_recovery/SafetyChannelEvaluator` | `WARN` (`safety_channel`) during a protective stop of the safety channel, or with its status lost (`safety_status`, see `system_node`'s `safety.status.timeout`); `ERROR` once it lasts `max_stop_time` s. | `max_stop_time` (0: never `ERROR`) |
 | `easynav_diagnostic_recovery/SafeRetreatRecovery` | Handles `obstacle_proximity`: moves straight away until `safe_distance` (from the robot center): backward from an obstacle ahead, forward from one behind or beside (the other way if that one is blocked and the obstacle is beside). Fails, stopped, without perception or a clear way (`min_clearance` along its corridor). | `safe_distance` (0.6), `retreat_speed` (0.15), `min_clearance` (0.05), `z_min_filter` (0.0) |
 | `easynav_diagnostic_recovery/AdvanceRecovery` | Handles `controller_stuck`: moves forward a little. Gives up after `escalate_after` s of repeated attempts. | `advance_distance` (0.3), `advance_speed` (0.1), `escalate_after` (15.0), `episode_gap` (10.0) |
@@ -83,7 +83,7 @@ recovery_node:
         plugin: easynav_diagnostic_recovery/ControllerStuckEvaluator
       amcl_convergence:
         plugin: easynav_costmap_localizer/AmclConvergenceEvaluator
-      ros_graph:  # Only with ros_graph_watcher running
+      ros_graph:
         plugin: easynav_diagnostic_recovery/RosGraphEvaluator
       safety_channel:  # Only with system_node's safety.status.timeout
         plugin: easynav_diagnostic_recovery/SafetyChannelEvaluator
@@ -114,21 +114,15 @@ recovery_node:
 
 ## The graph
 
-`RosGraphEvaluator` needs a program that looks at the graph for it, in the namespace of EasyNav:
-
-```bash
-ros2 run easynav_diagnostic_recovery ros_graph_watcher --ros-args -r __ns:=/my_robot
-```
-
-Looking at the graph may wait for other machines, so CROM refuses it inside a step, where evaluators
-run. The program looks when it is asked (at most once per second) and sleeps the rest of the time.
+`RosGraphEvaluator` asks CROM for a view of the system at most once per second. It never waits for it:
+a thread of CROM looks, and a later cycle takes the answer.
 
 - It sees the CROM components of this machine and, through `cromd`, ROS 2 nodes and other machines.
-- Without `ros_graph_watcher`, the diagnostic is `WARN` and says so.
+- If a look fails or takes more than 5 s, the diagnostic is `WARN` and says so, until the next one.
 - Without `cromd` (or if it does not reach its router), only this machine is seen: what is outside
   counts as missing, and the message says why.
-- When several nodes outside use one topic with different types, CROM does not tell which has which:
-  any of them is taken as good.
+- When several nodes use one topic with different types, CROM does not tell which has which: any of
+  them is taken as good unless only one can have the wrong type.
 
 ## Writing a plugin
 

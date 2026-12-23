@@ -14,16 +14,13 @@
 // limitations under the License.
 
 /// \file
-/// \brief Implementation of what looks at the graph.
+/// \brief Implementation of what reads the graph.
 
 #include "easynav_diagnostic_recovery/evaluators/RosGraph.hpp"
 
 #include <algorithm>
-#include <iterator>
-#include <map>
 #include <optional>
 #include <set>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,187 +34,158 @@ namespace
 {
 
 using Json = nlohmann::json;
-using Types = std::set<std::string>;
 
-constexpr char kHeader[] = "ros_graph\t1";
+constexpr char kWrittenOutside[] = "  - written outside this machine by ";
+constexpr char kReadBy[] = "  - read by ";
 
-std::vector<std::string> split(const std::string & text, const std::string & separator)
+bool starts_with(const std::string & text, const std::string & start)
 {
-  std::vector<std::string> parts;
+  return text.compare(0, start.size(), start) == 0;
+}
+
+std::vector<std::string> list_of(const std::string & text)
+{
+  std::vector<std::string> items;
   std::size_t from = 0;
-  for (auto at = text.find(separator); at != std::string::npos; at = text.find(separator, from)) {
-    parts.push_back(text.substr(from, at - from));
-    from = at + separator.size();
+  for (auto at = text.find(", "); at != std::string::npos; at = text.find(", ", from)) {
+    items.push_back(text.substr(from, at - from));
+    from = at + 2;
   }
-  parts.push_back(text.substr(from));
-  return parts;
+  items.push_back(text.substr(from));
+  return items;
 }
 
-// "/node [ros2]", "/node [crom@host]": the name, and where it is; nothing if it is here.
-std::optional<std::pair<std::string, std::string>> outside_node(const std::string & label)
+// "/node", "/node [ros2]", "/node [crom@host]" or "(nobody) writes".
+GraphNode node_of(const std::string & label)
 {
-  const auto at = label.rfind(" [");
-  if (at == std::string::npos || label.back() != ']') {return std::nullopt;}
-  return std::make_pair(label.substr(0, at), label.substr(at + 2, label.size() - at - 3));
+  if (starts_with(label, "(nobody)")) {return {};}
+  const auto at = label.find(" [");
+  return {label.substr(0, at), at == std::string::npos};
 }
 
-// A line of text: what reads it back splits it by tabs and lines.
-std::string one_line(std::string text)
+std::size_t outside_in(const std::string & labels)
 {
-  std::replace_if(
-    text.begin(), text.end(), [](char c) {return c == '\n' || c == '\t' || c == '\r';}, ' ');
-  return text;
+  const auto all = list_of(labels);
+  return std::count_if(
+    all.begin(), all.end(), [](const std::string & label) {
+      return !node_of(label).name.empty() && !node_of(label).here;
+    });
+}
+
+struct Heading
+{
+  std::string topic;
+  GraphConnection connection;
+  std::set<std::string> types;
+};
+
+// "/topic [a/msg/A, b/msg/B]: /writer -> /reader via shm"; nothing if it is another line.
+std::optional<Heading> heading_of(const std::string & line)
+{
+  const auto types = line.find(" [");
+  const auto from = line.find("]: ");
+  const auto to = line.find(" -> ");
+  const auto via = line.rfind(" via ");
+  if (line.empty() || line.front() != '/' || via == std::string::npos || types > from ||
+    from > to || to > via)
+  {
+    return std::nullopt;
+  }
+  Heading heading;
+  heading.topic = line.substr(0, types);
+  heading.connection.from = node_of(line.substr(from + 3, to - from - 3));
+  heading.connection.to = node_of(line.substr(to + 4, via - to - 4));
+  heading.connection.in_memory = line.substr(via + 5) == "shm";
+  const auto listed = list_of(line.substr(types + 2, from - types - 2));
+  heading.types.insert(listed.begin(), listed.end());
+  return heading;
 }
 
 }  // namespace
 
-RosGraph make_ros_graph(
-  const std::vector<crom::remote::Component> & components, const std::string & nodes,
-  const std::string & graph, const std::string & top)
+bool GraphTopic::may_have(
+  const GraphConnection & connection, const std::string & type,
+  const std::set<std::string> & known, const std::set<std::string> & known_types) const
 {
-  RosGraph out;
-  const Json graph_said = Json::parse(graph);
-  const Json nodes_said = Json::parse(nodes);
-  const Json top_said = Json::parse(top);
-
-  for (const auto & node : nodes_said.at("nodes")) {
-    if (node.at("machine").is_string() && node.at("machine") == "local") {
-      out.nodes.insert(node.at("name").get<std::string>());
-    }
-  }
-
-  // Every component says its topics with their types; those of this machine come first.
-  const std::string this_machine = components.empty() ? std::string() : components.front().machine;
-  std::map<std::string, Types> crom_types;                            // By topic.
-  std::map<std::string, std::size_t> crom_outside;                    // Endpoints, by topic.
-  std::map<std::pair<std::string, std::string>, Types> crom_readers;  // By (label, topic).
-  for (const auto & component : components) {
-    const bool here = component.machine == this_machine && out.nodes.count(component.node) != 0;
-    for (const auto & port : component.ports) {
-      if (port.kind != "in" && port.kind != "out") {continue;}
-      crom_types[port.current].insert(port.ros_type);
-      if (here) {
-        out.endpoints.push_back(
-          {component.node, port.current, {port.ros_type}, port.kind == "out", true});
-        continue;
-      }
-      ++crom_outside[port.current];
-      if (port.kind == "in") {
-        crom_readers[{component.node + " [crom@" + component.machine + "]", port.current}].insert(
-          port.ros_type);
+  if (types.count(type) == 0) {return false;}
+  const bool all_known = std::includes(
+    known_types.begin(), known_types.end(), types.begin(), types.end());
+  if (connection.in_memory || types.size() == 1 || all_known || leftovers) {return true;}
+  // Somebody has another type: it is this one, if there is nobody else.
+  std::set<std::string> unknown_here;
+  std::set<std::string> in_memory;
+  for (const auto & other : connections) {
+    for (const GraphNode & node : {other.from, other.to}) {
+      if (node.here && known.count(node.name) == 0) {
+        (other.in_memory ? in_memory : unknown_here).insert(node.name);
       }
     }
   }
-
-  // Of what is outside, CROM says how many write and read each topic and the types of the
-  // whole topic, not the type of each one: it is worked out when only one can have it.
-  std::map<std::string, Types> outside_types;
-  for (const auto & topic : top_said.at("topics")) {
-    const auto name = topic.at("topic").get<std::string>();
-    const auto writers = topic.at("outside_writers").get<std::size_t>();
-    const auto readers = topic.at("outside_readers").get<std::size_t>();
-    if (writers + readers == 0) {continue;}
-    const auto listed = split(topic.at("type").get<std::string>(), ", ");
-    Types types(listed.begin(), listed.end());
-    Types unclaimed;
-    const Types & claimed = crom_types[name];
-    std::set_difference(
-      types.begin(), types.end(), claimed.begin(), claimed.end(),
-      std::inserter(unclaimed, unclaimed.end()));
-    const std::size_t others = writers + readers - std::min(writers + readers, crom_outside[name]);
-    if (others == 1 && !unclaimed.empty()) {
-      types = unclaimed;
-    }
-    outside_types[name] = types;
-    if (writers > 0) {
-      out.endpoints.push_back({"", name, types, true, false});
-    }
+  for (const auto & node : in_memory) {
+    unknown_here.erase(node);
   }
-
-  // Who reads outside what is written here, and what is kept on this machine.
-  std::set<std::pair<std::string, std::string>> readers_seen;
-  for (const auto & connection : graph_said.at("connections")) {
-    const auto topic = connection.at("topic").get<std::string>();
-    const auto from = connection.at("from").get<std::string>();
-    const auto to = connection.at("to").get<std::string>();
-    if (connection.at("via") == "kept") {
-      out.kept.emplace(outside_node(from) ? to : from, topic);
-      continue;
-    }
-    const auto reader = outside_node(to);
-    if (!reader || !readers_seen.emplace(to, topic).second) {continue;}
-    const auto told = crom_readers.find({to, topic});
-    out.endpoints.push_back(
-      {reader->first, topic, told != crom_readers.end() ? told->second : outside_types[topic],
-        false, false});
-  }
-
-  if (!graph_said.at("daemon").get<bool>()) {
-    out.unseen = "cromd is not running: ROS 2 nodes and other machines are not seen";
-  } else if (graph_said.at("unreached").is_string()) {
-    out.unseen = one_line(graph_said.at("unreached").get<std::string>());
-  }
-  return out;
+  return outside + unknown_here.size() > 1;
 }
 
-std::string to_text(const RosGraph & graph)
+RosGraph read_ros_graph(const std::string & json)
 {
-  std::ostringstream out;
-  out << kHeader << '\n';
-  for (const auto & node : graph.nodes) {
-    out << "node\t" << node << '\n';
-  }
-  for (const auto & [node, topic] : graph.kept) {
-    out << "kept\t" << node << '\t' << topic << '\n';
-  }
-  for (const auto & endpoint : graph.endpoints) {
-    out << (endpoint.publisher ? "out" : "in") << '\t' << (endpoint.here ? "here" : "outside") <<
-      '\t' << endpoint.node << '\t' << endpoint.topic;
-    for (const auto & type : endpoint.types) {
-      out << '\t' << type;
-    }
-    out << '\n';
-  }
-  if (!graph.unseen.empty()) {
-    out << "unseen\t" << one_line(graph.unseen) << '\n';
-  }
-  // Last: a text cut short is not a graph.
-  out << "end\n";
-  return out.str();
-}
-
-std::optional<RosGraph> ros_graph_from_text(const std::string & text)
-{
-  std::istringstream lines(text);
-  std::string line;
-  if (!std::getline(lines, line) || line != kHeader) {return std::nullopt;}
   RosGraph graph;
-  while (std::getline(lines, line)) {
-    if (line == "end") {return graph;}
-    const auto fields = split(line, "\t");
-    const std::string & what = fields[0];
-    if (what == "node" && fields.size() == 2) {
-      graph.nodes.insert(fields[1]);
-    } else if (what == "kept" && fields.size() == 3) {
-      graph.kept.emplace(fields[1], fields[2]);
-    } else if (what == "unseen" && fields.size() == 2) {
-      graph.unseen = fields[1];
-    } else if ((what == "in" || what == "out") && fields.size() >= 4) {
-      graph.endpoints.push_back(
-        {fields[2], fields[3], Types(fields.begin() + 4, fields.end()), what == "out",
-          fields[1] == "here"});
-    } else {
-      return std::nullopt;
+  const Json said = Json::parse(json);
+
+  std::set<std::string> dead;
+  for (const auto & box : said.at("boxes")) {
+    const auto & lines = box.at("lines");
+    if (box.at("kind") == "component" && lines.size() > 1 && lines.at(1) == "dead") {
+      dead.insert(box.at("id").get<std::string>());
     }
   }
-  return std::nullopt;
-}
 
-RosGraph RosGraphLooker::look()
-{
-  return make_ros_graph(
-    crom::remote::ports(), component_.system_view("node list"), component_.system_view("graph"),
-    top_.look());
+  // Links between the same two nodes are one, with a heading in its detail for each topic,
+  // followed by what is said of the topic.
+  for (const auto & link : said.at("links")) {
+    if (link.at("kind") != "topic") {continue;}
+    GraphTopic * topic = nullptr;
+    for (const auto & entry : link.at("detail")) {
+      const auto & line = entry.get_ref<const std::string &>();
+      if (!starts_with(line, "  ")) {
+        topic = nullptr;
+        const auto heading = heading_of(line);
+        if (!heading) {continue;}
+        const auto & connection = heading->connection;
+        topic = &graph.topics[heading->topic];
+        topic->types = heading->types;
+        topic->outside = 0;  // Said again for every connection of the topic.
+        if (dead.count(connection.from.name) == 0 && dead.count(connection.to.name) == 0) {
+          topic->connections.push_back(connection);
+        }
+      } else if (topic == nullptr || topic->types.size() < 2) {
+        continue;  // The rest only matters when the types do not agree.
+      } else if (starts_with(line, "  on ")) {
+        topic = nullptr;  // What another machine says of it.
+      } else if (starts_with(line, kWrittenOutside)) {
+        topic->outside += outside_in(line.substr(sizeof(kWrittenOutside) - 1));
+      } else if (starts_with(line, kReadBy)) {
+        topic->outside += outside_in(line.substr(sizeof(kReadBy) - 1));
+      } else if (starts_with(line, "  ! writer ") && line.find(" is gone") != std::string::npos) {
+        topic->leftovers = true;
+      }
+    }
+  }
+
+  for (const auto & connection : said.at("connections")) {
+    if (connection.at("via") == "kept") {
+      const auto from = node_of(connection.at("from").get<std::string>());
+      const auto to = node_of(connection.at("to").get<std::string>());
+      graph.kept.emplace(from.here ? from.name : to.name, connection.at("topic"));
+    }
+  }
+
+  if (!said.at("daemon").get<bool>()) {
+    graph.unseen = "cromd is not running: ROS 2 nodes and other machines are not seen";
+  } else if (said.at("unreached").is_string()) {
+    graph.unseen = said.at("unreached").get<std::string>();
+  }
+  return graph;
 }
 
 }  // namespace easynav

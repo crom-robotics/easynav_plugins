@@ -13,25 +13,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/// \file
 
 /// \file
-/// \brief Tests of what is made of the answers of CROM: which are given as text, so that
-/// machines and nodes that are not here can be in them.
+/// \brief Tests of what is read of the answer of CROM: given as text, so that machines and
+/// nodes that are not here can be in it.
 
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gtest/gtest.h"
 
 #include "easynav_diagnostic_recovery/evaluators/RosGraph.hpp"
 
-using easynav::GraphEndpoint;
 using easynav::RosGraph;
-using easynav::make_ros_graph;
-using easynav::ros_graph_from_text;
-using easynav::to_text;
+using easynav::read_ros_graph;
 using Types = std::set<std::string>;
 
 namespace
@@ -39,206 +36,227 @@ namespace
 
 constexpr char kOdom[] = "nav_msgs/msg/Odometry";
 constexpr char kTwist[] = "geometry_msgs/msg/Twist";
-constexpr char kStamped[] = "geometry_msgs/msg/TwistStamped";
-constexpr char kSystemHere[] =
-  R"({"nodes":[{"name":"/system_node","origin":"crom","machine":"local"},
-      {"name":"/far","origin":"crom","machine":"robot2"},
-      {"name":"/rviz","origin":"ros2","machine":null}]})";
+constexpr char kBoth[] = "geometry_msgs/msg/Twist, nav_msgs/msg/Odometry";
 
-crom::remote::Component component(
-  const std::string & machine, const std::string & node,
-  const std::vector<crom::remote::Port> & ports)
+std::string list(const std::vector<std::string> & items)
 {
-  return {node, 1, ports, machine};
+  std::string all;
+  for (const auto & item : items) {
+    all += (all.empty() ? "" : ",") + item;
+  }
+  return "[" + all + "]";
 }
 
-crom::remote::Port port(
-  const std::string & kind, const std::string & topic, const std::string & type)
+std::string text(const std::string & t) {return "\"" + t + "\"";}
+
+std::string told_link(const std::vector<std::string> & detail, const std::string & kind = "topic")
 {
-  return {kind == "out", topic, topic, type, kind};
+  std::vector<std::string> lines;
+  for (const auto & line : detail) {
+    lines.push_back(text(line));
+  }
+  return R"({"kind":)" + text(kind) + R"(,"detail":)" + list(lines) + "}";
 }
 
-std::string topic(const std::string & name, const std::string & types, int writers, int readers)
+std::string box(const std::string & id, const std::string & second)
 {
-  return R"({"topic":")" + name + R"(","type":")" + types + R"(","outside_writers":)" +
-         std::to_string(writers) + R"(,"outside_readers":)" + std::to_string(readers) + "}";
+  return R"({"kind":"component","id":)" + text(id) + R"(,"lines":[)" + text(id) + "," +
+         text(second) + "]}";
 }
 
-std::string top(const std::string & topics) {return R"({"topics":[)" + topics + "]}";}
-
-std::string graph(
-  const std::string & connections, const std::string & daemon = "true",
+std::string answer(
+  const std::vector<std::string> & links, const std::vector<std::string> & boxes = {},
+  const std::vector<std::string> & connections = {}, const std::string & daemon = "true",
   const std::string & unreached = "null")
 {
-  return R"({"daemon":)" + daemon + R"(,"unreached":)" + unreached + R"(,"connections":[)" +
-         connections + "]}";
+  return R"({"daemon":)" + daemon + R"(,"unreached":)" + unreached + R"(,"boxes":)" +
+         list(boxes) + R"(,"links":)" + list(links) + R"(,"connections":)" + list(connections) +
+         "}";
 }
 
-std::string connection(
-  const std::string & from, const std::string & topic, const std::string & to,
+std::string heading(
+  const std::string & types, const std::string & from, const std::string & to,
   const std::string & via)
 {
-  return R"({"from":")" + from + R"(","topic":")" + topic + R"(","to":")" + to +
-         R"(","via":")" + via + R"("})";
+  return "/t [" + types + "]: " + from + " -> " + to + " via " + via;
 }
 
-// The endpoints that are not here, writers or readers.
-std::vector<GraphEndpoint> outside(const RosGraph & graph, bool publisher)
+// Whether the first connection may have Odometry at its other end, seen from /me.
+bool odometry_at_the_other_end(const RosGraph & graph, const Types & known_types = {kOdom})
 {
-  std::vector<GraphEndpoint> found;
-  for (const auto & endpoint : graph.endpoints) {
-    if (!endpoint.here && endpoint.publisher == publisher) {found.push_back(endpoint);}
-  }
-  return found;
+  const auto & topic = graph.topics.at("/t");
+  return topic.may_have(topic.connections.at(0), kOdom, {"/me"}, known_types);
 }
 
 }  // namespace
 
-TEST(RosGraphTest, WhatIsHereIsToldWithItsTypes)
-{
-  const auto made = make_ros_graph(
-    {component("robot", "/system_node", {port("in", "/odom", kOdom), port("out", "/cmd", kTwist),
-        port("server", "/plan", "x/srv/Y"), port("action_client", "/go", "x/action/Z")})},
-    kSystemHere, graph("", "false"), top(""));
-  EXPECT_EQ(made.nodes, (std::set<std::string>{"/system_node"}));
-  ASSERT_EQ(made.endpoints.size(), 2u);
-  EXPECT_EQ(made.endpoints[0].topic, "/odom");
-  EXPECT_FALSE(made.endpoints[0].publisher);
-  EXPECT_TRUE(made.endpoints[0].here);
-  EXPECT_EQ(made.endpoints[0].types, (Types{kOdom}));
-  EXPECT_TRUE(made.endpoints[1].publisher);
-  EXPECT_EQ(made.unseen, "cromd is not running: ROS 2 nodes and other machines are not seen");
-}
-
 TEST(RosGraphTest, NothingAtAllIsAnEmptyGraph)
 {
-  const auto made = make_ros_graph({}, R"({"nodes":[]})", graph(""), top(""));
-  EXPECT_TRUE(made.nodes.empty());
-  EXPECT_TRUE(made.endpoints.empty());
-  EXPECT_TRUE(made.unseen.empty());
+  const auto graph = read_ros_graph(answer({}));
+  EXPECT_TRUE(graph.topics.empty());
+  EXPECT_TRUE(graph.kept.empty());
+  EXPECT_TRUE(graph.unseen.empty());
 }
 
-TEST(RosGraphTest, TheTypeOfTheOnlyNodeOutsideIsWorkedOut)
+TEST(RosGraphTest, EveryTopicOfALinkIsAConnection)
 {
-  // It writes the topic with a type nobody here has: it does not feed who reads it here.
-  const auto made = make_ros_graph(
-    {component("robot", "/system_node", {port("in", "/odom", kOdom)})}, kSystemHere, graph(""),
-    top(topic("/odom", std::string(kTwist) + ", " + kOdom, 1, 0)));
-  const auto writers = outside(made, true);
-  ASSERT_EQ(writers.size(), 1u);
-  EXPECT_EQ(writers[0].types, (Types{kTwist}));
-  EXPECT_EQ(writers[0].node, "");
+  const auto graph = read_ros_graph(
+    answer(
+      {told_link(
+          {"/a [x/msg/X]: /w -> /r via shm", "  10 Hz of data", "",
+            "/b [y/msg/Y]: /w -> /r via -", "  has not read it yet"}),
+        told_link({"/go: action, /c asks /s"}, "action"),
+        told_link({"/not a heading", "/x [y]: z"})}));
+  ASSERT_EQ(graph.topics.size(), 2u);
+  const auto & a = graph.topics.at("/a").connections;
+  const auto & b = graph.topics.at("/b").connections;
+  ASSERT_EQ(a.size(), 1u);
+  EXPECT_EQ(a[0].from.name, "/w");
+  EXPECT_EQ(a[0].to.name, "/r");
+  EXPECT_TRUE(a[0].in_memory);
+  ASSERT_EQ(b.size(), 1u);
+  EXPECT_FALSE(b[0].in_memory);
+  EXPECT_EQ(graph.topics.at("/b").types, (Types{"y/msg/Y"}));
 }
 
-TEST(RosGraphTest, WithSeveralNodesOutsideAnyTypeIsPossible)
+TEST(RosGraphTest, ItTellsWhoIsHereWhoIsOutsideAndNobody)
 {
-  const auto made = make_ros_graph(
-    {component("robot", "/system_node", {port("in", "/odom", kOdom)})}, kSystemHere, graph(""),
-    top(topic("/odom", std::string(kTwist) + ", " + kOdom, 1, 1)));
-  ASSERT_EQ(outside(made, true).size(), 1u);
-  EXPECT_EQ(outside(made, true)[0].types, (Types{kTwist, kOdom}));
+  const auto graph = read_ros_graph(
+    answer(
+      {told_link({heading(kOdom, "(nobody) writes", "/r", "-")}),
+        told_link({heading(kOdom, "/n [ros2]", "/r", "cromd")}),
+        told_link({heading(kOdom, "/w", "/far [crom@robot2]", "cromd")}),
+        told_link({heading(kOdom, "(pid 12)", "/r", "shm")})}));
+  const auto & connections = graph.topics.at("/t").connections;
+  ASSERT_EQ(connections.size(), 4u);
+  EXPECT_TRUE(connections[0].from.name.empty());
+  EXPECT_EQ(connections[1].from.name, "/n");
+  EXPECT_FALSE(connections[1].from.here);
+  EXPECT_TRUE(connections[1].to.here);
+  EXPECT_EQ(connections[2].to.name, "/far");
+  EXPECT_FALSE(connections[2].to.here);
+  // A writer whose name is not known is somebody.
+  EXPECT_FALSE(connections[3].from.name.empty());
 }
 
-TEST(RosGraphTest, ReadersOutsideAreNamedOnceAndTheirTypeIsKnownIfTheyAreOfCrom)
+TEST(RosGraphTest, ADeadComponentIsNotConnected)
 {
-  const auto made = make_ros_graph(
-    {component("robot", "/system_node", {port("out", "/cmd", kTwist)}),
-      component("robot2", "/far", {port("in", "/cmd", kStamped)})},
-    kSystemHere,
-    graph(
-      connection("/system_node", "/cmd", "/far [crom@robot2]", "cromd") + "," +
-      connection("/system_node", "/cmd", "/far [crom@robot2]", "cromd") + "," +
-      connection("/system_node", "/cmd", "/base [ros2]", "cromd") + "," +
-      connection("/system_node", "/cmd", "(nobody)", "-") + "," +
-      connection("/system_node", "/cmd", "/logger", "shm")),
-    top(topic("/cmd", std::string(kTwist) + ", " + kStamped, 0, 2)));
-  const auto readers = outside(made, false);
-  ASSERT_EQ(readers.size(), 2u);
-  EXPECT_EQ(readers[0].node, "/far");
-  EXPECT_EQ(readers[0].types, (Types{kStamped}));
-  EXPECT_EQ(readers[1].node, "/base");
-  EXPECT_EQ(readers[1].types.count(kTwist), 1u);
+  const auto graph = read_ros_graph(
+    answer(
+      {told_link({heading(kOdom, "/w", "/me", "-")}),
+        told_link({heading(kOdom, "/me", "/w2", "-")})},
+      {box("/w", "dead"), box("/me", "running 10 Hz")}));
+  const auto & connections = graph.topics.at("/t").connections;
+  ASSERT_EQ(connections.size(), 1u);
+  EXPECT_EQ(connections[0].to.name, "/w2");
 }
 
-TEST(RosGraphTest, ANodeOfAnotherMachineIsNotHereEvenWithTheSameName)
+TEST(RosGraphTest, WithOneTypeEverybodyHasIt)
 {
-  const auto made = make_ros_graph(
-    {component("robot", "/system_node", {port("out", "/cmd", kTwist)}),
-      component("robot2", "/system_node", {port("in", "/cmd", kTwist)})},
-    kSystemHere, graph(connection("/system_node", "/cmd", "/system_node [crom@robot2]", "cromd")),
-    top(topic("/cmd", kTwist, 0, 1)));
-  ASSERT_EQ(made.endpoints.size(), 2u);
-  EXPECT_TRUE(made.endpoints[0].here);
-  EXPECT_FALSE(made.endpoints[1].here);
+  const auto graph = read_ros_graph(answer({told_link({heading(kOdom, "/n [ros2]", "/me", "-")})}));
+  EXPECT_TRUE(odometry_at_the_other_end(graph));
+  EXPECT_FALSE(graph.topics.at("/t").may_have(
+      graph.topics.at("/t").connections[0], kTwist, {"/me"}, {kTwist}));
+}
+
+TEST(RosGraphTest, TheOnlyOneOutsideHasTheOtherType)
+{
+  const auto graph = read_ros_graph(
+    answer(
+      {told_link(
+          {heading(kBoth, "/n [ros2]", "/me", "-"),
+            "  - written outside this machine by /n [ros2]", "  - read by /me"})}));
+  EXPECT_FALSE(odometry_at_the_other_end(graph));
+  // Unless who asks has both.
+  EXPECT_TRUE(odometry_at_the_other_end(graph, {kOdom, kTwist}));
+}
+
+TEST(RosGraphTest, WithSeveralOutsideAnyOfThemMayHaveIt)
+{
+  for (const auto & others : std::vector<std::pair<std::string, std::string>>{
+    {"/n [ros2], /m [ros2]", "/me"}, {"/n [ros2]", "/me, /rviz [ros2]"},
+    {"/n [ros2]", "/me, /far [crom@robot2]"}})
+  {
+    const auto graph = read_ros_graph(
+      answer(
+        {told_link(
+            {heading(kBoth, "/n [ros2]", "/me", "cromd"),
+              "  - written outside this machine by " + others.first,
+              "  - read by " + others.second})}));
+    EXPECT_TRUE(odometry_at_the_other_end(graph)) << others.first << "; " << others.second;
+  }
+}
+
+TEST(RosGraphTest, WhatAnotherMachineSaysOfATopicIsNotCounted)
+{
+  const auto graph = read_ros_graph(
+    answer(
+      {told_link(
+          {heading(kBoth, "/n [crom@robot2]", "/me", "-"),
+            "  - written outside this machine by /n [crom@robot2]", "  - read by /me",
+            "  on crom@robot2:", "  - read by /me [crom@robot], /x [ros2]"})}));
+  EXPECT_FALSE(odometry_at_the_other_end(graph));
+}
+
+TEST(RosGraphTest, OneHereMayHaveTheOtherTypeToo)
+{
+  // One reader in memory has the type of its writer: the one outside has the other.
+  const std::string facts = "  - read by /log, /n [ros2]";
+  const auto shared = read_ros_graph(
+    answer(
+      {told_link({heading(kBoth, "/me", "/n [ros2]", "cromd"), facts}),
+        told_link({heading(kBoth, "/me", "/log", "shm"), facts})}));
+  EXPECT_FALSE(odometry_at_the_other_end(shared));
+  const auto & topic = shared.topics.at("/t");
+  EXPECT_TRUE(topic.may_have(topic.connections[1], kOdom, {"/me"}, {kOdom}));
+  // One that has read nothing may be the one with the other type.
+  const auto unread = read_ros_graph(
+    answer(
+      {told_link({heading(kBoth, "/me", "/n [ros2]", "cromd"), facts}),
+        told_link({heading(kBoth, "/me", "/log", "-"), facts})}));
+  EXPECT_TRUE(odometry_at_the_other_end(unread));
+}
+
+TEST(RosGraphTest, ATypeMayBeOfAWriterThatIsGone)
+{
+  const auto graph = read_ros_graph(
+    answer(
+      {told_link(
+          {heading(kBoth, "/n [ros2]", "/me", "cromd"),
+            "  ! writer /old (pid 7) is gone; it never published",
+            "  - written outside this machine by /n [ros2]"})}));
+  EXPECT_TRUE(odometry_at_the_other_end(graph));
 }
 
 TEST(RosGraphTest, WhatIsKeptOnThisMachineIsSaid)
 {
-  const auto made = make_ros_graph(
-    {component("robot", "/system_node", {port("in", "/odom", kOdom), port("out", "/cmd", kTwist)})},
-    kSystemHere,
-    graph(
-      connection("/odom_source [ros2]", "/odom", "/system_node", "kept") + "," +
-      connection("/system_node", "/cmd", "/base [ros2]", "kept")),
-    top(topic("/odom", kOdom, 1, 0) + "," + topic("/cmd", kTwist, 0, 1)));
+  const auto connection = [](const std::string & from, const std::string & to) {
+      return R"({"from":)" + text(from) + R"(,"topic":"/t","to":)" + text(to) +
+             R"(,"via":"kept"})";
+    };
+  const auto graph = read_ros_graph(
+    answer(
+      {told_link({"/t: /n [ros2] -> /me, kept on this machine", "  - read by /me"})}, {},
+      {connection("/n [ros2]", "/me"), connection("/out", "/n [ros2]")}));
+  EXPECT_TRUE(graph.topics.empty());
   EXPECT_EQ(
-    made.kept, (std::set<std::pair<std::string, std::string>>{
-    {"/system_node", "/odom"}, {"/system_node", "/cmd"}}));
-  EXPECT_TRUE(outside(made, false).empty());
+    graph.kept, (std::set<std::pair<std::string, std::string>>{{"/me", "/t"}, {"/out", "/t"}}));
 }
 
-TEST(RosGraphTest, ADaemonOutOfReachOfItsRouterIsSaidInOneLine)
+TEST(RosGraphTest, WhyTheRestIsNotSeenIsSaid)
 {
-  const auto made = make_ros_graph(
-    {}, R"({"nodes":[]})", graph("", "true", R"("no router\nat all")"), top(""));
-  EXPECT_EQ(made.unseen, "no router at all");
+  EXPECT_EQ(
+    read_ros_graph(answer({}, {}, {}, "false")).unseen,
+    "cromd is not running: ROS 2 nodes and other machines are not seen");
+  EXPECT_EQ(read_ros_graph(answer({}, {}, {}, "true", text("no router"))).unseen, "no router");
 }
 
 TEST(RosGraphTest, AnAnswerThatIsNotAsExpectedIsAnError)
 {
-  const std::string nodes = R"({"nodes":[]})";
-  EXPECT_ANY_THROW(make_ros_graph({}, "", graph(""), top("")));
-  EXPECT_ANY_THROW(make_ros_graph({}, "{}", graph(""), top("")));
-  EXPECT_ANY_THROW(make_ros_graph({}, nodes, "[]", top("")));
-  EXPECT_ANY_THROW(make_ros_graph({}, nodes, graph(""), R"({"topics":[{}]})"));
-}
-
-TEST(RosGraphTest, ItGoesAndComesBackAsText)
-{
-  RosGraph said;
-  said.nodes = {"/a", "/b"};
-  said.kept = {{"/a", "/t"}};
-  said.unseen = "two\nlines\tand a tab";
-  said.endpoints = {
-    {"/a", "/t", {kOdom}, true, true}, {"", "/u", {kOdom, kTwist}, true, false},
-    {"/c", "/v", {}, false, false}};
-  const auto read = ros_graph_from_text(to_text(said));
-  ASSERT_TRUE(read.has_value());
-  EXPECT_EQ(read->nodes, said.nodes);
-  EXPECT_EQ(read->kept, said.kept);
-  EXPECT_EQ(read->unseen, "two lines and a tab");
-  ASSERT_EQ(read->endpoints.size(), said.endpoints.size());
-  for (std::size_t i = 0; i < said.endpoints.size(); ++i) {
-    EXPECT_EQ(read->endpoints[i].node, said.endpoints[i].node);
-    EXPECT_EQ(read->endpoints[i].topic, said.endpoints[i].topic);
-    EXPECT_EQ(read->endpoints[i].types, said.endpoints[i].types);
-    EXPECT_EQ(read->endpoints[i].publisher, said.endpoints[i].publisher);
-    EXPECT_EQ(read->endpoints[i].here, said.endpoints[i].here);
+  for (const char * bad : {"", "{}", "[]", "hello", R"({"boxes":[],"links":[{}]})",
+      R"({"boxes":[],"links":[{"kind":"topic","detail":[3]}]})",
+      R"({"boxes":[],"links":[],"connections":[]})"})
+  {
+    EXPECT_ANY_THROW(read_ros_graph(bad)) << bad;
   }
-}
-
-TEST(RosGraphTest, ATextThatIsNotAWholeGraphIsRefused)
-{
-  RosGraph said;
-  said.nodes = {"/a"};
-  said.endpoints = {{"/a", "/t", {kOdom}, true, true}};
-  const std::string whole = to_text(said);
-  // Cut anywhere, it is not taken for a smaller graph.
-  for (std::size_t size = 0; size + 1 < whole.size(); ++size) {
-    EXPECT_FALSE(ros_graph_from_text(whole.substr(0, size)).has_value()) << size;
-  }
-  for (const char * line : {"what", "node", "node\ta\tb", "kept\ta", "unseen", "in\there\t/a"}) {
-    EXPECT_FALSE(ros_graph_from_text("ros_graph\t1\n" + std::string(line) + "\nend\n")) << line;
-  }
-  EXPECT_FALSE(ros_graph_from_text("ros_graph\t2\nend\n"));
 }
