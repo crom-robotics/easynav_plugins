@@ -183,6 +183,14 @@ TEST_F(MitigationsRtAllocationTest, SafeRetreatAllocatesNothingWhileItRetreats)
   EXPECT_DOUBLE_EQ(test_.commands.back().twist.linear.x, -0.15);
 }
 
+TEST_F(MitigationsRtAllocationTest, TheTransformsOfSafeRetreatAreMadeWhenItIsInitialized)
+{
+  easynav::SafeRetreatRecovery mitigation;
+  crom::Component node("recovery_node", "/", Parameters().arguments());
+  mitigation.initialize(node, "mitigation");
+  EXPECT_EQ(allocations_of([&] {(void)mitigation.get_rt_tf();}), 0u);
+}
+
 TEST_F(MitigationsRtAllocationTest, TheQueriesGiveTheSameWithMemoryOfTheirOwnOrKept)
 {
   easynav::SafeRetreatRecovery mitigation;

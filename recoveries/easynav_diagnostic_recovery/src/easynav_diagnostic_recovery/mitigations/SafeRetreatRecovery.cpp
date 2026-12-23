@@ -40,6 +40,8 @@ void SafeRetreatRecovery::on_initialize()
   const auto geometry = get_robot_geometry();
   robot_height_ = geometry.height;
   robot_radius_ = geometry.radius;
+  // Its transforms are made here: later it would be in its first real-time cycle.
+  (void)tf();
 }
 
 bool SafeRetreatRecovery::can_handle(const DiagnosticStatus & status) const

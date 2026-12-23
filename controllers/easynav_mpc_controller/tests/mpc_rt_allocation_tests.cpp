@@ -109,6 +109,11 @@ TEST_F(MpcRtAllocationTest, TheCounterSeesAllocations)
       }), 3u) << "the string, its text and the vector of Eigen";
 }
 
+TEST_F(MpcRtAllocationTest, ItsTransformsAreMadeWhenItIsInitialized)
+{
+  EXPECT_EQ(allocations_of([&] {(void)mpc_.get_rt_tf();}), 0u);
+}
+
 TEST_F(MpcRtAllocationTest, WithNothingToFollowItAllocatesNothing)
 {
   mpc_.allocations_in(kWarmUp);

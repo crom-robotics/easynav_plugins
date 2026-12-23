@@ -57,7 +57,8 @@ protected:
   /// @brief The time of the cycle in progress (cycle().now()): the time of the whole hook.
   [[nodiscard]] static crom::Time now() {return cycle_now();}
 
-  /// @brief The transforms as the loop it runs in sees them.
+  /// @brief The transforms as the loop it runs in sees them. A plugin of the real-time loop
+  /// that uses them asks for them in on_initialize() too: making them allocates memory.
   [[nodiscard]] crom::Tf & tf() {return runs_in_real_time() ? get_rt_tf() : get_tf();}
 
   /// @brief The diagnostics of all of EasyNav (the group "diagnostics"), as this cycle sees

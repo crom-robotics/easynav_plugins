@@ -14,37 +14,19 @@
 /// \file
 /// \brief The real-time update of AMCLLocalizer allocates nothing once warm.
 
+#include <cstddef>
 #include <cstdint>
-#include <cstdlib>
-#include <new>
 #include <string>
 
 #include "gtest/gtest.h"
 
 #include "crom/nav_msgs/msg/odometry.hpp"
 
+#include "easynav_common/testing/Allocations.hpp"
+
 #include "localizer_test_utils.hpp"
 
-namespace
-{
-// Of the thread that runs the update only: the rest of the process is not its business.
-thread_local bool counting = false;
-thread_local std::size_t allocations = 0;
-}  // namespace
-
-// Counts every allocation made while counting is on (this test binary only).
-void * operator new(std::size_t size)
-{
-  if (counting) {++allocations;}
-  if (void * p = std::malloc(size ? size : 1)) {return p;}
-  throw std::bad_alloc();
-}
-// GCC (-O2) doesn't see that the replaced operator new uses malloc
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
-void operator delete(void * p) noexcept {std::free(p);}
-void operator delete(void * p, std::size_t) noexcept {std::free(p);}
-#pragma GCC diagnostic pop
+using easynav::testing::allocations_of;
 
 namespace
 {
@@ -62,17 +44,19 @@ protected:
         localizer_->on_odometry(
           localizer_testing::odometry_at(0.01 * step_, 0.0, 0.001 * step_, cycle.now()));
         easynav::NavState & nav_state = nav_state_.begin_rt();
-        allocations = 0;
-        counting = true;
-        localizer_->internal_update_rt(cycle, nav_state);
-        counting = false;
-        counted += allocations;
+        counted += allocations_of([&] {localizer_->internal_update_rt(cycle, nav_state);});
       }, static_cast<std::uint64_t>(cycles));
     return counted;
   }
 
   int step_ {0};
 };
+
+TEST_F(AMCLRtAllocationTest, TheTransformsItReadsTheOdometryFromAreMadeWhenItIsInitialized)
+{
+  make(easynav::testing::Parameters().set("test.compute_odom_from_tf", true));
+  EXPECT_EQ(allocations_of([&] {(void)localizer_->get_rt_tf();}), 0u);
+}
 
 TEST_F(AMCLRtAllocationTest, TheRealTimeUpdateDoesNotAllocateOnceWarm)
 {

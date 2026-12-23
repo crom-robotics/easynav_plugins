@@ -362,6 +362,8 @@ AMCLLocalizer::on_initialize()
     odom_in_.emplace(get_component().connect_in<crom::nav_msgs::msg::Odometry>("odom"));
   } else {
     odom_in_.reset();
+    // Its transforms are made here: later it would be in its first real-time cycle.
+    (void)get_rt_tf();
   }
 
   // Room for every particle: a pose is 56 bytes on the wire

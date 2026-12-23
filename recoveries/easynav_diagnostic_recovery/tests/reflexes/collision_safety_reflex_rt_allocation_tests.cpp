@@ -153,6 +153,11 @@ protected:
 
 }  // namespace
 
+TEST_F(CollisionSafetyReflexAllocationTest, ItsTransformsAreMadeWhenItIsInitialized)
+{
+  EXPECT_EQ(allocations_of([&] {(void)reflex_.get_rt_tf();}), 0u);
+}
+
 TEST_F(CollisionSafetyReflexAllocationTest, WithoutACommandItAllocatesNothing)
 {
   points("laser", {{0.5f, 0.0f, 0.2f}});

@@ -256,6 +256,8 @@ MPCController::on_initialize()
   path_msg_ = crom::nav_msgs::msg::Path();  // Another model may use other fields of it
   points_ = PointPerceptionsReader();  // The navigation state may be another one
   tf_info_ = get_tf_info();
+  // Its transforms are made here: later it would be in its first real-time cycle.
+  (void)get_rt_tf();
 
   // The poses of the horizon and those of its reference: one more than its steps. Bounded
   // and reserved whole: they are written from the real-time cycle (D-85).

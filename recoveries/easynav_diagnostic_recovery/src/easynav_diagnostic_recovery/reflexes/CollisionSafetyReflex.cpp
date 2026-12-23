@@ -52,6 +52,8 @@ CollisionSafetyReflex::on_initialize()
   const auto geometry = get_robot_geometry();
   robot_radius_ = geometry.radius;
   robot_height_ = geometry.height;
+  // Its transforms are made here: later it would be in its first real-time cycle.
+  (void)tf();
 
   // The output there was goes first: a topic has one of each
   collision_marker_pub_.reset();
