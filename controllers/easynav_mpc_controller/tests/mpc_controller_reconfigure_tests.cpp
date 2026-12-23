@@ -15,8 +15,10 @@
 /// \file
 /// \brief A plugin is initialized again on the same node at every cleanup and reconfigure.
 
+#include <map>
 #include <memory>
 #include <string>
+#include <variant>
 
 #include "gtest/gtest.h"
 
@@ -79,6 +81,37 @@ TEST_F(MPCControllerReconfigureTest, TheSamePluginInitializedAgainStartsOver)
   // Its outputs are still there, and read
   auto reader = node.connect_in<crom::nav_msgs::msg::Path>(plugin.predicted_topic());
   EXPECT_EQ(reader.writers(), 1u);
+}
+
+TEST_F(MPCControllerReconfigureTest, InitializeWhenAnotherPluginLeftSomeOfItsParameters)
+{
+  // A plugin of another type under the same name may have left any of them declared.
+  std::map<std::string, crom::ParamValue> all;
+  {
+    crom::Component node("mpc_controller_reconfigure_test", "/", Parameters().arguments());
+    easynav::MPCController plugin;
+    plugin.initialize(node, "test_controller");
+    all = node.param_values();
+  }
+  std::erase_if(all, [](const auto & one) {return !one.first.starts_with("test_controller.");});
+  for (const auto * known : {
+    "test_controller.horizon_steps", "test_controller.dt",
+    "test_controller.rt_freq"})
+  {
+    ASSERT_TRUE(all.contains(known)) << known;
+  }
+
+  for (const auto & [left, value] : all) {
+    crom::Component node("mpc_controller_reconfigure_test", "/", Parameters().arguments());
+    std::visit([&, & name = left](const auto & v) {(void)node.param(name, v);}, value);
+    easynav::MPCController plugin;
+    ASSERT_NO_THROW(plugin.initialize(node, "test_controller")) << "left declared: " << left;
+    const auto declared = node.param_values();
+    for (const auto & one : all) {
+      EXPECT_TRUE(declared.contains(one.first))
+        << "left declared: " << left << ", missing: " << one.first;
+    }
+  }
 }
 
 TEST_F(MPCControllerReconfigureTest, AParameterOfAnotherKindUnderItsNameIsRefused)

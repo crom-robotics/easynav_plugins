@@ -19,8 +19,10 @@
 /// cycle) without throwing.
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -85,6 +87,37 @@ TEST_F(CostmapMapsManagerReconfigureTest, InitializeAgainAfterTheFirstOneIsGone)
     planner.begin_cycle();
     ASSERT_TRUE(planner.has("map"));
     EXPECT_EQ(planner.get<easynav::Costmap2D>("map").getSizeInCellsX(), 0u);
+  }
+}
+
+TEST_F(CostmapMapsManagerReconfigureTest, InitializeWhenAnotherPluginLeftSomeOfItsParameters)
+{
+  // A plugin of another type under the same name may have left any of them declared.
+  std::map<std::string, crom::ParamValue> all;
+  {
+    crom::Component node("costmap_maps_manager_reconfigure_test", "/", with_filters().arguments());
+    easynav::CostmapMapsManager plugin;
+    plugin.initialize(node, "test_maps_manager");
+    all = node.param_values();
+  }
+  std::erase_if(all, [](const auto & one) {return !one.first.starts_with("test_maps_manager.");});
+  for (const auto * known : {
+    "test_maps_manager.map_path_file", "test_maps_manager.filters",
+    "test_maps_manager.inflation.plugin", "test_maps_manager.freq"})
+  {
+    ASSERT_TRUE(all.contains(known)) << known;
+  }
+
+  for (const auto & [left, value] : all) {
+    crom::Component node("costmap_maps_manager_reconfigure_test", "/", with_filters().arguments());
+    std::visit([&, & name = left](const auto & v) {(void)node.param(name, v);}, value);
+    easynav::CostmapMapsManager plugin;
+    ASSERT_NO_THROW(plugin.initialize(node, "test_maps_manager")) << "left declared: " << left;
+    const auto declared = node.param_values();
+    for (const auto & one : all) {
+      EXPECT_TRUE(declared.contains(one.first))
+        << "left declared: " << left << ", missing: " << one.first;
+    }
   }
 }
 

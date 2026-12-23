@@ -17,8 +17,10 @@
 /// called twice on the same node (as happens across a cleanup/reconfigure
 /// cycle) without throwing.
 
+#include <map>
 #include <memory>
 #include <string>
+#include <variant>
 
 #include "gtest/gtest.h"
 
@@ -50,6 +52,36 @@ TEST_F(CostmapPlannerReconfigureTest, InitializeAgainAfterTheFirstOneIsGone)
   for (int round = 0; round < 3; ++round) {
     auto plugin = std::make_shared<easynav::CostmapPlanner>();
     ASSERT_NO_THROW(plugin->initialize(node, "test_planner")) << "round " << round;
+  }
+}
+
+TEST_F(CostmapPlannerReconfigureTest, InitializeWhenAnotherPluginLeftSomeOfItsParameters)
+{
+  // A plugin of another type under the same name may have left any of them declared.
+  std::map<std::string, crom::ParamValue> all;
+  {
+    crom::Component node("costmap_planner_reconfigure_test", "/", Parameters().arguments());
+    easynav::CostmapPlanner plugin;
+    plugin.initialize(node, "test_planner");
+    all = node.param_values();
+  }
+  std::erase_if(all, [](const auto & one) {return !one.first.starts_with("test_planner.");});
+  for (const auto * known : {
+    "test_planner.cost_factor", "test_planner.freq"})
+  {
+    ASSERT_TRUE(all.contains(known)) << known;
+  }
+
+  for (const auto & [left, value] : all) {
+    crom::Component node("costmap_planner_reconfigure_test", "/", Parameters().arguments());
+    std::visit([&, & name = left](const auto & v) {(void)node.param(name, v);}, value);
+    easynav::CostmapPlanner plugin;
+    ASSERT_NO_THROW(plugin.initialize(node, "test_planner")) << "left declared: " << left;
+    const auto declared = node.param_values();
+    for (const auto & one : all) {
+      EXPECT_TRUE(declared.contains(one.first))
+        << "left declared: " << left << ", missing: " << one.first;
+    }
   }
 }
 
