@@ -19,54 +19,38 @@
 #ifndef EASYNAV_DIAGNOSTIC_RECOVERY__EVALUATORS__ROSGRAPH_HPP_
 #define EASYNAV_DIAGNOSTIC_RECOVERY__EVALUATORS__ROSGRAPH_HPP_
 
-#include <cstddef>
 #include <map>
 #include <set>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace easynav
 {
 
-/// @brief One end of a connection.
-struct GraphNode
+/// @brief Who writes or reads a topic, and with which type.
+struct GraphEnd
 {
-  std::string name;             ///< Its full name; empty for nobody.
+  std::string node;             ///< Its full name.
+  std::string type;             ///< "pkg/msg/Name".
+  bool writes {false};
   bool here {false};            ///< A component of this machine.
-};
+  bool kept {false};            ///< Not joined with what is outside this machine.
 
-/// @brief Who writes a topic and who reads it: at least one end is of this machine.
-struct GraphConnection
-{
-  GraphNode from;
-  GraphNode to;
-  /// Data goes through shared memory: both ends have the same type.
-  bool in_memory {false};
-};
-
-/// @brief A topic. Its types are those of all its ends: not known which each one has.
-struct GraphTopic
-{
-  std::vector<GraphConnection> connections;
-  std::set<std::string> types;
-  std::size_t outside {0};      ///< How many ends it has outside this machine.
-  bool leftovers {false};       ///< One type may be of a writer that is gone.
-
-  /// @brief Whether the ends of a connection may both have this type: with several types they
-  /// cannot only if one end is the single one whose type is not known.
-  /// @param known The nodes whose types are known, and `known_types` those they have.
-  bool may_have(
-    const GraphConnection & connection, const std::string & type,
-    const std::set<std::string> & known, const std::set<std::string> & known_types) const;
+  /// @brief Whether data goes between this end and another of the same topic.
+  bool meets(const GraphEnd & other) const
+  {
+    return writes != other.writes && type == other.type &&
+           (here || !other.kept) && (other.here || !kept);
+  }
 };
 
 /// @brief The graph at one instant.
 struct RosGraph
 {
-  std::map<std::string, GraphTopic> topics;
-  /// (node, topic) that never leave this machine: what is outside does not feed them.
-  std::set<std::pair<std::string, std::string>> kept;
+  /// The ends of each topic whose process is alive.
+  std::map<std::string, std::vector<GraphEnd>> topics;
+  /// The components of this machine.
+  std::set<std::string> components;
   /// Why ROS 2 and the other machines are not seen; empty if they are.
   std::string unseen;
 };

@@ -24,6 +24,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "crom/crom.hpp"
@@ -43,7 +44,7 @@ namespace easynav
  * - no velocity output (Twist or TwistStamped) has a reader outside EasyNav: nothing drives
  *   the robot. Tools that only watch ("ignored_consumers") do not count.
  *
- * What EasyNav reads and writes is discovered once per activation:
+ * What EasyNav reads and writes is discovered in the first look of each activation:
  * its nodes are known by their names, in the namespace of this evaluator and on this machine.
  *
  * Looking at the graph may wait for other machines, which a step must not do: a step asks CROM
@@ -71,7 +72,7 @@ public:
 
   void on_initialize() override;
 
-  /// @brief What EasyNav reads and writes is discovered again. Outside a step.
+  /// @brief What EasyNav reads and writes is discovered again.
   void on_activate() override;
 
   /// @brief Forgets it until the next activation.
@@ -84,44 +85,40 @@ protected:
   void update(NavState & nav_state) override;
 
 private:
-  /// @brief A topic an EasyNav node reads.
-  struct Subscription
+  /// @brief A topic an EasyNav node reads or writes.
+  struct Port
   {
-    std::string node;
     std::string topic;
-    std::string type;
-  };
-
-  struct Output
-  {
     std::string node;
-    std::string topic;
     std::string type;
+    bool operator<(const Port & other) const
+    {
+      return std::tie(topic, node, type) < std::tie(other.topic, other.node, other.type);
+    }
   };
 
   /// @brief EasyNav's side of the graph, discovered in each activation.
   struct Topology
   {
-    std::vector<Subscription> subscriptions;
-    std::vector<Output> velocity_outputs;
+    std::set<Port> subscriptions;  ///< Once, even if two plugins of a node read it.
+    std::set<Port> velocity_outputs;
     std::vector<std::string> missing_nodes;
   };
 
   struct Report
   {
-    std::vector<Subscription> unfed_subscriptions;
-    std::optional<Output> consumed;
+    std::vector<Port> unfed_subscriptions;
+    std::optional<Port> consumed;
     std::string unseen;  ///< Why the rest of the graph is not seen; empty if it is.
   };
 
   void look(WallTime now);
-  Topology discover() const;
+  Topology discover(const RosGraph & graph) const;
   Report check(const Topology & topology, const RosGraph & graph) const;
-  std::set<std::string> types_of(const Topology & topology, const std::string & topic) const;
   std::vector<std::string> problems_of(const Topology & topology, const Report & report) const;
   bool is_ignored(const std::string & topic) const;
   bool is_ignored_consumer(const std::string & node) const;
-  std::string describe_unfed(const std::vector<Subscription> & unfed) const;
+  std::string describe_unfed(const std::vector<Port> & unfed) const;
   std::string ignored_topics_entry(const std::string & topic) const;
 
   /// @brief Topics that may have no writer: a full name, or the end of one.
