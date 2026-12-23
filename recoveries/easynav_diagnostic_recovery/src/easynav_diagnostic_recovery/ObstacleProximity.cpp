@@ -40,15 +40,23 @@ bool any_valid(const easynav::PointPerceptions & perceptions)
 ObstacleProximity compute_nearest_obstacle(
   const easynav::PointPerceptions & perceptions, crom::Tf & tf, double z_min, double z_max)
 {
+  ProximityMemory memory;
+  return compute_nearest_obstacle(perceptions, tf, z_min, z_max, memory);
+}
+
+ObstacleProximity compute_nearest_obstacle(
+  const easynav::PointPerceptions & perceptions, crom::Tf & tf, double z_min, double z_max,
+  ProximityMemory & memory)
+{
   ObstacleProximity result;
   result.perceived = any_valid(perceptions);
   if (!result.perceived) {
     return result;
   }
 
-  auto view = easynav::PointPerceptionsOpsView(perceptions);
-  view.fuse(tf, easynav::get_tf_info().robot_frame);
-  const auto & cloud = view.as_points();
+  const auto & cloud = memory.cloud;
+  memory.view.look_at(perceptions).fuse(tf, easynav::get_tf_info().robot_frame)
+  .as_points(memory.cloud);
 
   double min_dist_sq = std::numeric_limits<double>::infinity();
   double nearest_x = 0.0;
@@ -82,13 +90,21 @@ double free_distance_along_x(
   const easynav::PointPerceptions & perceptions, crom::Tf & tf, int direction,
   double robot_radius, double z_min, double z_max)
 {
+  ProximityMemory memory;
+  return free_distance_along_x(perceptions, tf, direction, robot_radius, z_min, z_max, memory);
+}
+
+double free_distance_along_x(
+  const easynav::PointPerceptions & perceptions, crom::Tf & tf, int direction,
+  double robot_radius, double z_min, double z_max, ProximityMemory & memory)
+{
   if (!any_valid(perceptions)) {
     return 0.0;
   }
 
-  auto view = easynav::PointPerceptionsOpsView(perceptions);
-  view.fuse(tf, easynav::get_tf_info().robot_frame);
-  const auto & cloud = view.as_points();
+  const auto & cloud = memory.cloud;
+  memory.view.look_at(perceptions).fuse(tf, easynav::get_tf_info().robot_frame)
+  .as_points(memory.cloud);
 
   double free = std::numeric_limits<double>::infinity();
   for (const auto & p : cloud.points) {

@@ -14,16 +14,15 @@
 // limitations under the License.
 
 /// \file
-/// \brief What the collision safety reflex allocates in a real-time cycle once warm: nothing
-/// of its own. With points to check, only what its view of them does.
+/// \brief What the collision safety reflex allocates in a real-time cycle once warm: nothing,
+/// but the text of its warning while it brakes.
 
 #include <array>
-#include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <memory>
-#include <new>
 #include <string>
 #include <vector>
 
@@ -38,6 +37,7 @@
 #include "easynav_common/NodeNavState.hpp"
 #include "easynav_common/RobotGeometry.hpp"
 #include "easynav_common/TFInfo.hpp"
+#include "easynav_common/testing/Allocations.hpp"
 #include "easynav_common/testing/Domain.hpp"
 #include "easynav_common/types/NavState.hpp"
 #include "easynav_core/VelocityCommand.hpp"
@@ -47,29 +47,10 @@
 
 namespace
 {
-std::atomic<bool> counting {false};
-std::atomic<std::size_t> allocations {0};
-}  // namespace
-
-// Counts every allocation made while counting is on (this test binary only).
-void * operator new(std::size_t size)
-{
-  if (counting) {++allocations;}
-  if (void * p = std::malloc(size ? size : 1)) {return p;}
-  throw std::bad_alloc();
-}
-// GCC (-O2) doesn't see that the replaced operator new uses malloc
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
-void operator delete(void * p) noexcept {std::free(p);}
-void operator delete(void * p, std::size_t) noexcept {std::free(p);}
-#pragma GCC diagnostic pop
-
-namespace
-{
 
 using easynav::NavState;
 using easynav::VelocitySource;
+using easynav::testing::allocations_of;
 using easynav::testing::Parameters;
 using TwistStamped = crom::geometry_msgs::msg::TwistStamped;
 using Points = std::vector<std::array<float, 3>>;
@@ -125,6 +106,7 @@ protected:
   std::uint64_t run(std::uint64_t cycles, bool count)
   {
     std::uint64_t interventions = 0;
+    bool first = true;
     easynav::testing::in_rt_cycles(
       node_, [&](crom::Cycle & cycle) {
         if (commanded_) {
@@ -133,9 +115,12 @@ protected:
         {
           const easynav::CycleInProgress in_progress(cycle);
           NavState & nav_state = recovery_.begin_rt();
-          counting = count;
-          const bool intervened = reflex_.internal_check_and_mitigate(nav_state);
-          counting = false;
+          bool intervened = false;
+          const auto made = allocations_of(
+            [&] {intervened = reflex_.internal_check_and_mitigate(nav_state);});
+          // The first cycle of a run is not counted: the run starts its own things (its trace).
+          allocations_ += count && !first ? made : 0;
+          first = false;
           interventions += intervened ? 1 : 0;
         }
         controller_.begin_cycle();
@@ -149,41 +134,9 @@ protected:
   std::size_t allocations_once_warm(std::uint64_t & interventions, std::uint64_t cycles = kCycles)
   {
     run(kWarmUp, false);
-    allocations = 0;
+    allocations_ = 0;
     interventions = run(cycles, true);
-    return allocations.load();
-  }
-
-  // The allocations, in kCycles cycles, of a view of the points as the reflex makes it for a
-  // robot commanded 0.5 m/s forward: each sensor downsampled, all in the robot frame, the
-  // box around the robot and its stopping distance.
-  std::size_t allocations_of_the_view()
-  {
-    const std::vector<double> min {-0.4, -0.4, 0.0};
-    const std::vector<double> max {0.65, 0.4, 0.5};
-    const std::string robot_frame {"base_link"};
-    NavState reader = state_.view("test");
-    auto points = easynav::PointPerceptionsReader::by_type();
-    crom::Tf tf {node_.tf()};
-    std::size_t seen = 0;
-    const auto look = [&](bool count) {
-        reader.begin_cycle();
-        const auto & perceptions = points.read(reader);
-        counting = count;
-        {
-          auto view = easynav::PointPerceptionsOpsView(perceptions);
-          view.downsample(0.1).fuse(tf, robot_frame).filter(min, max);
-          (void)view.get_latest_stamp();
-          const auto & cloud = view.as_points();
-          seen += cloud.points.size();
-        }
-        counting = false;
-      };
-    easynav::testing::in_rt_cycles(node_, [&](crom::Cycle &) {look(false);}, kWarmUp);
-    allocations = 0;
-    easynav::testing::in_rt_cycles(node_, [&](crom::Cycle &) {look(true);}, kCycles);
-    EXPECT_GT(seen, 0u) << "it looked at something";
-    return allocations.load();
+    return allocations_;
   }
 
   easynav::testing::Domain domain_;
@@ -195,6 +148,7 @@ protected:
   easynav::CollisionSafetyReflex reflex_;
   TwistStamped command_;
   bool commanded_ {false};
+  std::size_t allocations_ {0};
 };
 
 }  // namespace
@@ -231,27 +185,63 @@ TEST_F(CollisionSafetyReflexAllocationTest, BrakingWithoutPerceptionsOnlyItsWarn
   EXPECT_LE(of_the_reflex, static_cast<std::size_t>(seconds) + 1) << "one for each warning";
 }
 
-TEST_F(CollisionSafetyReflexAllocationTest, CheckingPointsItAllocatesOnlyWhatItsViewOfThemDoes)
+TEST_F(CollisionSafetyReflexAllocationTest, CheckingPointsItAllocatesNothing)
 {
-  // The view of the points (easynav_sensors) makes its lists of indices, its voxels and the
-  // cloud it gives in every cycle: the reflex adds nothing to that.
   command(0.5);
   points("laser", {{1.5f, 0.0f, 0.2f}, {0.5f, 0.35f, 0.2f}, {0.0f, 2.0f, 0.2f}});
   points("camera", {{-0.35f, 0.0f, 0.2f}});
   std::uint64_t interventions = 0;
-  const std::size_t of_the_reflex = allocations_once_warm(interventions);
+  EXPECT_EQ(allocations_once_warm(interventions), 0u);
   EXPECT_EQ(interventions, 0u) << "the path is clear";
-  EXPECT_EQ(of_the_reflex, allocations_of_the_view());
 }
 
-TEST_F(CollisionSafetyReflexAllocationTest, BrakingBeforeAnObstacleItAllocatesNoMoreThanItsView)
+TEST_F(CollisionSafetyReflexAllocationTest, WithMorePointsThanBeforeItGrowsOnlyOnce)
 {
-  // It stops looking at the first point it would hit, and the stop itself allocates nothing.
+  // The scan of a laser of 360 rays; then a camera with many more points, and without them.
+  command(0.5);
+  Points scan, dense;
+  for (int i = 0; i < 360; ++i) {
+    scan.push_back({static_cast<float>(2.0 * std::cos(i)), static_cast<float>(2.0 * std::sin(i)),
+        0.2f});
+  }
+  for (int i = 0; i < 20000; ++i) {
+    dense.push_back({2.0f + 0.001f * i, 0.0f, 0.3f});
+  }
+  points("laser", scan);
+  std::uint64_t interventions = 0;
+  EXPECT_EQ(allocations_once_warm(interventions), 0u);
+  points("camera", dense);
+  EXPECT_EQ(allocations_once_warm(interventions), 0u) << "it grew while it warmed up";
+  points("camera", {{3.0f, 0.0f, 0.3f}});
+  allocations_ = 0;
+  run(kCycles, true);
+  points("camera", dense);
+  interventions += run(kCycles, true);
+  EXPECT_EQ(allocations_, 0u) << "it keeps what it grew";
+  EXPECT_EQ(interventions, 0u);
+}
+
+TEST_F(CollisionSafetyReflexAllocationTest, BrakingBeforeAnObstacleOnlyItsWarningAllocates)
+{
   command(0.5);
   points("laser", {{1.5f, 0.0f, 0.2f}, {0.5f, 0.0f, 0.2f}, {0.0f, 2.0f, 0.2f}});
   points("camera", {{-0.35f, 0.0f, 0.2f}});
   std::uint64_t interventions = 0;
+  const auto start = std::chrono::steady_clock::now();
   const std::size_t of_the_reflex = allocations_once_warm(interventions);
+  const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(
+    std::chrono::steady_clock::now() - start).count();
   EXPECT_EQ(interventions, kCycles) << "it brakes in every cycle";
-  EXPECT_EQ(of_the_reflex, allocations_of_the_view());
+  EXPECT_LE(of_the_reflex, static_cast<std::size_t>(seconds) + 1) << "one for each warning";
+}
+
+TEST_F(CollisionSafetyReflexAllocationTest, InitializedAgainItWarmsUpAgain)
+{
+  command(0.5);
+  points("laser", {{1.5f, 0.0f, 0.2f}});
+  std::uint64_t interventions = 0;
+  EXPECT_EQ(allocations_once_warm(interventions), 0u);
+  reflex_.initialize(node_, "collision");
+  EXPECT_EQ(allocations_once_warm(interventions), 0u);
+  EXPECT_EQ(interventions, 0u);
 }

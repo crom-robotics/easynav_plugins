@@ -60,7 +60,7 @@ RecoveryStatus SafeRetreatRecovery::on_cycle(NavState & nav_state)
   // Read once: the same points for the distance and for the ways.
   const auto & points = point_perceptions(nav_state);
   const auto obstacle = easynav_diagnostic_recovery::compute_nearest_obstacle(
-    points, tf(), z_min_filter_, robot_height_);
+    points, tf(), z_min_filter_, robot_height_, memory_);
 
   if (!obstacle.perceived) {
     // Blind: stay stopped and give up, so the next mitigation takes over.
@@ -79,7 +79,8 @@ RecoveryStatus SafeRetreatRecovery::on_cycle(NavState & nav_state)
 
   auto clear = [&](int direction) {
       return easynav_diagnostic_recovery::free_distance_along_x(
-        points, tf(), direction, robot_radius_, z_min_filter_, robot_height_) >= min_clearance_;
+        points, tf(), direction, robot_radius_, z_min_filter_, robot_height_, memory_) >=
+             min_clearance_;
     };
 
   if (direction_ == 0) {

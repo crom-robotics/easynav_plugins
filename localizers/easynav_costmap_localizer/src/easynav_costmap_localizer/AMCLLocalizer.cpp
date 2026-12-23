@@ -565,7 +565,7 @@ AMCLLocalizer::on_initial_pose(
     return false;
   }
 
-  const auto tf_info = get_tf_info();
+  const auto & tf_info = get_tf_info();
   // Check expected frame
   const std::string expected_frame = tf_info.map_frame;
   if (!msg.header.frame_id.empty() && msg.header.frame_id != expected_frame) {
@@ -723,7 +723,7 @@ AMCLLocalizer::on_initial_pose(
 void
 AMCLLocalizer::update_odom_from_tf()
 {
-  const auto tf_info = get_tf_info();
+  const auto & tf_info = get_tf_info();
 
   const auto found = get_rt_tf().latest(tf_info.odom_frame, tf_info.robot_footprint_frame);
   if (!found) {
@@ -838,7 +838,7 @@ AMCLLocalizer::correct(NavState & nav_state)
     return;
   }
 
-  const auto tf_info = get_tf_info();
+  const auto & tf_info = get_tf_info();
 
   auto view = PointPerceptionsOpsView(perceptions);
   view.downsample(map_static.getResolution())
@@ -1014,7 +1014,7 @@ AMCLLocalizer::reseed(crom::Time now, const Costmap2D * map, std::size_t n_rando
 void
 AMCLLocalizer::publishTF(crom::TfBroadcaster & tf, const Eigen::Isometry3d & map2odom)
 {
-  const auto tf_info = get_tf_info();
+  const auto & tf_info = get_tf_info();
   try {
     if (!map2odom.matrix().allFinite()) {
       throw std::runtime_error("it is not finite");
@@ -1033,7 +1033,7 @@ AMCLLocalizer::publishTF(crom::TfBroadcaster & tf, const Eigen::Isometry3d & map
 void
 AMCLLocalizer::publishParticles()
 {
-  const auto tf_info = get_tf_info();
+  const auto & tf_info = get_tf_info();
 
   crom::geometry_msgs::msg::PoseArray array_msg;
   array_msg.header.stamp = to_stamp(last_input_time_);
@@ -1119,7 +1119,7 @@ AMCLLocalizer::publishEstimatedPose(const Eigen::Isometry3d & est_pose)
   const Eigen::Matrix3d cov = computeCovariance(particles_, 0, N_top, mean);
   double yaw_variance = computeYawVariance(particles_, 0, N_top);
 
-  const auto tf_info = get_tf_info();
+  const auto & tf_info = get_tf_info();
   crom::geometry_msgs::msg::PoseWithCovarianceStamped msg;
   msg.header.stamp = to_stamp(last_input_time_);
   msg.header.frame_id = tf_info.map_frame;
@@ -1149,7 +1149,7 @@ AMCLLocalizer::get_pose()
   crom::nav_msgs::msg::Odometry odom_msg;
 
   odom_msg.header.stamp = to_stamp(last_input_time_);
-  const auto tf_info = get_tf_info();
+  const auto & tf_info = get_tf_info();
   odom_msg.header.frame_id = tf_info.map_frame;
   odom_msg.child_frame_id = tf_info.robot_footprint_frame;
 

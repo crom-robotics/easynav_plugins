@@ -51,9 +51,8 @@ namespace easynav
  *
  * With "debug_markers" it shows what it looks at on "collision_area", while somebody reads it.
  *
- * Once warm, a cycle with nothing to check allocates nothing. One with points to check
- * allocates what its view of them does (PointPerceptionsOpsView); its warning, once a second,
- * its text; and the markers, while somebody reads them.
+ * Once warm, a cycle allocates nothing but the text of its warning, once a second at most,
+ * while it brakes.
  */
 class CollisionSafetyReflex : public easynav_diagnostic_recovery::SafetyReflexBase
 {
@@ -89,11 +88,15 @@ private:
   // The box it looks at, kept: no list made in every cycle.
   std::vector<double> box_min_ {0.0, 0.0, 0.0};
   std::vector<double> box_max_ {0.0, 0.0, 0.0};
+  // The points in it, and the view it takes them with: kept too.
+  PointPerceptionsOpsView view_;
+  pcl::PointCloud<pcl::PointXYZ> cloud_;
 
   crom::Time collision_stamp_;
   bool no_perception_ {false};  ///< Why check() last triggered: no data, or a collision.
   // Only with debug_markers.
   std::optional<crom::Out<crom::visualization_msgs::msg::MarkerArray>> collision_marker_pub_;
+  crom::visualization_msgs::msg::MarkerArray markers_;
   // Its own: the warning of one reflex does not silence another's.
   crom::Throttle stopping_log_ {std::chrono::seconds(1)};
 };

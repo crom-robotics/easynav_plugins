@@ -22,6 +22,8 @@
 #include <limits>
 
 #include "crom/crom.hpp"
+#include "pcl/point_cloud.h"
+#include "pcl/point_types.h"
 
 #include "easynav_common/types/NavState.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
@@ -44,6 +46,14 @@ struct ObstacleProximity
   bool perceived {false};
 };
 
+/// @brief What a query works with. Code that asks in every real-time cycle keeps one (a member)
+/// and gives it: the query allocates nothing once warm.
+struct ProximityMemory
+{
+  easynav::PointPerceptionsOpsView view;
+  pcl::PointCloud<pcl::PointXYZ> cloud;
+};
+
 /**
  * @brief Finds the perceived point nearest to the robot, whatever it is commanded to do.
  *
@@ -62,6 +72,11 @@ ObstacleProximity compute_nearest_obstacle(
   const easynav::PointPerceptions & perceptions, crom::Tf & tf,
   double z_min = -std::numeric_limits<double>::infinity(),
   double z_max = std::numeric_limits<double>::infinity());
+
+/// @brief The same, working in \p memory: for a real-time step.
+ObstacleProximity compute_nearest_obstacle(
+  const easynav::PointPerceptions & perceptions, crom::Tf & tf, double z_min, double z_max,
+  ProximityMemory & memory);
 
 /// @brief The same, with every point perception of the navigation state. It looks the
 /// perceptions up (a lock, a list): not for a real-time step, which keeps a reader.
@@ -92,6 +107,11 @@ double free_distance_along_x(
   double robot_radius,
   double z_min = -std::numeric_limits<double>::infinity(),
   double z_max = std::numeric_limits<double>::infinity());
+
+/// @brief The same, working in \p memory: for a real-time step.
+double free_distance_along_x(
+  const easynav::PointPerceptions & perceptions, crom::Tf & tf, int direction,
+  double robot_radius, double z_min, double z_max, ProximityMemory & memory);
 
 /// @brief The same, with every point perception of the navigation state. Not for a
 /// real-time step.

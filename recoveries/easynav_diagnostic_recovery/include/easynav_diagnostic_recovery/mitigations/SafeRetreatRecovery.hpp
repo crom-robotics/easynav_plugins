@@ -19,6 +19,7 @@
 #ifndef EASYNAV_DIAGNOSTIC_RECOVERY__MITIGATIONS__SAFERETREATRECOVERY_HPP_
 #define EASYNAV_DIAGNOSTIC_RECOVERY__MITIGATIONS__SAFERETREATRECOVERY_HPP_
 
+#include "easynav_diagnostic_recovery/ObstacleProximity.hpp"
 #include "easynav_diagnostic_recovery/RecoveryMitigationBase.hpp"
 
 namespace easynav
@@ -66,6 +67,8 @@ private:
   double robot_radius_ {0.3};    ///< m
   double min_clearance_ {0.05};  ///< m free required along the way it moves
   int direction_ {0};            ///< +1 forward, -1 backward, 0 not chosen yet
+  /// What it looks at the obstacles with: kept, so that a real-time cycle allocates nothing.
+  easynav_diagnostic_recovery::ProximityMemory memory_;
 };
 
 }  // namespace easynav

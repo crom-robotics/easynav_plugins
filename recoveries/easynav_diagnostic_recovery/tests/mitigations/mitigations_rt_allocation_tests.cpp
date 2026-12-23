@@ -18,18 +18,17 @@
 /// nothing. They run in the real-time loop.
 
 #include <array>
-#include <cerrno>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
 #include "gtest/gtest.h"
 
 #include "easynav_common/RobotGeometry.hpp"
+#include "easynav_common/testing/Allocations.hpp"
 #include "easynav_diagnostic_recovery/ObstacleProximity.hpp"
 #include "easynav_diagnostic_recovery/mitigations/AdvanceRecovery.hpp"
 #include "easynav_diagnostic_recovery/mitigations/HumanAssistanceRecovery.hpp"
@@ -38,65 +37,8 @@
 #include "easynav_diagnostic_recovery/mitigations/ShutdownRecovery.hpp"
 #include "easynav_diagnostic_recovery/testing/RecoveryTesting.hpp"
 
-namespace
-{
-// Of the thread that runs the mitigation: the middleware has threads of its own.
-thread_local bool counting = false;
-thread_local std::size_t allocations = 0;
-}  // namespace
-
-// Every allocation of the process goes through these (glibc). Counted while counting is on.
-extern "C"
-{
-void * __libc_malloc(size_t size);
-void * __libc_calloc(size_t count, size_t size);
-void * __libc_realloc(void * p, size_t size);
-void * __libc_memalign(size_t alignment, size_t size);
-void __libc_free(void * p);
-
-void * malloc(size_t size)
-{
-  if (counting) {++allocations;}
-  return __libc_malloc(size);
-}
-
-void * calloc(size_t count, size_t size)
-{
-  if (counting) {++allocations;}
-  return __libc_calloc(count, size);
-}
-
-void * realloc(void * p, size_t size)
-{
-  if (counting) {++allocations;}
-  return __libc_realloc(p, size);
-}
-
-void * memalign(size_t alignment, size_t size)
-{
-  if (counting) {++allocations;}
-  return __libc_memalign(alignment, size);
-}
-
-void * aligned_alloc(size_t alignment, size_t size)
-{
-  if (counting) {++allocations;}
-  return __libc_memalign(alignment, size);
-}
-
-int posix_memalign(void ** out, size_t alignment, size_t size)
-{
-  if (counting) {++allocations;}
-  void * p = __libc_memalign(alignment, size);
-  if (p == nullptr) {return ENOMEM;}
-  *out = p;
-  return 0;
-}
-
-void free(void * p) {__libc_free(p);}
-}  // extern "C"
-
 using easynav::NavState;
+using easynav::testing::allocations_of;
 using easynav_diagnostic_recovery::RecoveryMitigationBase;
 using easynav_diagnostic_recovery::RecoveryStatus;
 using recovery_testing::DiagnosticStatus;
@@ -142,11 +84,9 @@ protected:
       *node_, [&](crom::Cycle & cycle) {
         const easynav::CycleInProgress in_progress(cycle);
         NavState & nav_state = test_.recovery().begin_rt();
-        allocations = 0;
-        counting = !first;
-        const RecoveryStatus status = mitigation.internal_cycle(nav_state);
-        counting = false;
-        counted += allocations;
+        RecoveryStatus status = RecoveryStatus::FAILED;
+        const auto made = allocations_of([&] {status = mitigation.internal_cycle(nav_state);});
+        counted += first ? 0 : made;
         first = false;
         EXPECT_EQ(status, RecoveryStatus::RUNNING);
         test_.collect();
@@ -173,12 +113,10 @@ protected:
 
 TEST_F(MitigationsRtAllocationTest, TheCounterSeesAllocations)
 {
-  allocations = 0;
-  counting = true;
-  auto text = std::make_unique<std::string>("longer than the small string buffer of a string");
-  counting = false;
-  EXPECT_GE(allocations, 2u) << "the string and its text";
-  EXPECT_EQ(text->size(), 47u);
+  EXPECT_GE(
+    allocations_of(
+      [] {auto text = std::make_unique<std::string>("longer than what a string keeps inside");}),
+    2u) << "the string and its text";
 }
 
 TEST_F(MitigationsRtAllocationTest, AdvanceAllocatesNothingWhileItAdvances)
@@ -213,52 +151,72 @@ TEST_F(MitigationsRtAllocationTest, RotateAllocatesNothingWhileItTurnsNorWhileIt
   EXPECT_DOUBLE_EQ(test_.commands.back().twist.angular.z, 0.0);
 }
 
-TEST_F(MitigationsRtAllocationTest, SafeRetreatAllocatesOnlyWhatItsTwoObstacleQueriesDo)
+TEST_F(MitigationsRtAllocationTest, SafeRetreatAllocatesNothingWhileItRetreats)
 {
-  // The queries of ObstacleProximity fuse the points of the sensors into a cloud of their
-  // own each time they are asked: of the algorithm, not of the mitigation, which adds nothing.
   easynav::SafeRetreatRecovery mitigation;
   test_.at(1.0);
   // A wall ahead, and things beside and behind that are not in the way.
-  std::vector<std::array<float, 3>> points;
-  for (int i = -50; i <= 50; ++i) {
-    points.push_back({0.4f, 0.01f * static_cast<float>(i), 0.2f});
-    points.push_back({-2.0f, 0.01f * static_cast<float>(i), 0.2f});
-    points.push_back({0.01f * static_cast<float>(i), 1.0f, 0.2f});
-  }
-  test_.set_points("laser", "base_link", points);
-  test_.set_points("camera", "base_link", points);
+  auto around = [](int half) {
+      std::vector<std::array<float, 3>> points;
+      for (int i = -half; i <= half; ++i) {
+        const float y = 0.5f * static_cast<float>(i) / static_cast<float>(half);
+        points.push_back({0.4f, y, 0.2f});
+        points.push_back({-2.0f, y, 0.2f});
+        points.push_back({y, 1.0f, 0.2f});
+      }
+      return points;
+    };
+  test_.set_points("laser", "base_link", around(50));
+  test_.set_points("camera", "base_link", around(50));
   start(mitigation);
-  const std::size_t retreating = once_warm(mitigation);
+  EXPECT_EQ(once_warm(mitigation), 0u);
   EXPECT_DOUBLE_EQ(test_.commands.back().twist.linear.x, -0.15);
 
-  // The same two queries alone: how near the obstacle is, and whether the way is clear.
-  easynav::PointPerceptionsReader reader {easynav::PointPerceptionsReader::by_type()};
-  std::size_t queries = 0;
-  bool first = true;
-  easynav::testing::in_rt_cycles(
-    *node_, [&](crom::Cycle & cycle) {
-      const easynav::CycleInProgress in_progress(cycle);
-      const auto & seen = reader.read(test_.recovery().begin_rt());
-      allocations = 0;
-      counting = !first;
-      const auto nearest = easynav_diagnostic_recovery::compute_nearest_obstacle(
-        seen, mitigation.get_rt_tf(), 0.0, 0.5);
-      const double free = easynav_diagnostic_recovery::free_distance_along_x(
-        seen, mitigation.get_rt_tf(), -1, 0.3, 0.0, 0.5);
-      counting = false;
-      queries += allocations;
-      first = false;
-      EXPECT_NEAR(nearest.distance, 0.4, 1e-6);
-      EXPECT_GT(free, 1.0);
-    }, kCycles + 1);
+  // Many more points than before: it grows once.
+  test_.set_points("laser", "base_link", around(2000));
+  allocations_in(mitigation, 1);
+  EXPECT_EQ(allocations_in(mitigation, kCycles), 0u);
+  test_.set_points("laser", "base_link", around(50));
+  EXPECT_EQ(allocations_in(mitigation, kCycles), 0u);
+  test_.set_points("laser", "base_link", around(1900));
+  EXPECT_EQ(allocations_in(mitigation, kCycles), 0u);
+  EXPECT_DOUBLE_EQ(test_.commands.back().twist.linear.x, -0.15);
+}
 
-  EXPECT_EQ(retreating, queries) << "the mitigation itself allocates nothing";
-  const double per_cycle = static_cast<double>(retreating) / kCycles;
-  std::printf("allocations per cycle of SafeRetreatRecovery, all in its queries: %.1f\n",
-    per_cycle);
-  RecordProperty("allocations_retreating", std::to_string(per_cycle));
-  EXPECT_LE(per_cycle, 20.0) << "bounded, so that it is seen if it gets worse";
+TEST_F(MitigationsRtAllocationTest, TheQueriesGiveTheSameWithMemoryOfTheirOwnOrKept)
+{
+  easynav::SafeRetreatRecovery mitigation;
+  test_.at(1.0);
+  start(mitigation);
+  easynav_diagnostic_recovery::ProximityMemory memory;
+  easynav::PointPerceptionsReader reader {easynav::PointPerceptionsReader::by_type()};
+  std::mt19937 random(2);
+  std::uniform_real_distribution<float> at(-2.0f, 2.0f);
+  for (int round = 0; round < 50; ++round) {
+    std::vector<std::array<float, 3>> points(random() % 60);
+    for (auto & point : points) {
+      point = {at(random), at(random), at(random)};
+    }
+    test_.set_points("laser", "base_link", points);
+    easynav::testing::in_rt_cycles(
+      *node_, [&](crom::Cycle & cycle) {
+        const easynav::CycleInProgress in_progress(cycle);
+        const auto & seen = reader.read(test_.recovery().begin_rt());
+        auto & tf = mitigation.get_rt_tf();
+        const auto own = easynav_diagnostic_recovery::compute_nearest_obstacle(seen, tf, 0.0, 0.5);
+        const auto kept =
+        easynav_diagnostic_recovery::compute_nearest_obstacle(seen, tf, 0.0, 0.5, memory);
+        EXPECT_EQ(own.perceived, kept.perceived);
+        EXPECT_EQ(own.distance, kept.distance);
+        EXPECT_EQ(own.bearing, kept.bearing);
+        for (const int direction : {-1, 1}) {
+          EXPECT_EQ(
+            easynav_diagnostic_recovery::free_distance_along_x(seen, tf, direction, 0.3, 0.0, 0.5),
+            easynav_diagnostic_recovery::free_distance_along_x(
+              seen, tf, direction, 0.3, 0.0, 0.5, memory));
+        }
+      });
+  }
 }
 
 TEST_F(MitigationsRtAllocationTest, HumanAssistanceAllocatesNothingWhileItWaits)

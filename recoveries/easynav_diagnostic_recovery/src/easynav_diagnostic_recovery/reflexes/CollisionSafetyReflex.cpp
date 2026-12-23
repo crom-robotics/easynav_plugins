@@ -110,13 +110,14 @@ CollisionSafetyReflex::check(NavState & nav_state)
   max[1] = reach + std::max(0.0, ext_y);
   max[2] = robot_height_;
 
-  auto view = PointPerceptionsOpsView(perceptions);
-  view.downsample(downsample_leaf_size_)
+  view_.look_at(perceptions)
+  .downsample(downsample_leaf_size_)
   .fuse(tf(), robot_frame)
   .filter(min, max);
 
-  collision_stamp_ = view.get_latest_stamp();
-  const auto & cloud = view.as_points();
+  collision_stamp_ = view_.get_latest_stamp();
+  view_.as_points(cloud_);
+  const auto & cloud = cloud_;
 
   const double r = robot_radius_;
   const double r_sq = r * r;
@@ -181,18 +182,19 @@ CollisionSafetyReflex::publish_collision_zone_marker(
   if (collision_marker_pub_->readers() == 0) {return;}
 
   using Marker = crom::visualization_msgs::msg::Marker;
-  crom::visualization_msgs::msg::MarkerArray array;
+  // Kept: each marker is written again over itself.
+  auto & array = markers_;
+  array.markers.resize(3);
 
   const auto & robot_frame = easynav::get_tf_info().robot_frame;
 
   {
-    Marker clear;
+    Marker & clear = array.markers[0];
     clear.header.frame_id = robot_frame;
     clear.header.stamp = easynav::to_stamp(stamp);
     clear.ns = "collision_zone";
     clear.id = 0;
     clear.action = Marker::DELETEALL;
-    array.markers.push_back(clear);
   }
 
   crom::std_msgs::msg::ColorRGBA color;
@@ -206,7 +208,7 @@ CollisionSafetyReflex::publish_collision_zone_marker(
   lifetime.nanosec = 200 * 1000000;
 
   {
-    Marker box;
+    Marker & box = array.markers[1];
     box.header.frame_id = robot_frame;
     box.header.stamp = easynav::to_stamp(stamp);
     box.ns = "collision_zone";
@@ -233,12 +235,10 @@ CollisionSafetyReflex::publish_collision_zone_marker(
 
     box.color = color;
     box.lifetime = lifetime;
-
-    array.markers.push_back(box);
   }
 
   {
-    Marker pts;
+    Marker & pts = array.markers[2];
     pts.header.frame_id = robot_frame;
     pts.header.stamp = easynav::to_stamp(stamp);
     pts.ns = "collision_zone";
@@ -256,6 +256,7 @@ CollisionSafetyReflex::publish_collision_zone_marker(
     pts.color = color;
     pts.lifetime = lifetime;
 
+    pts.points.clear();
     pts.points.reserve(std::min(cloud.points.size(), kMaxMarkerPoints));
     for (const auto & p : cloud.points) {
       if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
@@ -269,8 +270,6 @@ CollisionSafetyReflex::publish_collision_zone_marker(
       gp.z = p.z;
       pts.points.push_back(gp);
     }
-
-    array.markers.push_back(pts);
   }
 
   collision_marker_pub_->set(array);
