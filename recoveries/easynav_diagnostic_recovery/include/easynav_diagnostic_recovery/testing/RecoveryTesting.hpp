@@ -349,7 +349,8 @@ public:
     (void)easynav::velocity_command::take(controller_, easynav::VelocitySource::CONTROLLER);
 
     for (const std::string & key : reader_.get_group_keys(keys::kDiagnostics)) {
-      if (told_.count(key) == 0 && changed(key)) {
+      // (Whether an evaluator keeps its rate is not what it says.)
+      if (told_.count(key) == 0 && !key.ends_with(".rate") && changed(key)) {
         said.push_back(reader_.get<DiagnosticStatus>(key));
       }
     }

@@ -267,7 +267,8 @@ TEST_F(AmclConvergenceEvaluatorTest, ItsDiagnosticIsLeftInTheNavigationState)
   EXPECT_EQ(status->level, DiagnosticStatus::ERROR);
   EXPECT_EQ(
     test_.state().get_group_keys("diagnostics"),
-    std::vector<std::string>{std::string("diagnostics.") + kName});
+    (std::vector<std::string>{
+    std::string("diagnostics.") + kName + ".rate", std::string("diagnostics.") + kName}));
 }
 
 TEST_F(AmclConvergenceEvaluatorTest, ItReadsTheMetricsOfTheLocalizerNotItsDiagnostic)

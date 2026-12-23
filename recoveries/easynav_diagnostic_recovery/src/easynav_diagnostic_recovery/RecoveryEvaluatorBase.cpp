@@ -46,6 +46,7 @@ RecoveryEvaluatorBase::internal_update(easynav::NavState & nav_state)
   if (!is_time_to_update()) {
     return;
   }
+  count_run(now(), nav_state);
   try {
     traced(update_span(), [&] {update(nav_state);});
   } catch (const std::exception & e) {

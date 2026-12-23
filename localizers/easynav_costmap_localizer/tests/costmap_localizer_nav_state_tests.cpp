@@ -207,7 +207,11 @@ TEST_F(AMCLNavStateTest, ItsKeysAreTheFourOfTheOfficialOneAndNoMore)
         "localizer.amcl.quality_ratio"}));
   EXPECT_EQ(state_.keys_of<easynav::Costmap2D>(), std::vector<std::string>({"map.base"}));
   EXPECT_EQ(state_.keys_of<easynav::PointPerception>(), std::vector<std::string>({"scan"}));
-  EXPECT_TRUE(state_.get_group_names().empty()) << "no status of its own in the state";
+  EXPECT_EQ(state_.get_group_names(), std::vector<std::string>({"diagnostics"}));
+  EXPECT_EQ(
+    state_.get_group_keys("diagnostics"),
+    std::vector<std::string>({"diagnostics.test.rt_rate", "diagnostics.test.rate"})) <<
+    "whether it keeps its rates: no status of its own in the state";
 }
 
 TEST_F(AMCLNavStateTest, OnlyTheLocalizerNodeWritesThem)

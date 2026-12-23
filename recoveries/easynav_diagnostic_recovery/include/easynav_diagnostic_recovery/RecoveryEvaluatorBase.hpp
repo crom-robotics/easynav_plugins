@@ -57,7 +57,11 @@ public:
   virtual void on_deactivate() {}
 
   /// @brief Its timings start afresh: the time it was not active is not slowness.
-  void restart_schedule() {next_update_.reset();}
+  void restart_schedule()
+  {
+    next_update_.reset();
+    reset_rate_monitors();
+  }
 
 protected:
   /// @brief Whether update() runs in this cycle: by default, at "<plugin>.freq", without

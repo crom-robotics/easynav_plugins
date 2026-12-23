@@ -159,7 +159,9 @@ TEST_F(DiagnosticRecoveryManagerTest, cycle_runs_loaded_evaluators)
   // In the navigation state, each under its key and in the group.
   EXPECT_EQ(
     world_.state().get_group_keys("diagnostics"),
-    (Names{"diagnostics.recovery_manager.fine", "diagnostics.recovery_manager.broken"}));
+    (Names{
+    "diagnostics.recovery_manager.fine.rate", "diagnostics.recovery_manager.fine",
+    "diagnostics.recovery_manager.broken.rate", "diagnostics.recovery_manager.broken"}));
   const auto fine = world_.diagnostic("recovery_manager.fine");
   ASSERT_TRUE(fine);
   EXPECT_EQ(fine->name, "recovery_manager.fine");
@@ -179,6 +181,44 @@ TEST_F(DiagnosticRecoveryManagerTest, cycle_runs_loaded_evaluators)
   EXPECT_EQ(said, 2u);
   decide(3);
   EXPECT_EQ(world_.said.size(), said);
+}
+
+TEST_F(DiagnosticRecoveryManagerTest, AnEvaluatorThatCannotKeepItsFrequencyIsOnlyAWarning)
+{
+  // Asked for 10 Hz, but its loop only gives it 4 (steps that are exact as numbers).
+  start(
+    mitigations({"for_errors"})
+    .set("recovery_manager.for_errors.hardware_id", "thing")
+    .set("recovery_manager.evaluator_types", Names{"slow"})
+    .set("recovery_manager.slow.plugin", kDummyEvaluator));
+  double time = 1.0;
+  const auto run_for = [&](double seconds) {
+      for (const double end = time + seconds; time < end; time += 0.25) {
+        world_.at(time);
+        decide();
+      }
+    };
+  run_for(0.5);
+  auto rate = world_.diagnostic("recovery_manager.slow.rate");
+  ASSERT_TRUE(rate);
+  EXPECT_EQ(rate->level, DiagnosticStatus::OK) << rate->message;
+  run_for(10.0);
+  rate = world_.diagnostic("recovery_manager.slow.rate");
+  ASSERT_TRUE(rate);
+  EXPECT_EQ(rate->level, DiagnosticStatus::WARN) << rate->message;
+  EXPECT_NE(rate->message.find("freq 10.0 Hz not kept for"), std::string::npos) << rate->message;
+  EXPECT_EQ(rate->hardware_id, "recovery_node");
+  // Nothing to mitigate, no reason to hold the mission.
+  EXPECT_FALSE(manager_->is_mission_held());
+  EXPECT_EQ(active().mitigation, "");
+  EXPECT_TRUE(system_->shutdowns.empty());
+
+  // The time inactive is not slowness: measured afresh.
+  manager_->on_deactivate();
+  time += 30.0;
+  manager_->on_activate();
+  run_for(0.5);
+  EXPECT_EQ(world_.diagnostic("recovery_manager.slow.rate")->level, DiagnosticStatus::OK);
 }
 
 TEST_F(DiagnosticRecoveryManagerTest, configure_loads_mitigations)

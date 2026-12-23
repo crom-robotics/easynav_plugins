@@ -18,6 +18,7 @@
 /// what starts its confirmation again.
 
 #include <string>
+#include <vector>
 
 #include "gtest/gtest.h"
 
@@ -58,8 +59,7 @@ TEST_F(NoPathEvaluatorTest, OkWithoutAnActiveGoal)
   EXPECT_EQ(in_state->message, "no active goal");
   auto reader = test_->state().view("test");
   const auto members = reader.get_group_keys("diagnostics");
-  ASSERT_EQ(members.size(), 1u);
-  EXPECT_EQ(members[0], "diagnostics.eval");
+  EXPECT_EQ(members, (std::vector<std::string>{"diagnostics.eval.rate", "diagnostics.eval"}));
 }
 
 TEST_F(NoPathEvaluatorTest, OkWithEmptyGoalsListEvenWithNoPath)

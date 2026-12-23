@@ -126,7 +126,7 @@ TEST_F(DiagnosticRecoveryManagerReflexTest, CleanupGivesControlBackAndDropsDiagn
   ASSERT_EQ(world_.diagnostic("recovery_manager.broken")->level, DiagnosticStatus::ERROR);
   ASSERT_EQ(world_.diagnostic("recovery_manager.guard")->level, DiagnosticStatus::ERROR);
   const Names members = world_.state().get_group_keys("diagnostics");
-  ASSERT_EQ(members.size(), 3u);
+  ASSERT_EQ(members.size(), 4u) << "and the rate of the evaluator";
   (void)reports();
   (void)takeover();
 

@@ -493,7 +493,8 @@ TEST_F(RecoveryBasesTestCase, PublishDiagnosticCreatesGroupAndEntry)
   EXPECT_TRUE(test_.state().has_group("diagnostics"));
   EXPECT_EQ(
     test_.state().get_group_keys("diagnostics"),
-    std::vector<std::string>{"diagnostics.recovery_manager.stuck"});
+    (std::vector<std::string>{
+    "diagnostics.recovery_manager.stuck.rate", "diagnostics.recovery_manager.stuck"}));
   const auto status = test_.diagnostic("recovery_manager.stuck");
   ASSERT_TRUE(status);
   EXPECT_EQ(status->name, "recovery_manager.stuck") << "its name is that of the plugin";
@@ -521,7 +522,7 @@ TEST_F(RecoveryBasesTestCase, PublishDiagnosticOverwritesInsteadOfDuplicating)
     test_.at(t);
     update(evaluator);
   }
-  EXPECT_EQ(test_.state().get_group_keys("diagnostics").size(), 1u);
+  EXPECT_EQ(test_.state().get_group_keys("diagnostics").size(), 2u) << "it and its rate";
   EXPECT_EQ(test_.diagnostic("recovery_manager.stuck")->level, DiagnosticStatus::OK);
   EXPECT_EQ(test_.diagnostic("recovery_manager.stuck")->message, "moving again");
   EXPECT_EQ(test_.said.size(), 4u) << "said in every update, OK included";
@@ -544,14 +545,16 @@ TEST_F(RecoveryBasesTestCase, PublishDiagnosticFromTwoEvaluatorsBothAppearInGrou
     });
   EXPECT_EQ(
     test_.state().get_group_keys("diagnostics"),
-    (std::vector<std::string>{"diagnostics.sensors", "diagnostics.recovery_manager.other",
-      "diagnostics.recovery_manager.one"}));
+    (std::vector<std::string>{"diagnostics.sensors",
+      "diagnostics.recovery_manager.other.rate", "diagnostics.recovery_manager.other",
+      "diagnostics.recovery_manager.one.rate", "diagnostics.recovery_manager.one"}));
   EXPECT_EQ(test_.diagnostic("recovery_manager.one")->level, DiagnosticStatus::OK);
   EXPECT_EQ(test_.diagnostic("recovery_manager.other")->level, DiagnosticStatus::ERROR);
   EXPECT_EQ(test_.diagnostic("sensors")->level, DiagnosticStatus::WARN) << "left as it was";
   // What the first wrote in this cycle the second already saw: a view sees its own writes.
-  EXPECT_EQ(other.diagnostics_seen, 1u);
-  EXPECT_EQ(one.diagnostics_seen, 2u);
+  // (Each evaluator tells its rate before its update.)
+  EXPECT_EQ(other.diagnostics_seen, 2u);
+  EXPECT_EQ(one.diagnostics_seen, 4u);
 }
 
 TEST_F(RecoveryBasesTestCase, AnEvaluatorReadsTheStateOfItsCycle)
