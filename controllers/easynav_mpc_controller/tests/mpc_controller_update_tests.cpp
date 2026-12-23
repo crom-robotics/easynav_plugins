@@ -261,7 +261,7 @@ TEST_F(MpcUpdateTest, ARobotPoseThatIsNotFiniteStops)
   pose_.set(pose);
   for (int i = 0; i < 3; ++i) {
     mpc_->update();
-    EXPECT_TRUE(is_finite(command(mpc)));
+    EXPECT_TRUE(is_finite(command(*mpc_)));
   }
 }
 
