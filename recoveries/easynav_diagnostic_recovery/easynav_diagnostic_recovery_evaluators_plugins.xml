@@ -28,5 +28,12 @@
       can handle it.
       </description>
     </class>
+    <class name="easynav_diagnostic_recovery/RosGraphEvaluator" type="easynav::RosGraphEvaluator" base_class_type="easynav_diagnostic_recovery::RecoveryEvaluatorBase">
+      <description>
+      Checks EasyNav's wiring in the graph: ERROR (hardware_id "ros_graph") if a topic read by an
+      EasyNav node has no writer of its type, or if nothing outside EasyNav reads its velocity
+      output. Needs the program ros_graph_watcher, in the namespace of EasyNav.
+      </description>
+    </class>
   </library>
 </class_libraries>

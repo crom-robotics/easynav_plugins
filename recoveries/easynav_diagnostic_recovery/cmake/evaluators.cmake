@@ -18,9 +18,22 @@ add_library(recovery_evaluators SHARED
   src/easynav_diagnostic_recovery/evaluators/ControllerStuckEvaluator.cpp
   src/easynav_diagnostic_recovery/evaluators/NoPathEvaluator.cpp
   src/easynav_diagnostic_recovery/evaluators/ObstacleTooCloseEvaluator.cpp
+  src/easynav_diagnostic_recovery/evaluators/RosGraph.cpp
+  src/easynav_diagnostic_recovery/evaluators/RosGraphEvaluator.cpp
   src/easynav_diagnostic_recovery/evaluators/SafetyChannelEvaluator.cpp
 )
 target_link_libraries(recovery_evaluators PUBLIC ${PROJECT_NAME})
+
+# What looks at the graph for RosGraphEvaluator, in a program of its own.
+find_package(crom_std_srvs REQUIRED)
+find_package(nlohmann_json REQUIRED)
+target_link_libraries(recovery_evaluators PUBLIC crom::std_srvs PRIVATE nlohmann_json::nlohmann_json)
+add_executable(ros_graph_watcher
+  src/easynav_diagnostic_recovery/evaluators/ros_graph_watcher.cpp
+)
+target_link_libraries(ros_graph_watcher PRIVATE recovery_evaluators)
+install(TARGETS ros_graph_watcher RUNTIME DESTINATION lib/${PROJECT_NAME})
+
 list(APPEND recovery_plugin_libraries recovery_evaluators)
 
 pluginlib_export_plugin_description_file(
