@@ -62,6 +62,8 @@ public:
   static constexpr std::int64_t kDefaultMapCapacity = 16 * 1024 * 1024;
   /// Limits of "<plugin>.map_capacity" (bytes).
   static constexpr std::int64_t kMinMapCapacity = 1024;
+  /// Bytes of a map on its topic besides its cells and the name of its frame.
+  static constexpr std::size_t kMapHeaderBytes = 128;
   static constexpr std::int64_t kMaxMapCapacity = 1024 * 1024 * 1024;
 
   /**
@@ -127,6 +129,9 @@ protected:
   std::deque<Filter> costmap_filters_;
 
 private:
+  /// @brief Throws if the map is larger than map_capacity: it is not for a topic.
+  void check_fits(const crom::nav_msgs::msg::OccupancyGrid & grid) const;
+
   /// @brief Publishes the base map: whoever arrives later still gets it.
   void publish_base_map();
 

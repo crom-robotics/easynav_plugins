@@ -263,10 +263,14 @@ MPCController::on_initialize()
     component.connect_out<crom::nav_msgs::msg::Path>(topic("predicted"), path_capacity));
   reference_pub_.emplace(
     component.connect_out<crom::nav_msgs::msg::Path>(topic("reference"), path_capacity));
+  // For looking at them: a couple of readers, so that few buffers are reserved
+  crom::Options obstacles_options =
+    crom::Options::with_capacity(static_cast<std::size_t>(obstacles_capacity)).as_fixed();
+  obstacles_options.max_readers = 2;
+  obstacles_options.wait_free_readers = 2;
   obstacles_pub_.emplace(
     component.connect_out<crom::sensor_msgs::msg::PointCloud2>(
-      topic("obstacles"),
-      crom::Options::with_capacity(static_cast<std::size_t>(obstacles_capacity)).as_fixed()));
+      topic("obstacles"), obstacles_options));
 }
 
 void

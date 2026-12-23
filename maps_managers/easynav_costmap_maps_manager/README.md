@@ -47,7 +47,7 @@ At the core of this stack lies the Costmap2D data structure. `Costmap2D` extends
 | `<plugin>.map_path_file` | `string` | `""` | Relative path (inside the package) to a ROS 1–style YAML map (with `image`, `resolution`, `origin`, etc.). |
 | `<plugin>.filters` | `string[]` | `[]` | List of filter identifiers to be instantiated (see section below). |
 | `<plugin>.<filter>.plugin` | `string` | `""` | Type of filter plugin (e.g., `easynav_costmap_maps_manager/InflationFilter`). |
-| `<plugin>.map_capacity` | `int` | `16777216` | Largest map (bytes, one per cell plus the header) that is published on a topic or received: 1024 to 1 GiB. A larger map is still used and left in `NavState`, but not published on its topics (with a warning). |
+| `<plugin>.map_capacity` | `int` | `16777216` | Largest map (bytes, one per cell plus the header) that is published on a topic or received: 1024 to 1 GiB. It is a limit, not a reservation: the topics take the size of the map. A larger map is still used and left in `NavState`, but not published on its topics (with a warning). |
 
 ---
 

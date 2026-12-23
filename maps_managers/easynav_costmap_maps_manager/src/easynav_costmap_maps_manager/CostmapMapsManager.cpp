@@ -140,9 +140,9 @@ CostmapMapsManager::on_initialize()
     }
   }
 
-  // Latched: whoever arrives later still gets the base map. The maps are bounded by
-  // map_capacity and reserved whole (D-85): one that does not fit is not published.
-  crom::Options base_options = crom::Options::with_capacity(map_capacity_).as_fixed();
+  // Latched: whoever arrives later still gets the base map. The maps are for looking at
+  // them and written outside real time: their topics grow to the map, up to map_capacity.
+  crom::Options base_options;
   base_options.depth = 1;
   base_options.transient_local = true;
   base_occ_pub_.emplace(
@@ -150,7 +150,7 @@ CostmapMapsManager::on_initialize()
 
   dynamic_occ_pub_.emplace(
     component.connect_out<crom::nav_msgs::msg::OccupancyGrid>(
-      topic("dynamic_map"), crom::Options::with_capacity(map_capacity_).as_fixed()));
+      topic("dynamic_map")));
 
   const auto tf_info = get_tf_info();
 
@@ -202,10 +202,23 @@ CostmapMapsManager::on_initialize()
 }
 
 void
+CostmapMapsManager::check_fits(const crom::nav_msgs::msg::OccupancyGrid & grid) const
+{
+  // One byte per cell, and room for the header and the map information
+  const std::size_t bytes = grid.data.size() + grid.header.frame_id.size() + kMapHeaderBytes;
+  if (bytes > map_capacity_) {
+    throw crom::Error(
+            crom::Status::Argument,
+            "a map of " + std::to_string(bytes) + " bytes is larger than map_capacity");
+  }
+}
+
+void
 CostmapMapsManager::publish_base_map()
 {
   if (!base_occ_pub_) {return;}
   try {
+    check_fits(base_grid_msg_);
     base_occ_pub_->set(base_grid_msg_);
   } catch (const crom::Error & e) {
     // The map is still used: only who looks at it misses it
@@ -223,6 +236,7 @@ CostmapMapsManager::publish_dynamic_map()
 {
   if (!dynamic_occ_pub_) {return;}
   try {
+    check_fits(dynamic_grid_msg_);
     dynamic_occ_pub_->set(dynamic_grid_msg_);
   } catch (const crom::Error & e) {
     if (dynamic_not_published_()) {
