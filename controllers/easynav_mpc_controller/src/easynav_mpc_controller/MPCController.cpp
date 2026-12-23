@@ -224,6 +224,11 @@ MPCController::on_initialize()
   }
   robot_height_ = geometry.height;
 
+  if (!mpc::QPSolver::is_memory_kept()) {
+    component.info(
+      "[%s] built without the static library of OSQP: every solve allocates memory in the "
+      "real-time cycle", plugin_name.c_str());
+  }
   optimizer_.configure(p);
   reference_ = mpc::Reference(model_);
   reference_.curvature_window = curvature_window;
@@ -239,15 +244,16 @@ MPCController::on_initialize()
   apply_path_smoothing();
   limits_checked_ = false;
 
-  velocity_ = Eigen::VectorXd::Zero(layout_.nv);
-  last_cmd_ = Eigen::VectorXd::Zero(layout_.nv);
-  zero_cmd_ = Eigen::VectorXd::Zero(layout_.nv);
-  turn_cmd_ = Eigen::VectorXd::Zero(layout_.nv);
-  pose_ = Eigen::VectorXd::Zero(layout_.np);
+  velocity_ = mpc::StateVector::Zero(layout_.nv);
+  last_cmd_ = mpc::StateVector::Zero(layout_.nv);
+  zero_cmd_ = mpc::StateVector::Zero(layout_.nv);
+  turn_cmd_ = mpc::StateVector::Zero(layout_.nv);
+  pose_ = mpc::StateVector::Zero(layout_.np);
   last_update_.reset();
   aligning_ = rotating_ = false;
   last_result_ = mpc::MPCResult();
   obstacles_ = mpc::Obstacles();
+  path_msg_ = crom::nav_msgs::msg::Path();  // Another model may use other fields of it
   points_ = PointPerceptionsReader();  // The navigation state may be another one
   tf_info_ = get_tf_info();
 
@@ -277,7 +283,8 @@ void
 MPCController::apply_limits(const RobotLimits & limits)
 {
   limits_ = limits;
-  std::vector<mpc::AxisLimits> axes(layout_.nv);
+  auto & axes = axes_;  // Kept: the limits may change in a real-time cycle
+  axes.assign(layout_.nv, mpc::AxisLimits());
   axes[0] = {limits.min_linear_vel, limits.max_linear_vel, limits.max_linear_acc,
     limits.max_linear_decel};
   if (layout_.vy >= 0) {
@@ -335,11 +342,12 @@ MPCController::check_limits_once()
   }
 }
 
-std::vector<Eigen::Vector3d>
+const std::vector<Eigen::Vector3d> &
 MPCController::obstacle_points(
-  const NavState & nav_state, const Eigen::VectorXd & pose, crom::Time now)
+  const NavState & nav_state, const mpc::StateVector & pose, crom::Time now)
 {
-  std::vector<Eigen::Vector3d> out;
+  auto & out = obstacle_points_;
+  out.clear();
   const auto & perceptions = points_.read(nav_state);
   if (perceptions.empty()) {
     return out;
@@ -354,20 +362,24 @@ MPCController::obstacle_points(
   const double z_lo = layout_.aerial() ? -range : min_height_;
   const double z_hi = layout_.aerial() ? range : robot_height_;
   auto & tf = get_rt_tf();
-  const auto & points = PointPerceptionsOpsView(perceptions)
-    .downsample(0.1)
-    .fuse(tf, tf_info_.robot_frame)
-    .filter({-range, -range, z_lo}, {range, range, z_hi}, false)
-    .fuse(tf, tf_info_.map_frame)
-    .downsample(0.2)
-    .as_points();
+  box_min_.assign({-range, -range, z_lo});
+  box_max_.assign({range, range, z_hi});
+  view_.look_at(perceptions)
+  .downsample(0.1)
+  .fuse(tf, tf_info_.robot_frame)
+  .filter(box_min_, box_max_, false)
+  .fuse(tf, tf_info_.map_frame)
+  .downsample(0.2)
+  .as_points(cloud_);
+  const auto & points = cloud_;
   constexpr double kSelfMargin = 0.1;  // sensor noise around the robot's own body (m)
   const Eigen::Vector3d position(pose(0), pose(1), layout_.aerial() ? pose(2) : 0.0);
   const double c = std::cos(pose(layout_.yaw)), s = std::sin(pose(layout_.yaw));
   // Only built if somebody looks
   const bool publish = obstacles_pub_->readers() > 0;
-  pcl::PointCloud<pcl::PointXYZ> kept;
-  out.reserve(points.size());
+  auto & kept = kept_;
+  kept.clear();
+  out.reserve(points.points.capacity());
   for (const auto & pt : points) {
     if (!std::isfinite(pt.x) || !std::isfinite(pt.y) || !std::isfinite(pt.z)) {
       continue;
@@ -386,7 +398,8 @@ MPCController::obstacle_points(
   }
   if (publish) {
     try {
-      auto cloud = points_to_rosmsg(kept);
+      auto & cloud = obstacles_msg_;
+      points_to_rosmsg(kept, cloud);
       cloud.header.frame_id = tf_info_.map_frame;
       cloud.header.stamp = to_stamp(now);
       obstacles_pub_->set(cloud);
@@ -404,7 +417,7 @@ MPCController::obstacle_points(
 }
 
 void
-MPCController::publish_command(NavState & nav_state, const Eigen::VectorXd & v, crom::Time now)
+MPCController::publish_command(NavState & nav_state, const mpc::StateVector & v, crom::Time now)
 {
   cmd_vel_.header.frame_id = tf_info_.robot_frame;
   cmd_vel_.header.stamp = to_stamp(now);
@@ -425,11 +438,11 @@ MPCController::stop(NavState & nav_state, crom::Time now)
   publish_command(nav_state, zero_cmd_, now);
 }
 
-Eigen::VectorXd
+mpc::StateVector
 MPCController::braking(double dt) const
 {
   const auto & axes = optimizer_.params().axes;
-  Eigen::VectorXd v = velocity_;
+  mpc::StateVector v = velocity_;
   for (int j = 0; j < layout_.nv; ++j) {
     const double step = axes[j].decel * dt;
     v(j) = v(j) > 0.0 ? std::max(0.0, v(j) - step) : std::min(0.0, v(j) + step);
@@ -439,28 +452,28 @@ MPCController::braking(double dt) const
 
 void
 MPCController::publish_paths(
-  const std::vector<Eigen::VectorXd> & predicted, const std::vector<Eigen::VectorXd> & reference,
-  const std::string & frame, crom::Time now)
+  const std::vector<mpc::StateVector> & predicted,
+  const std::vector<mpc::StateVector> & reference, const std::string & frame, crom::Time now)
 {
-  auto to_path = [&](const std::vector<Eigen::VectorXd> & poses) {
-      crom::nav_msgs::msg::Path path;
+  auto to_path = [&](const std::vector<mpc::StateVector> & poses) -> const auto & {
+      auto & path = path_msg_;  // Every field it uses is written again
       path.header.frame_id = frame;
       path.header.stamp = to_stamp(now);
-      path.poses.reserve(poses.size());
-      for (const auto & p : poses) {
-        crom::geometry_msgs::msg::PoseStamped ps;
+      path.poses.resize(poses.size());
+      for (std::size_t i = 0; i < poses.size(); ++i) {
+        const auto & p = poses[i];
+        auto & ps = path.poses[i];
         ps.header = path.header;
         ps.pose.position.x = p(0);
         ps.pose.position.y = p(1);
         if (layout_.aerial()) {ps.pose.position.z = p(2);}
         ps.pose.orientation.z = std::sin(0.5 * p(layout_.yaw));
         ps.pose.orientation.w = std::cos(0.5 * p(layout_.yaw));
-        path.poses.push_back(ps);
       }
       return path;
     };
   auto publish = [&](crom::Out<crom::nav_msgs::msg::Path> & out, const char * name,
-    const std::vector<Eigen::VectorXd> & poses) {
+    const std::vector<mpc::StateVector> & poses) {
       if (out.readers() == 0) {
         return;
       }
@@ -531,7 +544,7 @@ MPCController::update_rt(NavState & nav_state)
   // odometry's)
   const auto & odom = nav_state.get<crom::nav_msgs::msg::Odometry>(kRobotPoseKey);
   const auto & pp = odom.pose.pose;
-  Eigen::VectorXd & pose = pose_;
+  mpc::StateVector & pose = pose_;
   pose.setZero();
   pose(0) = pp.position.x;
   pose(1) = pp.position.y;
@@ -579,7 +592,7 @@ MPCController::update_rt(NavState & nav_state)
     rotating_ = false;
     if (layout_.turns_in_place() && std::abs(yaw_error) > yaw_tol) {
       aligning_ = true;
-      Eigen::VectorXd & v = turn_cmd_;
+      mpc::StateVector & v = turn_cmd_;
       v.setZero();
       v(layout_.wz) = std::clamp(
         goal_align_gain_ * yaw_error, -limits_.max_angular_vel, limits_.max_angular_vel);
@@ -591,7 +604,7 @@ MPCController::update_rt(NavState & nav_state)
     return;
   }
   aligning_ = false;
-  last_result_ = mpc::MPCResult();
+  last_result_.clear();
 
   reference_.set_path(path);
   if (reference_.empty()) {
@@ -603,7 +616,7 @@ MPCController::update_rt(NavState & nav_state)
   const double speed = layout_.aerial() ?
     std::hypot(velocity_(0), velocity_(layout_.vz)) : std::abs(velocity_(0));
   const Eigen::Vector3d position(pose(0), pose(1), layout_.aerial() ? pose(2) : 0.0);
-  const auto ref = reference_.build(
+  const auto & ref = reference_.build(
     position, pose(layout_.yaw), speed, params.horizon_steps, params.dt, speed_limits_,
     &obstacles_, shape_, params.safety_margin);
 
@@ -616,7 +629,7 @@ MPCController::update_rt(NavState & nav_state)
     {
       rotating_ = true;
       optimizer_.reset();
-      Eigen::VectorXd & v = turn_cmd_;
+      mpc::StateVector & v = turn_cmd_;
       v.setZero();
       v(layout_.wz) = std::clamp(
         goal_align_gain_ * heading_error, -limits_.max_angular_vel, limits_.max_angular_vel);

@@ -73,49 +73,53 @@ bool RobotShape::contains(const Eigen::Vector2d & p, double margin) const
   return inside || min_dist <= margin;
 }
 
-std::pair<int, int> Obstacles::key(double x, double y) const
+Obstacles::Cell Obstacles::key(double x, double y) const
 {
   return {static_cast<int>(std::floor(x / cell_)), static_cast<int>(std::floor(y / cell_))};
 }
 
 void Obstacles::set(const std::vector<Eigen::Vector3d> & points, bool use_z, double cell)
 {
+  if (points_.capacity() < points.size()) {
+    points_.reserve(2 * points.size());  // Room to grow: not again for a few points more.
+  }
   points_ = points;
   use_z_ = use_z;
   cell_ = cell;
-  buckets_.clear();
+  cells_.clear();
+  cells_.reserve(points_.capacity());
   for (std::size_t i = 0; i < points_.size(); ++i) {
-    buckets_[key(points_[i].x(), points_[i].y())].push_back(static_cast<int>(i));
+    cells_.emplace_back(key(points_[i].x(), points_[i].y()), static_cast<int>(i));
   }
+  std::sort(cells_.begin(), cells_.end());
 }
 
-std::vector<int> Obstacles::near(const Eigen::Vector3d & c, double radius) const
+const std::vector<int> & Obstacles::near(const Eigen::Vector3d & c, double radius) const
 {
-  std::vector<std::pair<double, int>> found;
+  found_.clear();
+  found_.reserve(points_.capacity());
   const auto lo = key(c.x() - radius, c.y() - radius);
   const auto hi = key(c.x() + radius, c.y() + radius);
   for (int bx = lo.first; bx <= hi.first; ++bx) {
-    for (int by = lo.second; by <= hi.second; ++by) {
-      const auto it = buckets_.find({bx, by});
-      if (it == buckets_.end()) {
-        continue;
-      }
-      for (int i : it->second) {
-        const Eigen::Vector3d d = points_[i] - c;
-        const double dist = use_z_ ? d.norm() : d.head<2>().norm();
-        if (dist <= radius) {
-          found.emplace_back(dist, i);
-        }
+    // The cells of a column are together: from the first one in range to the last one.
+    auto it = std::lower_bound(
+      cells_.begin(), cells_.end(), std::make_pair(Cell{bx, lo.second}, 0));
+    for (; it != cells_.end() && it->first <= Cell{bx, hi.second}; ++it) {
+      const int i = it->second;
+      const Eigen::Vector3d d = points_[i] - c;
+      const double dist = use_z_ ? d.norm() : d.head<2>().norm();
+      if (dist <= radius) {
+        found_.emplace_back(dist, i);
       }
     }
   }
-  std::sort(found.begin(), found.end());
-  std::vector<int> out;
-  out.reserve(found.size());
-  for (const auto & f : found) {
-    out.push_back(f.second);
+  std::sort(found_.begin(), found_.end());
+  near_.clear();
+  near_.reserve(points_.capacity());
+  for (const auto & f : found_) {
+    near_.push_back(f.second);
   }
-  return out;
+  return near_;
 }
 
 bool Obstacles::collides(

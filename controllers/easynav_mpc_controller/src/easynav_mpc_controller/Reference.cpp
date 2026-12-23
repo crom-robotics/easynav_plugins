@@ -16,6 +16,7 @@
 #include "easynav_mpc_controller/Reference.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -33,19 +34,17 @@ constexpr double kBackwardWindow = 1.0;   // how far behind (an overshoot) (m)
 constexpr double kProfileStep = 0.1;      // speed profile resolution (m)
 constexpr double kCollisionStep = 0.25;   // obstacle check resolution along the path (m)
 
-bool same_path(const crom::nav_msgs::msg::Path & a, const crom::nav_msgs::msg::Path & b)
+/// The first, the middle and the last point of a path that is not empty.
+std::array<Eigen::Vector3d, 3> points_to_compare(const crom::nav_msgs::msg::Path & path)
 {
-  if (a.poses.size() != b.poses.size() || a.poses.empty()) {
-    return false;
+  std::array<Eigen::Vector3d, 3> points;
+  const std::size_t n = path.poses.size();
+  const std::array<std::size_t, 3> which {0, n / 2, n - 1};
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    const auto & p = path.poses[which[i]].pose.position;
+    points[i] = {p.x, p.y, p.z};
   }
-  for (std::size_t i : {std::size_t{0}, a.poses.size() / 2, a.poses.size() - 1}) {
-    const auto & p = a.poses[i].pose.position;
-    const auto & q = b.poses[i].pose.position;
-    if (p.x != q.x || p.y != q.y || p.z != q.z) {
-      return false;
-    }
-  }
-  return true;
+  return points;
 }
 
 }  // namespace
@@ -62,10 +61,14 @@ Reference::Reference(MotionModel model)
 
 void Reference::set_path(const crom::nav_msgs::msg::Path & path)
 {
-  if (!pts_.empty() && same_path(path, last_path_)) {
-    return;
+  if (!path.poses.empty()) {
+    const auto points = points_to_compare(path);
+    if (!pts_.empty() && path.poses.size() == last_size_ && points == last_points_) {
+      return;
+    }
+    last_points_ = points;
   }
-  last_path_ = path;
+  last_size_ = path.poses.size();
   pts_.clear();
   s_.clear();
   heading_.clear();
@@ -74,6 +77,7 @@ void Reference::set_path(const crom::nav_msgs::msg::Path & path)
   progress_ = -1.0;  // a new path: search its beginning
   speed_ = 0.0;
 
+  pts_.reserve(path.poses.size());
   for (const auto & ps : path.poses) {
     const auto & p = ps.pose.position;
     const Eigen::Vector3d q(p.x, p.y, layout_.aerial() ? p.z : 0.0);
@@ -125,7 +129,9 @@ void Reference::smooth()
   // Evenly spaced points, then each one the mean of those within path_smoothing (a window that
   // narrows towards the ends, so that the start and the goal stay where they are)
   constexpr double kSpacing = 0.1;
-  std::vector<Eigen::Vector3d> even {pts_.front()};
+  auto & even = even_;
+  even.clear();
+  even.push_back(pts_.front());
   double carry = 0.0;
   for (std::size_t i = 0; i + 1 < pts_.size(); ++i) {
     const Eigen::Vector3d d = pts_[i + 1] - pts_[i];
@@ -148,21 +154,26 @@ void Reference::smooth()
   // Only where the path turns faster than the robot can: the heading's change over a window
   // of half the smoothing (~0.7 R) above 1 rad (a radius below ~0.7 R) smooths fully, below
   // 0.5 rad not at all; that need is then averaged over the window, so it grows smoothly.
-  std::vector<double> heading(n, 0.0);
+  auto & heading = turning_;
+  heading.assign(n, 0.0);
   for (int i = 0; i + 1 < n; ++i) {
     const Eigen::Vector3d d = even[i + 1] - even[i];
     const double h = std::atan2(d.y(), d.x());
     heading[i] = i == 0 ? h : heading[i - 1] + angle_diff(h, heading[i - 1]);
   }
   heading[n - 1] = heading[n - 2];
-  std::vector<double> need(n), need_prefix(n + 1, 0.0);
+  auto & need = need_;
+  auto & need_prefix = need_prefix_;
+  need.assign(n, 0.0);
+  need_prefix.assign(n + 1, 0.0);
   const int q = std::max(1, half / 4);
   for (int i = 0; i < n; ++i) {
     const double turn = std::abs(heading[std::min(n - 1, i + q)] - heading[std::max(0, i - q)]);
     need[i] = std::clamp(2.0 * (turn - 0.5), 0.0, 1.0);
     need_prefix[i + 1] = need_prefix[i] + need[i];
   }
-  std::vector<Eigen::Vector3d> prefix(n + 1, Eigen::Vector3d::Zero());
+  auto & prefix = prefix_;
+  prefix.assign(n + 1, Eigen::Vector3d::Zero());
   for (int i = 0; i < n; ++i) {
     prefix[i + 1] = prefix[i] + even[i];
   }
@@ -267,11 +278,14 @@ double Reference::free_distance(
   return std::numeric_limits<double>::infinity();
 }
 
-ReferenceTrajectory Reference::build(
+const ReferenceTrajectory & Reference::build(
   const Eigen::Vector3d & position, double yaw, double speed, int steps, double dt,
   const SpeedLimits & lim, const Obstacles * obstacles, const RobotShape & shape, double margin)
 {
-  ReferenceTrajectory ref;
+  ReferenceTrajectory & ref = trajectory_;
+  ref.poses.clear();
+  ref.velocities.clear();
+  ref.s0 = ref.remaining = ref.free_distance = 0.0;
   if (empty() || steps <= 0) {
     return ref;
   }
@@ -288,7 +302,8 @@ ReferenceTrajectory Reference::build(
 
   // Speed allowed at each sample of the path ahead, then braking back from what comes later
   const int samples = std::max(2, static_cast<int>(std::ceil(reach / kProfileStep)) + 1);
-  std::vector<double> vlim(samples);
+  auto & vlim = allowed_;
+  vlim.assign(samples, 0.0);
   for (int j = 0; j < samples; ++j) {
     const double s = ref.s0 + j * kProfileStep;
     double v = lim.max_vel;
@@ -322,7 +337,7 @@ ReferenceTrajectory Reference::build(
   // The reference heading continues from the robot's (the path's is unwrapped)
   const double yaw_offset = 2.0 * M_PI * std::round((yaw - heading_at(ref.s0)) / (2.0 * M_PI));
   auto pose_at = [&](double s) {
-      Eigen::VectorXd p(layout_.np);
+      StateVector p(layout_.np);
       const Eigen::Vector3d q = point_at(s);
       p(0) = q.x();
       p(1) = q.y();
@@ -331,7 +346,10 @@ ReferenceTrajectory Reference::build(
       return p;
     };
 
-  std::vector<double> s(steps + 1), v(steps + 1);
+  auto & s = arc_;
+  auto & v = speeds_;
+  s.assign(steps + 1, 0.0);
+  v.assign(steps + 1, 0.0);
   s[0] = ref.s0;
   // From the faster of the robot and the reference's own speed, within what the path allows here
   v[0] = std::min(std::max(speed, speed_), std::max(vlim_at(ref.s0), speed));
@@ -353,7 +371,7 @@ ReferenceTrajectory Reference::build(
   }
   ref.velocities.reserve(steps);
   for (int k = 0; k < steps; ++k) {
-    Eigen::VectorXd u = Eigen::VectorXd::Zero(layout_.nv);
+    StateVector u = StateVector::Zero(layout_.nv);
     const double ds = (s[k + 1] - s[k]) / dt;
     const double slope = layout_.aerial() ? interp(slope_, 0.5 * (s[k] + s[k + 1])) : 0.0;
     u(0) = ds * std::sqrt(std::max(0.0, 1.0 - slope * slope));

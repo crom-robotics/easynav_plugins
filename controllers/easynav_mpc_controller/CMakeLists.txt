@@ -32,6 +32,7 @@ add_library(${PROJECT_NAME} SHARED
   src/easynav_mpc_controller/MPCOptimizer.cpp
   src/easynav_mpc_controller/MotionModel.cpp
   src/easynav_mpc_controller/Obstacles.cpp
+  src/easynav_mpc_controller/QPMemory.cpp
   src/easynav_mpc_controller/QPSolver.cpp
   src/easynav_mpc_controller/Reference.cpp
 )
@@ -53,7 +54,18 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
   Eigen3::Eigen
   ${PCL_LIBRARIES}
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE osqp::osqp)
+# OSQP makes its workspace for every problem, in the real-time cycle, and takes no allocator:
+# its static library, private to this one, is given the memory of QPMemory.cpp. Without it
+# (or in a system whose linker has no --wrap) the shared one, which allocates.
+if(TARGET osqp::osqpstatic AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_libraries(${PROJECT_NAME} PRIVATE osqp::osqpstatic)
+  target_link_options(${PROJECT_NAME} PRIVATE
+    "LINKER:--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free"
+    "LINKER:--exclude-libs,libosqpstatic.a")
+  target_compile_definitions(${PROJECT_NAME} PRIVATE EASYNAV_MPC_QP_MEMORY)
+else()
+  target_link_libraries(${PROJECT_NAME} PRIVATE osqp::osqp)
+endif()
 
 install(
   DIRECTORY include/

@@ -20,6 +20,8 @@
 #ifndef EASYNAV_MPC_CONTROLLER__REFERENCE_HPP_
 #define EASYNAV_MPC_CONTROLLER__REFERENCE_HPP_
 
+#include <array>
+#include <cstddef>
 #include <vector>
 
 #include "Eigen/Core"
@@ -49,8 +51,8 @@ struct SpeedLimits
 /// velocities between them.
 struct ReferenceTrajectory
 {
-  std::vector<Eigen::VectorXd> poses;
-  std::vector<Eigen::VectorXd> velocities;
+  std::vector<StateVector> poses;
+  std::vector<StateVector> velocities;
   double s0 {0.0};             ///< Robot's projection on the path (m).
   double remaining {0.0};      ///< Path left from the projection (m).
   double free_distance {0.0};  ///< Path ahead free of obstacles (m), up to the horizon.
@@ -58,7 +60,7 @@ struct ReferenceTrajectory
 
 /// @brief The path, prepared once per path: arc length, heading, curvature and slope, and the
 /// robot's progress along it (searched forward only, so a path that turns back on itself is
-/// followed in order).
+/// followed in order). It keeps its memory from one cycle to the next.
 class Reference
 {
 public:
@@ -74,8 +76,8 @@ public:
 
   /// The reference for \p steps of \p dt from the robot at \p position with speed \p speed (along
   /// the path). \p obstacles (if any) stop it before the first pose of the path where the robot
-  /// (\p shape grown by \p margin) would touch one.
-  ReferenceTrajectory build(
+  /// (\p shape grown by \p margin) would touch one. Good until the next build().
+  const ReferenceTrajectory & build(
     const Eigen::Vector3d & position, double yaw, double speed, int steps, double dt,
     const SpeedLimits & limits, const Obstacles * obstacles, const RobotShape & shape,
     double margin);
@@ -115,7 +117,18 @@ private:
   /// The reference's own speed (what it planned for now last cycle): the robot slowing down
   /// (e.g. to round a corner) must not slow the reference down with it, or neither moves on.
   double speed_ {0.0};
-  crom::nav_msgs::msg::Path last_path_;
+  /// What tells one path from another: how many poses, and where three of them are.
+  std::size_t last_size_ {0};
+  std::array<Eigen::Vector3d, 3> last_points_;
+
+  ReferenceTrajectory trajectory_;  ///< The one of the last build().
+  // What build() works with, kept.
+  std::vector<double> allowed_;     ///< The speed allowed along the path ahead.
+  std::vector<double> arc_;         ///< The arc length at each step.
+  std::vector<double> speeds_;      ///< The speed at each step.
+  // What smooth() works with, kept.
+  std::vector<Eigen::Vector3d> even_, prefix_;
+  std::vector<double> turning_, need_, need_prefix_;
 };
 
 /// @brief a - b wrapped to [-pi, pi].

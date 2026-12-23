@@ -75,9 +75,9 @@ struct MPCParams
 
 struct MPCInput
 {
-  Eigen::VectorXd pose;      ///< Model's pose layout.
-  Eigen::VectorXd velocity;  ///< Robot's velocity now (body frame, model's layout).
-  Eigen::VectorXd last_cmd;  ///< Command sent last cycle (rate cost of the first step).
+  StateVector pose;      ///< Model's pose layout.
+  StateVector velocity;  ///< Robot's velocity now (body frame, model's layout).
+  StateVector last_cmd;  ///< Command sent last cycle (rate cost of the first step).
   const ReferenceTrajectory * reference {nullptr};
   const Obstacles * obstacles {nullptr};
   const RobotShape * shape {nullptr};
@@ -86,17 +86,21 @@ struct MPCInput
 struct MPCResult
 {
   QPStatus status {QPStatus::Failed};
-  Eigen::VectorXd cmd;                    ///< First command (valid if solved).
-  std::vector<Eigen::VectorXd> commands;  ///< All of them.
-  std::vector<Eigen::VectorXd> predicted;  ///< Poses 0..N they lead to.
+  StateVector cmd;                    ///< First command (valid if solved).
+  std::vector<StateVector> commands;  ///< All of them.
+  std::vector<StateVector> predicted;  ///< Poses 0..N they lead to.
   int variables {0};
   int constraints {0};
   double solve_ms {0.0};
+
+  /// As a new one, with the memory it has.
+  void clear();
 };
 
 /// @brief Builds and solves the horizon's QP. The deviations from a nominal trajectory (the
 /// previous solution, shifted one step, rolled out from the robot's state) are the variables:
 /// poses, velocities and commands at every step, tied by the linearized model.
+/// It keeps its memory, and OSQP's, from one cycle to the next.
 class MPCOptimizer
 {
 public:
@@ -104,7 +108,8 @@ public:
   const MPCParams & params() const {return params_;}
   void set_axes(const std::vector<AxisLimits> & axes, double min_turning_radius);
 
-  MPCResult compute(const MPCInput & input);
+  /// Good until the next compute().
+  const MPCResult & compute(const MPCInput & input);
 
   /// Forget the previous solution (a new goal, a stop).
   void reset() {previous_.clear();}
@@ -112,7 +117,16 @@ public:
 private:
   MPCParams params_;
   ModelLayout layout_ {MotionModel::Diff};
-  std::vector<Eigen::VectorXd> previous_;  ///< Commands of the last solution.
+  std::vector<StateVector> previous_;  ///< Commands of the last solution.
+
+  // Kept from one cycle to the next: solving allocates nothing.
+  MPCResult result_;
+  std::vector<StateVector> u_nom_, p_nom_, v_nom_;  ///< The nominal trajectory.
+  std::vector<Eigen::Vector3d> normals_;            ///< The half-planes of a pose.
+  SparseAssembly cost_, constraints_;
+  QPProblem qp_;
+  QPSolver solver_;
+  Eigen::VectorXd solution_;
 };
 
 }  // namespace mpc

@@ -36,6 +36,12 @@ namespace mpc
 /// (a kinematic bicycle at the rear axle); its turning radius is a constraint, not the model.
 enum class MotionModel {Diff, Omni, Ackermann, Aerial};
 
+/// @brief A pose or a velocity of a model: at most 4 components, kept in place. The real-time
+/// cycle makes and copies them without allocating.
+using StateVector = Eigen::Matrix<double, Eigen::Dynamic, 1, Eigen::ColMajor, 4, 1>;
+/// @brief A Jacobian of a model, kept in place too.
+using StateMatrix = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, 4, 4>;
+
 /// @brief "diff", "omni", "ackermann" or "aerial" to \p model; false if it is none of them.
 bool parse_motion_model(const std::string & name, MotionModel & model);
 
@@ -59,14 +65,14 @@ struct ModelLayout
 };
 
 /// @brief The pose after \p dt seconds at body velocity \p v from \p p (midpoint heading).
-Eigen::VectorXd step(
-  const ModelLayout & layout, const Eigen::VectorXd & p, const Eigen::VectorXd & v, double dt);
+StateVector step(
+  const ModelLayout & layout, const StateVector & p, const StateVector & v, double dt);
 
 /// @brief Jacobians of step() with respect to the pose (\p A, np x np) and the velocity (\p B,
 /// np x nv), at (\p p, \p v).
 void linearize(
-  const ModelLayout & layout, const Eigen::VectorXd & p, const Eigen::VectorXd & v, double dt,
-  Eigen::MatrixXd & A, Eigen::MatrixXd & B);
+  const ModelLayout & layout, const StateVector & p, const StateVector & v, double dt,
+  StateMatrix & A, StateMatrix & B);
 
 }  // namespace mpc
 }  // namespace easynav

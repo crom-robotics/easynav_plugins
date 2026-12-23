@@ -58,21 +58,21 @@ ModelLayout::ModelLayout(MotionModel m)
 namespace
 {
 
-double component(const Eigen::VectorXd & v, int index)
+double component(const StateVector & v, int index)
 {
   return index >= 0 ? v(index) : 0.0;
 }
 
 }  // namespace
 
-Eigen::VectorXd step(
-  const ModelLayout & l, const Eigen::VectorXd & p, const Eigen::VectorXd & v, double dt)
+StateVector step(
+  const ModelLayout & l, const StateVector & p, const StateVector & v, double dt)
 {
   const double vx = v(0), vy = component(v, l.vy), wz = v(l.wz);
   // Heading at the middle of the step: exact for constant curvature up to O(dt^3)
   const double yaw = p(l.yaw) + 0.5 * wz * dt;
   const double c = std::cos(yaw), s = std::sin(yaw);
-  Eigen::VectorXd next = p;
+  StateVector next = p;
   next(0) += (vx * c - vy * s) * dt;
   next(1) += (vx * s + vy * c) * dt;
   if (l.aerial()) {
@@ -83,8 +83,8 @@ Eigen::VectorXd step(
 }
 
 void linearize(
-  const ModelLayout & l, const Eigen::VectorXd & p, const Eigen::VectorXd & v, double dt,
-  Eigen::MatrixXd & A, Eigen::MatrixXd & B)
+  const ModelLayout & l, const StateVector & p, const StateVector & v, double dt,
+  StateMatrix & A, StateMatrix & B)
 {
   const double vx = v(0), vy = component(v, l.vy), wz = v(l.wz);
   const double yaw = p(l.yaw) + 0.5 * wz * dt;
@@ -93,11 +93,11 @@ void linearize(
   const double dx_dyaw = (-vx * s - vy * c) * dt;
   const double dy_dyaw = (vx * c - vy * s) * dt;
 
-  A = Eigen::MatrixXd::Identity(l.np, l.np);
+  A = StateMatrix::Identity(l.np, l.np);
   A(0, l.yaw) = dx_dyaw;
   A(1, l.yaw) = dy_dyaw;
 
-  B = Eigen::MatrixXd::Zero(l.np, l.nv);
+  B = StateMatrix::Zero(l.np, l.nv);
   B(0, 0) = c * dt;
   B(1, 0) = s * dt;
   if (l.holonomic()) {

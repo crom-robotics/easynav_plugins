@@ -27,6 +27,8 @@
 #include "crom/nav_msgs/msg/odometry.hpp"
 #include "crom/nav_msgs/msg/path.hpp"
 #include "crom/sensor_msgs/msg/point_cloud2.hpp"
+#include "pcl/point_cloud.h"
+#include "pcl/point_types.h"
 
 #include "easynav_common/types/NavState.hpp"
 #include "easynav_common/types/TFInfo.hpp"
@@ -79,16 +81,17 @@ protected:
   void check_limits_once();
   /// The perceived points the MPC avoids, in the map frame: not those on the robot itself (its
   /// own body seen by its sensors), at \p pose. \p now stamps what it publishes.
-  std::vector<Eigen::Vector3d> obstacle_points(
-    const NavState & nav_state, const Eigen::VectorXd & pose, crom::Time now);
+  /// Good until the next call.
+  const std::vector<Eigen::Vector3d> & obstacle_points(
+    const NavState & nav_state, const mpc::StateVector & pose, crom::Time now);
   /// Leaves the command in the navigation state ("cmd_vel"), stamped \p now.
-  void publish_command(NavState & nav_state, const Eigen::VectorXd & v, crom::Time now);
+  void publish_command(NavState & nav_state, const mpc::StateVector & v, crom::Time now);
   void stop(NavState & nav_state, crom::Time now);
   /// The velocity braking from the current one within the deceleration limits.
-  Eigen::VectorXd braking(double dt) const;
+  mpc::StateVector braking(double dt) const;
   void publish_paths(
-    const std::vector<Eigen::VectorXd> & predicted, const std::vector<Eigen::VectorXd> & reference,
-    const std::string & frame, crom::Time now);
+    const std::vector<mpc::StateVector> & predicted,
+    const std::vector<mpc::StateVector> & reference, const std::string & frame, crom::Time now);
 
   mpc::MotionModel model_ {mpc::MotionModel::Diff};
   mpc::ModelLayout layout_ {mpc::MotionModel::Diff};
@@ -109,12 +112,11 @@ protected:
   double min_height_ {0.1};
   bool use_odometry_velocity_ {false};
 
-  Eigen::VectorXd velocity_;  ///< Robot's velocity estimate (model's layout).
-  Eigen::VectorXd last_cmd_;
-  // Kept between cycles: the real-time cycle makes no vector for them.
-  Eigen::VectorXd zero_cmd_;  ///< A stop.
-  Eigen::VectorXd turn_cmd_;  ///< A turn in place.
-  Eigen::VectorXd pose_;      ///< The robot's pose (model's layout).
+  mpc::StateVector velocity_;  ///< Robot's velocity estimate (model's layout).
+  mpc::StateVector last_cmd_;
+  mpc::StateVector zero_cmd_;  ///< A stop.
+  mpc::StateVector turn_cmd_;  ///< A turn in place.
+  mpc::StateVector pose_;      ///< The robot's pose (model's layout).
   std::optional<crom::Time> last_update_;  ///< Time of the last cycle.
   bool aligning_ {false};   ///< At the goal, turning to its heading.
   bool rotating_ {false};   ///< Turning in place towards the path before following it.
@@ -130,6 +132,15 @@ protected:
   std::optional<crom::Out<crom::nav_msgs::msg::Path>> reference_pub_;
   std::optional<crom::Out<crom::sensor_msgs::msg::PointCloud2>> obstacles_pub_;
   crom::geometry_msgs::msg::TwistStamped cmd_vel_;
+  // What it takes the obstacles from the points with, and what it publishes: kept, so that a
+  // cycle allocates nothing once warm.
+  PointPerceptionsOpsView view_;
+  std::vector<double> box_min_, box_max_;
+  std::vector<mpc::AxisLimits> axes_;
+  pcl::PointCloud<pcl::PointXYZ> cloud_, kept_;
+  std::vector<Eigen::Vector3d> obstacle_points_;
+  crom::sensor_msgs::msg::PointCloud2 obstacles_msg_;
+  crom::nav_msgs::msg::Path path_msg_;
   TFInfo tf_info_;  ///< The frames of the cycle in progress.
 };
 

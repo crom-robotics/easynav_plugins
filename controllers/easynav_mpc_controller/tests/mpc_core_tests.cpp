@@ -17,8 +17,11 @@
 /// \brief The MPC's parts: motion models and their linearization, the QP solver, the robot's
 /// shape against obstacles, and the reference along the path.
 
+#include <atomic>
 #include <cmath>
 #include <limits>
+#include <random>
+#include <thread>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -130,7 +133,7 @@ TEST(MpcMotionModel, LinearizationMatchesFiniteDifferences)
       v(i) = 0.7 - 0.4 * i;
     }
     const double dt = 0.1, h = 1e-6;
-    Eigen::MatrixXd A, B;
+    easynav::mpc::StateMatrix A, B;
     easynav::mpc::linearize(l, p, v, dt, A, B);
     for (int j = 0; j < l.np; ++j) {
       Eigen::VectorXd d = Eigen::VectorXd::Zero(l.np);
@@ -166,8 +169,8 @@ easynav::mpc::QPProblem box_qp(double lo, double hi)
   qp.A.insert(0, 0) = 1.0;
   qp.A.insert(0, 1) = 1.0;
   qp.A.insert(1, 0) = 1.0;
-  qp.l = vec({lo, -3.0});
-  qp.u = vec({hi, 3.0});
+  qp.l = {lo, -3.0};
+  qp.u = {hi, 3.0};
   return qp;
 }
 
@@ -207,15 +210,15 @@ TEST(MpcQP, InfeasibleAndBadInput)
   qp.A.insert(1, 0) = 1.0;
   qp.A.insert(2, 0) = 1.0;
   qp.A.insert(2, 1) = 1.0;
-  qp.l = vec({7.0, -3.0, -std::numeric_limits<double>::infinity()});
-  qp.u = vec({8.0, 3.0, 5.0});
+  qp.l = {7.0, -3.0, -std::numeric_limits<double>::infinity()};
+  qp.u = {8.0, 3.0, 5.0};
   EXPECT_EQ(easynav::mpc::solve_qp(qp, {}, x), easynav::mpc::QPStatus::Infeasible);
 
   auto bad = box_qp(0.0, 1.0);
   bad.q(0) = std::nan("");
   EXPECT_EQ(easynav::mpc::solve_qp(bad, {}, x), easynav::mpc::QPStatus::Failed);
   auto wrong = box_qp(0.0, 1.0);
-  wrong.l = vec({0.0});
+  wrong.l = {0.0};
   EXPECT_EQ(easynav::mpc::solve_qp(wrong, {}, x), easynav::mpc::QPStatus::Failed);
 }
 
@@ -230,6 +233,101 @@ TEST(MpcQP, FewIterationsGiveAnInaccurateButUsableSolution)
   EXPECT_TRUE(
     status == easynav::mpc::QPStatus::Inaccurate || status == easynav::mpc::QPStatus::Solved);
   EXPECT_EQ(x.size(), 2);
+}
+
+TEST(MpcQP, AssembledAsEigenDoes)
+{
+  // Whatever the coefficients are and in whatever order, repeated or not, over another matrix.
+  std::mt19937 random(5);
+  std::uniform_real_distribution<double> value(-1.0, 1.0);
+  easynav::mpc::SparseAssembly assembly;
+  Eigen::SparseMatrix<double> matrix;
+  for (int round = 0; round < 200; ++round) {
+    const int rows = 1 + random() % 12, cols = 1 + random() % 12, n = random() % 60;
+    std::vector<Eigen::Triplet<double>> triplets;
+    assembly.clear();
+    for (int k = 0; k < n; ++k) {
+      const int row = random() % rows, col = random() % cols;
+      const double v = k % 9 == 0 ? 0.0 : value(random);
+      triplets.emplace_back(row, col, v);
+      assembly.add(row, col, v);
+    }
+    Eigen::SparseMatrix<double> expected(rows, cols);
+    expected.setFromTriplets(triplets.begin(), triplets.end());
+    assembly.write(rows, cols, matrix);
+    ASSERT_TRUE(matrix.isCompressed());
+    ASSERT_EQ(matrix.nonZeros(), expected.nonZeros());
+    ASSERT_EQ(matrix.rows(), rows);
+    for (int col = 0; col <= cols; ++col) {
+      ASSERT_EQ(matrix.outerIndexPtr()[col], expected.outerIndexPtr()[col]);
+    }
+    for (int k = 0; k < expected.nonZeros(); ++k) {
+      ASSERT_EQ(matrix.innerIndexPtr()[k], expected.innerIndexPtr()[k]);
+      ASSERT_EQ(matrix.valuePtr()[k], expected.valuePtr()[k]) << "to the last bit";
+    }
+  }
+}
+
+TEST(MpcQP, ASolverUsedAgainGivesWhatANewOneDoes)
+{
+  // Problems of any size one after another, larger and smaller, some that cannot be solved.
+  std::mt19937 random(11);
+  std::uniform_real_distribution<double> value(-1.0, 1.0);
+  easynav::mpc::QPSolver kept;
+  int solved = 0;
+  for (int round = 0; round < 300; ++round) {
+    const int n = 1 + random() % (round % 20 == 0 ? 150 : 25), m = random() % 40;
+    easynav::mpc::QPProblem qp;
+    qp.P.resize(n, n);
+    qp.A.resize(m, n);
+    qp.q.resize(n);
+    for (int i = 0; i < n; ++i) {
+      qp.P.insert(i, i) = 0.1 + std::abs(value(random));
+      qp.q(i) = value(random);
+    }
+    for (int r = 0; r < m; ++r) {
+      qp.A.insert(r, static_cast<int>(random() % n)) = 0.2 + std::abs(value(random));
+      qp.l.push_back(value(random) - (r % 5 == 0 ? 0.0 : 1.0));
+      qp.u.push_back(qp.l.back() + 0.5 + std::abs(value(random)));
+    }
+    easynav::mpc::QPSettings settings;
+    settings.max_iterations = round % 7 == 0 ? 5 : 400;
+    Eigen::VectorXd x, y;
+    const auto status = easynav::mpc::solve_qp(qp, settings, x);
+    ASSERT_EQ(kept.solve(qp, settings, y), status) << "round " << round;
+    if (status == easynav::mpc::QPStatus::Solved || status == easynav::mpc::QPStatus::Inaccurate) {
+      ++solved;
+      ASSERT_EQ(x.size(), y.size());
+      for (int i = 0; i < n; ++i) {
+        ASSERT_EQ(x(i), y(i)) << "to the last bit, round " << round;
+      }
+    }
+  }
+  EXPECT_GT(solved, 100);
+  EXPECT_LT(solved, 300) << "some had no solution";
+}
+
+TEST(MpcQP, SolversInSeveralThreadsDoNotShareTheirMemory)
+{
+  Eigen::VectorXd expected;
+  const auto qp = box_qp(1.0, 4.0);
+  ASSERT_EQ(easynav::mpc::solve_qp(qp, {}, expected), easynav::mpc::QPStatus::Solved);
+  std::atomic<int> wrong {0};
+  std::vector<std::thread> threads;
+  for (int t = 0; t < 4; ++t) {
+    threads.emplace_back(
+      [&] {
+        easynav::mpc::QPSolver solver;
+        Eigen::VectorXd x;
+        for (int i = 0; i < 500; ++i) {
+          if (solver.solve(qp, {}, x) != easynav::mpc::QPStatus::Solved || x != expected) {++wrong;}
+        }
+      });
+  }
+  for (auto & thread : threads) {
+    thread.join();
+                                               }
+  EXPECT_EQ(wrong, 0);
 }
 
 // ---------------------------------------------------------------- shape and obstacles

@@ -19,6 +19,9 @@
 #ifndef EASYNAV_MPC_CONTROLLER__QPSOLVER_HPP_
 #define EASYNAV_MPC_CONTROLLER__QPSOLVER_HPP_
 
+#include <memory>
+#include <vector>
+
 #include "Eigen/Core"
 #include "Eigen/SparseCore"
 
@@ -34,8 +37,8 @@ struct QPProblem
   Eigen::SparseMatrix<double> P;
   Eigen::VectorXd q;
   Eigen::SparseMatrix<double> A;
-  Eigen::VectorXd l;
-  Eigen::VectorXd u;
+  std::vector<double> l;  ///< As many as constraints: they change from cycle to cycle.
+  std::vector<double> u;
 };
 
 enum class QPStatus
@@ -53,7 +56,52 @@ struct QPSettings
   double eps_rel {1e-3};
 };
 
-/// @brief Solves \p problem; \p x is the solution if the status is Solved or Inaccurate.
+/// @brief A sparse matrix made in every cycle from its coefficients, in memory it keeps.
+class SparseAssembly
+{
+public:
+  void clear() {coefficients_.clear();}
+  void add(int row, int col, double value) {coefficients_.push_back({row, col, value});}
+  /// The coefficients since clear() as \p matrix (\p rows x \p cols), compressed. Those given for
+  /// the same place are added up, in the order they were given: what setFromTriplets() does.
+  void write(int rows, int cols, Eigen::SparseMatrix<double> & matrix);
+
+private:
+  struct Coefficient
+  {
+    int row, col;
+    double value;
+  };
+
+  std::vector<Coefficient> coefficients_, by_row_;
+  std::vector<int> start_;
+};
+
+/// @brief Solves one problem after another with OSQP, each one from scratch.
+///
+/// OSQP makes a workspace for every problem, of hundreds of pieces. It makes them in memory the
+/// solver keeps (QPMemory), so that nothing is allocated once warm: not where the build has no
+/// static OSQP to give that memory to (is_memory_kept()).
+class QPSolver
+{
+public:
+  QPSolver();
+  ~QPSolver();
+  QPSolver(QPSolver &&) noexcept;
+  QPSolver & operator=(QPSolver &&) noexcept;
+
+  /// \p x is the solution if the status is Solved or Inaccurate.
+  QPStatus solve(const QPProblem & problem, const QPSettings & settings, Eigen::VectorXd & x);
+
+  /// Whether OSQP works in memory of the solver, in this build.
+  [[nodiscard]] static bool is_memory_kept();
+
+private:
+  struct Workspace;
+  std::unique_ptr<Workspace> workspace_;
+};
+
+/// @brief Solves \p problem alone (QPSolver).
 QPStatus solve_qp(const QPProblem & problem, const QPSettings & settings, Eigen::VectorXd & x);
 
 }  // namespace mpc

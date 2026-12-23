@@ -14,84 +14,26 @@
 // limitations under the License.
 
 /// \file
-/// \brief What update_rt() of the MPC controller allocates once warm: nothing where it only
-/// reads the navigation state and leaves its command, and a bounded amount where it solves.
+/// \brief update_rt() of the MPC controller allocates nothing once warm: stopped, turning or
+/// solving, with obstacles or without, looked at or not.
 
-#include <cerrno>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
 #include <memory>
 #include <string>
 
 #include "gtest/gtest.h"
 
+#include "easynav_common/testing/Allocations.hpp"
 #include "easynav_common/testing/Domain.hpp"
+#include "easynav_mpc_controller/QPSolver.hpp"
 #include "easynav_sensors/testing/Sensors.hpp"
 #include "easynav_sensors/types/PointPerception.hpp"
 
 #include "mpc_fixture.hpp"
 
-namespace
-{
-// Of the thread that runs the controller: the middleware has threads of its own.
-thread_local bool counting = false;
-thread_local std::size_t allocations = 0;
-}  // namespace
-
-// Every allocation of the process goes through these (glibc): those of operator new, of
-// Eigen (aligned malloc) and of the middleware. Counted while counting is on.
-extern "C"
-{
-void * __libc_malloc(size_t size);
-void * __libc_calloc(size_t count, size_t size);
-void * __libc_realloc(void * p, size_t size);
-void * __libc_memalign(size_t alignment, size_t size);
-void __libc_free(void * p);
-
-void * malloc(size_t size)
-{
-  if (counting) {++allocations;}
-  return __libc_malloc(size);
-}
-
-void * calloc(size_t count, size_t size)
-{
-  if (counting) {++allocations;}
-  return __libc_calloc(count, size);
-}
-
-void * realloc(void * p, size_t size)
-{
-  if (counting) {++allocations;}
-  return __libc_realloc(p, size);
-}
-
-void * memalign(size_t alignment, size_t size)
-{
-  if (counting) {++allocations;}
-  return __libc_memalign(alignment, size);
-}
-
-void * aligned_alloc(size_t alignment, size_t size)
-{
-  if (counting) {++allocations;}
-  return __libc_memalign(alignment, size);
-}
-
-int posix_memalign(void ** out, size_t alignment, size_t size)
-{
-  if (counting) {++allocations;}
-  void * p = __libc_memalign(alignment, size);
-  if (p == nullptr) {return ENOMEM;}
-  *out = p;
-  return 0;
-}
-
-void free(void * p) {__libc_free(p);}
-}  // extern "C"
-
+using easynav::testing::allocations_of;
 using easynav::testing::Parameters;
 using mpc_test::Navigation;
 using mpc_test::robot_at;
@@ -113,11 +55,8 @@ public:
     easynav::testing::in_rt_cycles(
       get_component(), [&](crom::Cycle & cycle) {
         view().begin_cycle();
-        allocations = 0;
-        counting = !first;
-        internal_update_rt(cycle, view());
-        counting = false;
-        counted += allocations;
+        const auto made = allocations_of([&] {internal_update_rt(cycle, view());});
+        counted += first ? 0 : made;
         first = false;
       }, cycles + 1);
     return counted;
@@ -161,13 +100,13 @@ protected:
 
 TEST_F(MpcRtAllocationTest, TheCounterSeesAllocations)
 {
-  allocations = 0;
-  counting = true;
-  auto text = std::make_unique<std::string>("longer than the small string buffer of a string");
-  Eigen::VectorXd vector = Eigen::VectorXd::Zero(64);
-  counting = false;
-  EXPECT_GE(allocations, 3u) << "the string, its text and the vector of Eigen";
-  EXPECT_EQ(text->size() + vector.size(), 47u + 64u);
+  EXPECT_GE(
+    allocations_of(
+      [] {
+        auto text = std::make_unique<std::string>("longer than what a string keeps inside it");
+        Eigen::VectorXd vector = Eigen::VectorXd::Zero(64);
+        EXPECT_EQ(text->size() + vector.size(), 41u + 64u);
+      }), 3u) << "the string, its text and the vector of Eigen";
 }
 
 TEST_F(MpcRtAllocationTest, WithNothingToFollowItAllocatesNothing)
@@ -194,52 +133,171 @@ TEST_F(MpcRtAllocationTest, StoppedByAnEmptyPathItAllocatesNothingOnceWarm)
   EXPECT_EQ(per_cycle(), 0.0);
 }
 
-TEST_F(MpcRtAllocationTest, AtTheGoalOnlyAskingTheRobotLimitsAllocates)
+TEST_F(MpcRtAllocationTest, AtTheGoalItAllocatesNothing)
 {
-  // ControllerMethodBase::get_robot_limits() makes three strings (names of limits longer
-  // than the small string buffer) each time it is asked: the plugin itself makes nothing.
   plan_.set(straight_path(2.0));
   navigation_.tell(Navigation::State::ACTIVE, 0.1, 0.1);
   pose_.set(robot_at(2.0, 0.0, 0.0));
-  EXPECT_LE(per_cycle(), 3.0) << "there, stopped";
+  EXPECT_EQ(per_cycle(), 0.0) << "there, stopped";
   pose_.set(robot_at(2.0, 0.0, 1.0));
-  EXPECT_LE(per_cycle(), 3.0) << "there, turning to the heading of the goal";
+  EXPECT_EQ(per_cycle(), 0.0) << "there, turning to the heading of the goal";
 }
 
-TEST_F(MpcRtAllocationTest, WhatItAllocatesWhileItSolvesIsOfTheAlgorithmAndBounded)
+// The QP itself needs the memory of the solver: see QPSolver::is_memory_kept().
+class MpcSolvingAllocationTest : public MpcRtAllocationTest
 {
-  // The reference, the obstacles and the QP are built anew in every cycle: vectors of the
-  // algorithm, not of the data path (the path and the clouds of the navigation state are
-  // read where they are). Told here, and bounded so that it is seen if it gets worse.
-  plan_.set(straight_path(8.0));
-  navigation_.tell(Navigation::State::ACTIVE, 0.1, 0.1);
-  pose_.set(robot_at(0.0, 0.0, 2.5));
-  const double turning = per_cycle();
-  pose_.set(robot_at(0.0, 0.0, 0.0));
-  const double solving = per_cycle();
-  EXPECT_EQ(mpc_.last_result().status, easynav::mpc::QPStatus::Solved);
-
-  const auto tf_info = easynav::get_tf_info();
-  mpc_.get_rt_tf().set_static(
-    tf_info.map_frame, tf_info.robot_frame, crom::Transform::from_translation(0.0, 0.0, 0.0));
-  easynav::PointPerception perception;
-  perception.frame_id = tf_info.map_frame;
-  perception.stamp = node_->now();
-  perception.valid = true;
-  for (int i = 0; i < 200; ++i) {
-    perception.data.push_back(pcl::PointXYZ(-2.5f + 0.025f * i, 1.5f, 0.3f));
+protected:
+  void SetUp() override
+  {
+    MpcRtAllocationTest::SetUp();
+    if (!easynav::mpc::QPSolver::is_memory_kept()) {
+      GTEST_SKIP() << "this build has no static OSQP: it allocates its workspace";
+    }
+    put_the_robot();
+    navigation_.tell(Navigation::State::ACTIVE, 0.1, 0.1);
+    plan_.set(straight_path(8.0));
+    pose_.set(robot_at(0.0, 0.0, 0.0));
   }
-  sensors_.tell("points", perception);
-  const double avoiding = per_cycle();
-  EXPECT_GT(mpc_.obstacles(), 0u);
 
-  std::printf(
-    "allocations per cycle of update_rt(): turning in place %.1f, solving %.1f, "
-    "solving with obstacles %.1f\n", turning, solving, avoiding);
-  RecordProperty("allocations_turning_in_place", std::to_string(turning));
-  RecordProperty("allocations_solving", std::to_string(solving));
-  RecordProperty("allocations_solving_with_obstacles", std::to_string(avoiding));
-  EXPECT_LT(turning, 300.0);
-  EXPECT_LT(solving, 2000.0);
-  EXPECT_LT(avoiding, 3200.0);
+  void TearDown() override {easynav::set_tf_info(easynav::TFInfo());}
+
+  void put_the_robot()
+  {
+    const auto tf_info = easynav::get_tf_info();
+    mpc_.get_rt_tf().set_static(
+      tf_info.map_frame, tf_info.robot_frame, crom::Transform::from_translation(0.0, 0.0, 0.0));
+  }
+
+  // A wall of `points` points beside the robot, `away` metres from the path.
+  void wall(int points, double away = 1.5)
+  {
+    easynav::PointPerception perception;
+    perception.frame_id = easynav::get_tf_info().map_frame;
+    perception.stamp = node_->now();
+    perception.valid = true;
+    for (int i = 0; i < points; ++i) {
+      perception.data.push_back(pcl::PointXYZ(-2.5f + 5.0f * i / points, away, 0.3f));
+    }
+    sensors_.tell("points", perception);
+  }
+
+  void expect_solved()
+  {
+    EXPECT_EQ(mpc_.last_result().status, easynav::mpc::QPStatus::Solved);
+  }
+};
+
+TEST_F(MpcSolvingAllocationTest, TurningInPlaceItAllocatesNothing)
+{
+  pose_.set(robot_at(0.0, 0.0, 2.5));
+  EXPECT_EQ(per_cycle(), 0.0);
+  EXPECT_GT(std::abs(mpc_test::command(mpc_).angular.z), 0.1);
+}
+
+TEST_F(MpcSolvingAllocationTest, SolvingItAllocatesNothing)
+{
+  EXPECT_EQ(per_cycle(), 0.0);
+  expect_solved();
+}
+
+TEST_F(MpcSolvingAllocationTest, SolvingWithObstaclesItAllocatesNothing)
+{
+  wall(200);
+  EXPECT_EQ(per_cycle(), 0.0);
+  EXPECT_GT(mpc_.obstacles(), 0u);
+  expect_solved();
+}
+
+TEST_F(MpcSolvingAllocationTest, WithTheRobotMovingItAllocatesNothing)
+{
+  // The coefficients that are zero, and how many obstacles count, change in every cycle.
+  wall(300, 0.8);
+  auto drive = [&] {
+      std::size_t made = 0;
+      for (int i = 0; i < 60; ++i) {
+        pose_.set(robot_at(0.05 * i, 0.1 * std::sin(0.3 * i),
+        i % 7 == 0 ? 0.0 : 0.2 * std::cos(i)));
+        made += mpc_.allocations_in(1);
+      }
+      return made;
+    };
+  drive();
+  EXPECT_EQ(drive(), 0u);
+}
+
+TEST_F(MpcSolvingAllocationTest, MoreObstaclesThanBeforeMakeItGrowOnlyOnce)
+{
+  wall(20);
+  EXPECT_EQ(per_cycle(), 0.0);
+  wall(3000, 1.0);
+  mpc_.allocations_in(3);
+  EXPECT_EQ(mpc_.allocations_in(kCycles), 0u) << "once";
+  wall(20);
+  EXPECT_EQ(mpc_.allocations_in(kCycles), 0u) << "with fewer again";
+  wall(2900, 1.0);
+  EXPECT_EQ(mpc_.allocations_in(kCycles), 0u) << "and with as many as before";
+}
+
+TEST_F(MpcSolvingAllocationTest, ALongerPathMakesItGrowOnlyOnce)
+{
+  EXPECT_EQ(per_cycle(), 0.0);
+  plan_.set(straight_path(60.0));
+  mpc_.allocations_in(3);
+  EXPECT_EQ(mpc_.allocations_in(kCycles), 0u);
+  // A new plan each time, as a planner that replans.
+  for (int i = 0; i < 20; ++i) {
+    plan_.set(straight_path(59.0 - i));
+    ASSERT_EQ(mpc_.allocations_in(3), 0u) << "plan " << i;
+  }
+}
+
+TEST_F(MpcSolvingAllocationTest, LookedAtItAllocatesNothing)
+{
+  // What it publishes for people: the horizon, its reference and the obstacles.
+  crom::Component viewer("viewer", "/", Parameters().arguments());
+  auto predicted = viewer.connect_in<crom::nav_msgs::msg::Path>(mpc_.predicted().topic());
+  auto reference = viewer.connect_in<crom::nav_msgs::msg::Path>(mpc_.reference().topic());
+  auto obstacles =
+    viewer.connect_in<crom::sensor_msgs::msg::PointCloud2>(mpc_.obstacles_out().topic());
+  wall(200);
+  EXPECT_EQ(per_cycle(), 0.0);
+  ASSERT_NE(predicted.get(), nullptr);
+  EXPECT_EQ(predicted.get()->poses.size(), static_cast<std::size_t>(mpc_.horizon()) + 1);
+  ASSERT_NE(reference.get(), nullptr);
+  ASSERT_NE(obstacles.get(), nullptr);
+  EXPECT_EQ(obstacles.get()->width, mpc_.obstacles());
+}
+
+TEST_F(MpcSolvingAllocationTest, WithLimitsThatChangeItAllocatesNothing)
+{
+  // A safely limited speed: other limits every few cycles.
+  EXPECT_EQ(per_cycle(), 0.0);
+  for (int i = 0; i < 10; ++i) {
+    owner_.limits.max_linear_vel = 0.2 + 0.05 * (i % 5);
+    ASSERT_EQ(mpc_.allocations_in(2), 0u) << "change " << i;
+    EXPECT_DOUBLE_EQ(mpc_.limits().max_linear_vel, owner_.limits.max_linear_vel);
+  }
+}
+
+TEST_F(MpcSolvingAllocationTest, WithFramesOfALongNameItAllocatesNothing)
+{
+  easynav::TFInfo frames;
+  frames.tf_prefix = "the_robot_number_one";
+  easynav::set_tf_info(frames);
+  put_the_robot();
+  plan_.set(straight_path(8.0));
+  pose_.set(robot_at(0.0, 0.0, 0.0));
+  wall(200);
+  EXPECT_EQ(per_cycle(), 0.0);
+  EXPECT_GT(mpc_.obstacles(), 0u);
+}
+
+TEST_F(MpcSolvingAllocationTest, InitializedAgainItWarmsUpAgain)
+{
+  wall(200);
+  EXPECT_EQ(per_cycle(), 0.0);
+  mpc_.initialize(*node_, "mpc");
+  put_the_robot();
+  EXPECT_EQ(per_cycle(), 0.0);
+  expect_solved();
 }

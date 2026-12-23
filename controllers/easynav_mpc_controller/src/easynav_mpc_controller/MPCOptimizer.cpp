@@ -21,8 +21,6 @@
 #include <limits>
 #include <vector>
 
-#include "Eigen/SparseCore"
-
 namespace easynav
 {
 namespace mpc
@@ -31,13 +29,11 @@ namespace mpc
 namespace
 {
 
-using Triplets = std::vector<Eigen::Triplet<double>>;
-
 /// Rows of l <= A x <= u, built one at a time.
 struct Constraints
 {
-  Triplets a;
-  std::vector<double> lower, upper;
+  SparseAssembly & a;
+  std::vector<double> & lower, & upper;
 
   int add(double lo, double hi)
   {
@@ -45,7 +41,7 @@ struct Constraints
     upper.push_back(hi);
     return static_cast<int>(lower.size()) - 1;
   }
-  void coef(int row, int col, double value) {a.emplace_back(row, col, value);}
+  void coef(int row, int col, double value) {a.add(row, col, value);}
 };
 
 /// Bounds of a change \p nominal_delta could not leave: [lo, hi] widened to include it, so the
@@ -58,6 +54,16 @@ void widen(double nominal, double & lo, double & hi)
 }
 
 }  // namespace
+
+void MPCResult::clear()
+{
+  status = QPStatus::Failed;
+  cmd.resize(0);
+  commands.clear();
+  predicted.clear();
+  variables = constraints = 0;
+  solve_ms = 0.0;
+}
 
 void MPCOptimizer::configure(const MPCParams & params)
 {
@@ -77,10 +83,11 @@ void MPCOptimizer::set_axes(const std::vector<AxisLimits> & axes, double min_tur
   params_.min_turning_radius = min_turning_radius;
 }
 
-MPCResult MPCOptimizer::compute(const MPCInput & in)
+const MPCResult & MPCOptimizer::compute(const MPCInput & in)
 {
   const auto start = std::chrono::steady_clock::now();
-  MPCResult result;
+  MPCResult & result = result_;
+  result.clear();
   const int N = params_.horizon_steps;
   const int np = layout_.np, nv = layout_.nv;
   const double dt = params_.dt;
@@ -94,7 +101,7 @@ MPCResult MPCOptimizer::compute(const MPCInput & in)
   const bool turning_radius = params_.min_turning_radius > 0.0 && !layout_.holonomic();
   const double lag = params_.time_constant > 0.0 ? std::exp(-dt / params_.time_constant) : 0.0;
 
-  auto clamp_axes = [&](Eigen::VectorXd u) {
+  auto clamp_axes = [&](StateVector u) {
       for (int j = 0; j < nv; ++j) {
         u(j) = std::clamp(u(j), axes[j].min, axes[j].max);
       }
@@ -116,12 +123,16 @@ MPCResult MPCOptimizer::compute(const MPCInput & in)
   }
   const bool warm = static_cast<int>(previous_.size()) == N &&
     previous_speed >= 0.5 * reference_speed;
-  std::vector<Eigen::VectorXd> u_nom(N);
+  auto & u_nom = u_nom_;
+  u_nom.resize(N);
   for (int k = 0; k < N; ++k) {
     u_nom[k] = clamp_axes(warm ? previous_[std::min(k + 1, N - 1)] : ref.velocities[k]);
   }
   // Nominal trajectory: poses p[0..N], velocities v[0..N] (v[0] the robot's now)
-  std::vector<Eigen::VectorXd> p_nom(N + 1), v_nom(N + 1);
+  auto & p_nom = p_nom_;
+  auto & v_nom = v_nom_;
+  p_nom.resize(N + 1);
+  v_nom.resize(N + 1);
   p_nom[0] = in.pose;
   v_nom[0] = in.velocity;
   for (int k = 0; k < N; ++k) {
@@ -136,14 +147,15 @@ MPCResult MPCOptimizer::compute(const MPCInput & in)
   auto iU = [&](int k) {return nP + nV + k * nv;};   // k = 0..N-1
 
   // Cost: 0.5 x'Px + q'x
-  Triplets pt;
-  Eigen::VectorXd q = Eigen::VectorXd::Zero(n);
-  auto quad = [&](int i, int j, double w) {pt.emplace_back(i, j, w);};
+  cost_.clear();
+  Eigen::VectorXd & q = qp_.q;
+  q.setZero(n);
+  auto quad = [&](int i, int j, double w) {cost_.add(i, j, w);};
   for (int k = 1; k <= N; ++k) {
     const double ramp = params_.near_weight + (1.0 - params_.near_weight) * (k - 1) /
       std::max(1, N - 1);
     const double f = (k == N ? params_.terminal_factor : 1.0) * ramp;
-    Eigen::VectorXd e = p_nom[k] - ref.poses[k];
+    StateVector e = p_nom[k] - ref.poses[k];
     e(layout_.yaw) = angle_diff(p_nom[k](layout_.yaw), ref.poses[k](layout_.yaw));
     for (int j = 0; j < np; ++j) {
       double w = j == layout_.yaw ? params_.weight_yaw : params_.weight_xy;
@@ -152,16 +164,16 @@ MPCResult MPCOptimizer::compute(const MPCInput & in)
       quad(iP(k) + j, iP(k) + j, 2.0 * w);
       q(iP(k) + j) += 2.0 * w * e(j);
     }
-    const Eigen::VectorXd ev = v_nom[k] - ref.velocities[k - 1];
+    const StateVector ev = v_nom[k] - ref.velocities[k - 1];
     for (int j = 0; j < nv; ++j) {
       const double w = j == layout_.wz ? params_.weight_angular_vel : params_.weight_linear_vel;
       quad(iV(k) + j, iV(k) + j, 2.0 * w);
       q(iV(k) + j) += 2.0 * w * ev(j);
     }
   }
-  const Eigen::VectorXd last = in.last_cmd.size() == nv ? in.last_cmd : in.velocity;
+  const StateVector last = in.last_cmd.size() == nv ? in.last_cmd : in.velocity;
   for (int k = 0; k < N; ++k) {
-    const Eigen::VectorXd ed = u_nom[k] - (k == 0 ? last : u_nom[k - 1]);
+    const StateVector ed = u_nom[k] - (k == 0 ? last : u_nom[k - 1]);
     for (int j = 0; j < nv; ++j) {
       const double w = j == layout_.wz ? params_.weight_angular_rate :
         params_.weight_linear_rate;
@@ -179,7 +191,10 @@ MPCResult MPCOptimizer::compute(const MPCInput & in)
     quad(i, i, 1e-6);  // strictly convex
   }
 
-  Constraints c;
+  constraints_.clear();
+  qp_.l.clear();
+  qp_.u.clear();
+  Constraints c {constraints_, qp_.l, qp_.u};
   // Dynamics: dv_k+1 = lag dv_k + (1 - lag) du_k;  dp_k+1 = A dp_k + B dv_k+1
   for (int k = 0; k < N; ++k) {
     for (int j = 0; j < nv; ++j) {
@@ -190,7 +205,7 @@ MPCResult MPCOptimizer::compute(const MPCInput & in)
         c.coef(r, iV(k) + j, -lag);
       }
     }
-    Eigen::MatrixXd A, B;
+    StateMatrix A, B;
     linearize(layout_, p_nom[k], v_nom[k + 1], dt, A, B);
     for (int i = 0; i < np; ++i) {
       const int r = c.add(0.0, 0.0);
@@ -251,7 +266,8 @@ MPCResult MPCOptimizer::compute(const MPCInput & in)
     for (int k = 1; k <= N; ++k) {
       Eigen::Vector3d pos(p_nom[k](0), p_nom[k](1), layout_.aerial() ? p_nom[k](2) : 0.0);
       const double yaw = p_nom[k](layout_.yaw);
-      std::vector<Eigen::Vector3d> normals;
+      auto & normals = normals_;
+      normals.clear();
       for (int i : in.obstacles->near(pos, params_.obstacle_range)) {
         if (static_cast<int>(normals.size()) >= params_.obstacles_per_step) {
           break;
@@ -288,20 +304,14 @@ MPCResult MPCOptimizer::compute(const MPCInput & in)
     }
   }
 
-  QPProblem qp;
-  qp.P.resize(n, n);
-  qp.P.setFromTriplets(pt.begin(), pt.end());
-  qp.q = q;
-  const int m = static_cast<int>(c.lower.size());
-  qp.A.resize(m, n);
-  qp.A.setFromTriplets(c.a.begin(), c.a.end());
-  qp.l = Eigen::Map<const Eigen::VectorXd>(c.lower.data(), m);
-  qp.u = Eigen::Map<const Eigen::VectorXd>(c.upper.data(), m);
+  const int m = static_cast<int>(qp_.l.size());
+  cost_.write(n, n, qp_.P);
+  constraints_.write(m, n, qp_.A);
   result.variables = n;
   result.constraints = m;
 
-  Eigen::VectorXd x;
-  result.status = solve_qp(qp, params_.qp, x);
+  Eigen::VectorXd & x = solution_;
+  result.status = solver_.solve(qp_, params_.qp, x);
   if (result.status == QPStatus::Solved || result.status == QPStatus::Inaccurate) {
     result.commands.resize(N);
     for (int k = 0; k < N; ++k) {

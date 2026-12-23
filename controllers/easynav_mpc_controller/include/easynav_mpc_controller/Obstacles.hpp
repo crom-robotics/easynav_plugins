@@ -20,8 +20,6 @@
 #ifndef EASYNAV_MPC_CONTROLLER__OBSTACLES_HPP_
 #define EASYNAV_MPC_CONTROLLER__OBSTACLES_HPP_
 
-#include <cstdint>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -45,7 +43,8 @@ struct RobotShape
   bool contains(const Eigen::Vector2d & p, double margin) const;
 };
 
-/// @brief Obstacle points in the map frame, bucketed for neighbourhood queries.
+/// @brief Obstacle points in the map frame, sorted by cell for neighbourhood queries. It keeps
+/// its memory from one set of points to the next. Used by one thread.
 class Obstacles
 {
 public:
@@ -58,27 +57,24 @@ public:
   const Eigen::Vector3d & point(int i) const {return points_[i];}
   bool use_z() const {return use_z_;}
 
-  /// Indices of the points within \p radius of \p center, nearest first.
-  std::vector<int> near(const Eigen::Vector3d & center, double radius) const;
+  /// Indices of the points within \p radius of \p center, nearest first. Good until the next
+  /// query (collides() is one too).
+  const std::vector<int> & near(const Eigen::Vector3d & center, double radius) const;
 
   /// Whether the robot at (\p position, \p yaw), grown by \p margin, touches a point.
   bool collides(
     const RobotShape & shape, const Eigen::Vector3d & position, double yaw, double margin) const;
 
 private:
-  struct Hash
-  {
-    std::size_t operator()(const std::pair<int, int> & k) const
-    {
-      return std::hash<int64_t>()(
-        (static_cast<int64_t>(k.first) << 32) ^ static_cast<uint32_t>(k.second));
-    }
-  };
+  using Cell = std::pair<int, int>;
 
-  std::pair<int, int> key(double x, double y) const;
+  Cell key(double x, double y) const;
 
   std::vector<Eigen::Vector3d> points_;
-  std::unordered_map<std::pair<int, int>, std::vector<int>, Hash> buckets_;
+  std::vector<std::pair<Cell, int>> cells_;  ///< Each point with its cell, sorted by cell.
+  // What a query works with, kept.
+  mutable std::vector<std::pair<double, int>> found_;
+  mutable std::vector<int> near_;
   double cell_ {0.5};
   bool use_z_ {false};
 };
