@@ -95,7 +95,7 @@ private:
   crom::Time collision_stamp_;
   bool no_perception_ {false};  ///< Why check() last triggered: no data, or a collision.
   // Only with debug_markers.
-  std::optional<crom::Out<crom::visualization_msgs::msg::MarkerArray>> collision_marker_pub_;
+  crom::Out<crom::visualization_msgs::msg::MarkerArray> collision_marker_pub_;
   crom::visualization_msgs::msg::MarkerArray markers_;
   // Its own: the warning of one reflex does not silence another's.
   crom::Throttle stopping_log_ {std::chrono::seconds(1)};

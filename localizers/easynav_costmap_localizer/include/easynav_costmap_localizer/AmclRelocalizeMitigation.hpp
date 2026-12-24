@@ -100,7 +100,7 @@ private:
   double quality_ratio_threshold_ {0.5};
 
   /// Where the initial poses go: written from the real-time loop.
-  std::optional<crom::Out<PoseMsg>> initial_pose_out_;
+  crom::Out<PoseMsg> initial_pose_out_;
   std::mt19937 rng_ {std::random_device{}()};
 
   bool has_lost_pose_ {false};

@@ -56,15 +56,15 @@ CollisionSafetyReflex::on_initialize()
   (void)tf();
 
   // The output there was goes first: a topic has one of each
-  collision_marker_pub_.reset();
+  collision_marker_pub_ = {};
   if (debug_markers_) {
     // Bounded and reserved whole: it is written from the real-time cycle.
     const std::size_t capacity = kMarkersBytes +
       kMarkersWithFrame * easynav::get_tf_info().robot_frame.size() +
       kPointBytes * kMaxMarkerPoints;
-    collision_marker_pub_.emplace(
+    collision_marker_pub_ =
       get_component().connect_out<crom::visualization_msgs::msg::MarkerArray>(
-        "collision_area", crom::Options::with_capacity(capacity).as_fixed()));
+        "collision_area", crom::Options::with_capacity(capacity).as_fixed());
   }
 }
 
@@ -181,7 +181,7 @@ CollisionSafetyReflex::publish_collision_zone_marker(
   if (!debug_markers_) {return;}
   if (!collision_marker_pub_) {return;}
   // Only built if somebody looks
-  if (collision_marker_pub_->readers() == 0) {return;}
+  if (collision_marker_pub_.readers() == 0) {return;}
 
   using Marker = crom::visualization_msgs::msg::Marker;
   // Kept: each marker is written again over itself.
@@ -274,7 +274,7 @@ CollisionSafetyReflex::publish_collision_zone_marker(
     }
   }
 
-  collision_marker_pub_->set(array);
+  collision_marker_pub_.set(array);
 }
 
 }  // namespace easynav

@@ -184,7 +184,7 @@ private:
   // The keys of the diagnostics of its own plugins: what it says on "diagnostics".
   std::vector<std::string> own_diagnostics_;
   std::optional<easynav::Diagnostics> said_;
-  std::optional<crom::Out<Log>> mitigation_out_;
+  crom::Out<Log> mitigation_out_;
   // What the mitigations tell, from either loop, to the loop that publishes it: a mailbox,
   // so that a start and the first cycle after it are both told.
   std::optional<crom::Mailbox<Log>> reports_;

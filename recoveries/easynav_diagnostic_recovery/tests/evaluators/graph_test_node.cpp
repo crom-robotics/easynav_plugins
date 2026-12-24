@@ -31,16 +31,16 @@
 template<typename T>
 void live(crom::Component & component, const std::string & way, const std::string & topic)
 {
-  std::optional<crom::In<T>> in;
-  std::optional<crom::Out<T>> out;
+  crom::In<T> in;
+  crom::Out<T> out;
   if (way == "in") {
-    in.emplace(component.connect_in<T>(topic));
+    in = component.connect_in<T>(topic);
   } else {
-    out.emplace(component.connect_out<T>(topic));
+    out = component.connect_out<T>(topic);
   }
   while (crom::ok()) {
-    if (in) {(void)in->get();}
-    if (out) {out->set(T());}
+    if (in) {(void)in.get();}
+    if (out) {out.set(T());}
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
 }

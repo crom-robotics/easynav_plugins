@@ -74,7 +74,7 @@ protected:
   bool continuous_replan_ {true};    ///< Wheter replan path at freq time
   crom::nav_msgs::msg::Path current_path_;  ///< Most recently computed path.
   /// The path for people and tools: "<node>/<plugin>/path".
-  std::optional<crom::Out<crom::nav_msgs::msg::Path>> path_pub_;
+  crom::Out<crom::nav_msgs::msg::Path> path_pub_;
   crom::geometry_msgs::msg::Pose current_goal_;  ///< Current goal.
 
   /// What the last plan was made from, to skip planning again when nothing changed.

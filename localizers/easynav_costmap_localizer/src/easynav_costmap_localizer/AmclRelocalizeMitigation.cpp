@@ -87,9 +87,9 @@ void AmclRelocalizeMitigation::on_initialize()
   }
 
   // Written in real time: its memory is reserved whole here
-  initial_pose_out_.emplace(
+  initial_pose_out_ =
     get_component().connect_out<PoseMsg>(
-      "initialpose", crom::Options::with_capacity(kInitialPoseCapacity).as_fixed()));
+      "initialpose", crom::Options::with_capacity(kInitialPoseCapacity).as_fixed());
 }
 
 bool AmclRelocalizeMitigation::can_handle(const DiagnosticStatus & status) const
@@ -134,7 +134,7 @@ void AmclRelocalizeMitigation::start_attempt(NavState & nav_state)
   pose.pose.covariance[0] = kInitialVarianceXY;
   pose.pose.covariance[7] = kInitialVarianceXY;
   pose.pose.covariance[35] = kInitialVarianceYaw;
-  initial_pose_out_->set(pose);
+  initial_pose_out_.set(pose);
   attempt_start_ = now();
 
   const auto & p = pose.pose.pose.position;

@@ -128,9 +128,9 @@ protected:
 
   // Written by the real-time cycle only.
   PointPerceptionsReader points_;  ///< What the sensors in no group see, each in its frame.
-  std::optional<crom::Out<crom::nav_msgs::msg::Path>> predicted_pub_;
-  std::optional<crom::Out<crom::nav_msgs::msg::Path>> reference_pub_;
-  std::optional<crom::Out<crom::sensor_msgs::msg::PointCloud2>> obstacles_pub_;
+  crom::Out<crom::nav_msgs::msg::Path> predicted_pub_;
+  crom::Out<crom::nav_msgs::msg::Path> reference_pub_;
+  crom::Out<crom::sensor_msgs::msg::PointCloud2> obstacles_pub_;
   crom::geometry_msgs::msg::TwistStamped cmd_vel_;
   // What it takes the obstacles from the points with, and what it publishes: kept, so that a
   // cycle allocates nothing once warm.

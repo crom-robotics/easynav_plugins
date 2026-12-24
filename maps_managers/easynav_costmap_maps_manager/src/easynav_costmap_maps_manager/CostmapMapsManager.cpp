@@ -145,12 +145,12 @@ CostmapMapsManager::on_initialize()
   crom::Options base_options;
   base_options.depth = 1;
   base_options.transient_local = true;
-  base_occ_pub_.emplace(
-    component.connect_out<crom::nav_msgs::msg::OccupancyGrid>(topic("map"), base_options));
+  base_occ_pub_ =
+    component.connect_out<crom::nav_msgs::msg::OccupancyGrid>(topic("map"), base_options);
 
-  dynamic_occ_pub_.emplace(
+  dynamic_occ_pub_ =
     component.connect_out<crom::nav_msgs::msg::OccupancyGrid>(
-      topic("dynamic_map")));
+      topic("dynamic_map"));
 
   const auto tf_info = get_tf_info();
 
@@ -194,11 +194,11 @@ CostmapMapsManager::on_initialize()
   }
 
   crom::Options incoming_options = base_options;
-  incoming_map_sub_.emplace(
+  incoming_map_sub_ =
     component.connect_in<crom::nav_msgs::msg::OccupancyGrid>(topic("incoming_map"),
-      incoming_options));
+      incoming_options);
 
-  savemap_srv_.emplace(component.serve<crom::std_srvs::srv::Trigger>(topic("savemap")));
+  savemap_srv_ = component.serve<crom::std_srvs::srv::Trigger>(topic("savemap"));
 }
 
 void
@@ -219,7 +219,7 @@ CostmapMapsManager::publish_base_map()
   if (!base_occ_pub_) {return;}
   try {
     check_fits(base_grid_msg_);
-    base_occ_pub_->set(base_grid_msg_);
+    base_occ_pub_.set(base_grid_msg_);
   } catch (const crom::Error & e) {
     // The map is still used: only who looks at it misses it
     if (base_not_published_()) {
@@ -237,7 +237,7 @@ CostmapMapsManager::publish_dynamic_map()
   if (!dynamic_occ_pub_) {return;}
   try {
     check_fits(dynamic_grid_msg_);
-    dynamic_occ_pub_->set(dynamic_grid_msg_);
+    dynamic_occ_pub_.set(dynamic_grid_msg_);
   } catch (const crom::Error & e) {
     if (dynamic_not_published_()) {
       get_component().warn(
@@ -255,8 +255,8 @@ CostmapMapsManager::take_incoming_map(crom::Time now)
 
   std::string why;
   try {
-    if (!incoming_map_sub_->updated()) {return;}
-    const auto * incoming = incoming_map_sub_->get();
+    if (!incoming_map_sub_.updated()) {return;}
+    const auto * incoming = incoming_map_sub_.get();
     if (incoming == nullptr) {return;}
 
     if (valid_grid(*incoming, why)) {
@@ -314,7 +314,7 @@ CostmapMapsManager::serve_savemap()
 {
   if (!savemap_srv_) {return;}
   try {
-    savemap_srv_->serve(
+    savemap_srv_.serve(
       [this](const crom::std_srvs::srv::Trigger::Request &) {
         try {
           return save_map();
@@ -428,7 +428,7 @@ CostmapMapsManager::update(NavState & nav_state)
   nav_state.set(kMapTimeKey, map_stamp);
 
   // Converting the map is only worth it when somebody looks at it
-  if (dynamic_occ_pub_ && dynamic_occ_pub_->readers() > 0) {
+  if (dynamic_occ_pub_ && dynamic_occ_pub_.readers() > 0) {
     dynamic_map_.toOccupancyGridMsg(dynamic_grid_msg_);
     dynamic_grid_msg_.header.frame_id = get_tf_info().map_frame;
     dynamic_grid_msg_.header.stamp = to_stamp(map_stamp);

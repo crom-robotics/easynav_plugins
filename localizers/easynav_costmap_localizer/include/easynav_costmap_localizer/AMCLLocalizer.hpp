@@ -231,16 +231,16 @@ protected:
   std::optional<crom::TfBroadcaster> tf_;
 
   /// The particle cloud, for visualization. Used under particles_mutex_.
-  std::optional<crom::Out<crom::geometry_msgs::msg::PoseArray>> particles_pub_;
+  crom::Out<crom::geometry_msgs::msg::PoseArray> particles_pub_;
 
   /// The estimated robot pose with covariance. Used under particles_mutex_.
-  std::optional<crom::Out<crom::geometry_msgs::msg::PoseWithCovarianceStamped>> estimate_pub_;
+  crom::Out<crom::geometry_msgs::msg::PoseWithCovarianceStamped> estimate_pub_;
 
   /// Odometry messages: read in the real-time update.
-  std::optional<crom::In<crom::nav_msgs::msg::Odometry>> odom_in_;
+  crom::In<crom::nav_msgs::msg::Odometry> odom_in_;
 
   /// Initial poses: read in the update that is not real-time.
-  std::optional<crom::In<crom::geometry_msgs::msg::PoseWithCovarianceStamped>> init_pose_in_;
+  crom::In<crom::geometry_msgs::msg::PoseWithCovarianceStamped> init_pose_in_;
 
   /// How sure it is, for whoever looks: "diagnostics", from the update that is not real-time.
   std::optional<Diagnostics> diagnostics_;

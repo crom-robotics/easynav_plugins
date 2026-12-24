@@ -173,20 +173,20 @@ private:
   std::size_t map_capacity_ {static_cast<std::size_t>(kDefaultMapCapacity)};
 
   /// @brief The base map: "<node>/<plugin>/map", latched.
-  std::optional<crom::Out<crom::nav_msgs::msg::OccupancyGrid>> base_occ_pub_;
+  crom::Out<crom::nav_msgs::msg::OccupancyGrid> base_occ_pub_;
 
   /// @brief The dynamic map for people: "<node>/<plugin>/dynamic_map".
-  std::optional<crom::Out<crom::nav_msgs::msg::OccupancyGrid>> dynamic_occ_pub_;
+  crom::Out<crom::nav_msgs::msg::OccupancyGrid> dynamic_occ_pub_;
 
   /**
    * @brief Input of external static maps: read in update().
    */
-  std::optional<crom::In<crom::nav_msgs::msg::OccupancyGrid>> incoming_map_sub_;
+  crom::In<crom::nav_msgs::msg::OccupancyGrid> incoming_map_sub_;
 
   /**
    * @brief Service for saving current map to disk: attended in update().
    */
-  std::optional<crom::Server<crom::std_srvs::srv::Trigger>> savemap_srv_;
+  crom::Server<crom::std_srvs::srv::Trigger> savemap_srv_;
 
   /**
    * @brief Cached occupancy grid message for the base map.

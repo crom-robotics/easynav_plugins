@@ -162,8 +162,8 @@ void CostmapPlanner::on_initialize()
   continuous_replan_ = parameter("continuous_replan", true);
 
   // The one there was goes first: a topic has one output of each plugin
-  path_pub_.reset();
-  path_pub_.emplace(get_component().connect_out<crom::nav_msgs::msg::Path>(topic("path")));
+  path_pub_ = {};
+  path_pub_ = get_component().connect_out<crom::nav_msgs::msg::Path>(topic("path"));
 }
 
 void CostmapPlanner::update(NavState & nav_state)
@@ -307,8 +307,8 @@ void CostmapPlanner::clear_current_path(NavState & nav_state)
 void CostmapPlanner::publish_current_path()
 {
   // Only worth encoding when somebody looks
-  if (path_pub_ && path_pub_->readers() > 0) {
-    path_pub_->set(current_path_);
+  if (path_pub_ && path_pub_.readers() > 0) {
+    path_pub_.set(current_path_);
   }
 }
 

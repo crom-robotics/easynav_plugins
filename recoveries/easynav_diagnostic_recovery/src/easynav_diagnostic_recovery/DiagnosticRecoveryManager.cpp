@@ -160,7 +160,7 @@ DiagnosticRecoveryManager::on_initialize()
   said_.emplace(component);
   crom::Options kept;
   kept.history = 32;  // Whoever reads gets the last ones, not only the latest.
-  mitigation_out_.emplace(component.connect_out<Log>(kMitigationTopic, kept));
+  mitigation_out_ = component.connect_out<Log>(kMitigationTopic, kept);
   report_receiver_.reset();
   report_sender_.reset();
   // Room for a burst: a start, its first cycle and a stop are three.
@@ -429,7 +429,7 @@ void
 DiagnosticRecoveryManager::publish_mitigation_log()
 {
   // Every report, in the order they were made, whichever loop made them.
-  report_receiver_->drain([this](const Log & report) {mitigation_out_->set(report);});
+  report_receiver_->drain([this](const Log & report) {mitigation_out_.set(report);});
 }
 
 void
@@ -441,7 +441,7 @@ DiagnosticRecoveryManager::publish_mitigation_resolved(const std::string & name)
   entry.level = Log::DEBUG;
   entry.name = get_component().name();
   entry.msg = name + " resolved: mitigation finished";
-  mitigation_out_->set(entry);
+  mitigation_out_.set(entry);
 }
 
 void

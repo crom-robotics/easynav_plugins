@@ -264,21 +264,21 @@ MPCController::on_initialize()
   const auto path_capacity = crom::Options::with_capacity(
     1024 + (static_cast<std::size_t>(p.horizon_steps) + 2) * kPoseBytes).as_fixed();
   // The outputs there were go first: a topic has one of each
-  predicted_pub_.reset();
-  reference_pub_.reset();
-  obstacles_pub_.reset();
-  predicted_pub_.emplace(
-    component.connect_out<crom::nav_msgs::msg::Path>(topic("predicted"), path_capacity));
-  reference_pub_.emplace(
-    component.connect_out<crom::nav_msgs::msg::Path>(topic("reference"), path_capacity));
+  predicted_pub_ = {};
+  reference_pub_ = {};
+  obstacles_pub_ = {};
+  predicted_pub_ =
+    component.connect_out<crom::nav_msgs::msg::Path>(topic("predicted"), path_capacity);
+  reference_pub_ =
+    component.connect_out<crom::nav_msgs::msg::Path>(topic("reference"), path_capacity);
   // For looking at them: a couple of readers, so that few buffers are reserved
   crom::Options obstacles_options =
     crom::Options::with_capacity(static_cast<std::size_t>(obstacles_capacity)).as_fixed();
   obstacles_options.max_readers = 2;
   obstacles_options.wait_free_readers = 2;
-  obstacles_pub_.emplace(
+  obstacles_pub_ =
     component.connect_out<crom::sensor_msgs::msg::PointCloud2>(
-      topic("obstacles"), obstacles_options));
+      topic("obstacles"), obstacles_options);
 }
 
 void
@@ -378,7 +378,7 @@ MPCController::obstacle_points(
   const Eigen::Vector3d position(pose(0), pose(1), layout_.aerial() ? pose(2) : 0.0);
   const double c = std::cos(pose(layout_.yaw)), s = std::sin(pose(layout_.yaw));
   // Only built if somebody looks
-  const bool publish = obstacles_pub_->readers() > 0;
+  const bool publish = obstacles_pub_.readers() > 0;
   auto & kept = kept_;
   kept.clear();
   out.reserve(points.points.capacity());
@@ -404,7 +404,7 @@ MPCController::obstacle_points(
       points_to_rosmsg(kept, cloud);
       cloud.header.frame_id = tf_info_.map_frame;
       cloud.header.stamp = to_stamp(now);
-      obstacles_pub_->set(cloud);
+      obstacles_pub_.set(cloud);
     } catch (const crom::Error & e) {
       // They are still avoided: only who looks at them misses them
       static crom::Throttle rarely(std::chrono::seconds(1));
@@ -491,8 +491,8 @@ MPCController::publish_paths(
         }
       }
     };
-  publish(*predicted_pub_, "predicted", predicted);
-  publish(*reference_pub_, "reference", reference);
+  publish(predicted_pub_, "predicted", predicted);
+  publish(reference_pub_, "reference", reference);
 }
 
 void
@@ -671,7 +671,7 @@ MPCController::update_rt(NavState & nav_state)
     }
   }
 
-  if (predicted_pub_->readers() > 0 || reference_pub_->readers() > 0) {
+  if (predicted_pub_.readers() > 0 || reference_pub_.readers() > 0) {
     publish_paths(last_result_.predicted, ref.poses, tf_info_.map_frame, now);
   }
 }

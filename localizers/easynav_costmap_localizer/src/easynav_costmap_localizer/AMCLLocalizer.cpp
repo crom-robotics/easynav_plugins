@@ -359,32 +359,32 @@ AMCLLocalizer::on_initialize()
   tf_.emplace(get_component().tf_broadcaster());
 
   if (!compute_odom_from_tf_) {
-    odom_in_.emplace(get_component().connect_in<crom::nav_msgs::msg::Odometry>("odom"));
+    odom_in_ = get_component().connect_in<crom::nav_msgs::msg::Odometry>("odom");
   } else {
-    odom_in_.reset();
+    odom_in_ = {};
     // Its transforms are made here: later it would be in its first real-time cycle.
     (void)get_rt_tf();
   }
 
   // Room for every particle: a pose is 56 bytes on the wire
   const std::size_t particles_capacity = 1024 + 64 * particles_.size();
-  particles_pub_.emplace(
+  particles_pub_ =
     get_component().connect_out<crom::geometry_msgs::msg::PoseArray>(
-      topic("particles"), crom::Options::with_capacity(particles_capacity).as_fixed()));
-  estimate_pub_.emplace(
+      topic("particles"), crom::Options::with_capacity(particles_capacity).as_fixed());
+  estimate_pub_ =
     get_component().connect_out<crom::geometry_msgs::msg::PoseWithCovarianceStamped>(topic(
-      "pose")));
+      "pose"));
 
   // A localizer initialized again looks up the sensors again
   points_ = PointPerceptionsReader();
   diagnostics_.emplace(get_component());
 
-  init_pose_in_.emplace(
-    get_component().connect_in<crom::geometry_msgs::msg::PoseWithCovarianceStamped>("initialpose"));
+  init_pose_in_ =
+    get_component().connect_in<crom::geometry_msgs::msg::PoseWithCovarianceStamped>("initialpose");
   // An initial pose given before this localizer existed is not for it: the topic keeps its
   // last value, and a localizer made again must not go back to where the robot once was
   try {
-    init_pose_in_->drain(
+    init_pose_in_.drain(
       [](const crom::geometry_msgs::msg::PoseWithCovarianceStamped &, const crom::SampleInfo &) {});
   } catch (const std::exception &) {
     // Whatever it was, it could not even be read
@@ -482,8 +482,8 @@ AMCLLocalizer::read_odometry()
 
   // Only the latest counts: an odometry message replaces the one before it
   try {
-    if (!odom_in_->updated()) {return;}
-    if (const auto * msg = odom_in_->get()) {
+    if (!odom_in_.updated()) {return;}
+    if (const auto * msg = odom_in_.get()) {
       on_odometry(*msg);
     }
   } catch (const crom::Error & e) {
@@ -548,7 +548,7 @@ AMCLLocalizer::read_initial_poses(crom::Time now)
   // An initial pose is an order: every one that arrived is attended, in the order they came,
   // as when each one had its callback. The last one is where the particles end.
   try {
-    init_pose_in_->drain(
+    init_pose_in_.drain(
       [this, now](
         const crom::geometry_msgs::msg::PoseWithCovarianceStamped & msg, const crom::SampleInfo &) {
         on_initial_pose(msg, now, *tf_);
@@ -1046,7 +1046,7 @@ AMCLLocalizer::publishParticles()
   }
 
   try {
-    particles_pub_->set(array_msg);
+    particles_pub_.set(array_msg);
   } catch (const crom::Error & e) {
     // The filter goes on: only who looks at the particles misses them
     if (rarely_not_published_()) {
@@ -1137,7 +1137,7 @@ AMCLLocalizer::publishEstimatedPose(const Eigen::Isometry3d & est_pose)
   msg.pose.covariance[6 * 5 + 5] = yaw_variance;
 
   try {
-    estimate_pub_->set(msg);
+    estimate_pub_.set(msg);
   } catch (const crom::Error & e) {
     if (rarely_not_published_()) {
       get_component().warn("AMCLLocalizer: estimated pose not published: %s", e.what());
